@@ -16,6 +16,7 @@ GARDEN_CAT_PROXY_POST_PATHS = frozenset({
     "/web/register",
     "/web/cmd",
     "/web/new_game",
+    "/web/rename_garden",
     "/web/move_with_cat",
     "/web/bouquets/read",
 })

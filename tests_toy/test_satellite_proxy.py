@@ -74,7 +74,7 @@ class SatelliteProxyTests(unittest.TestCase):
         expected = {
             "garden_cat": {
                 "GET": {"/", "/api/catalog", "/web/status", "/web/notes", "/static/x.js"},
-                "POST": {"/web/notes", "/web/register", "/web/cmd", "/web/new_game", "/web/move_with_cat", "/web/bouquets/read"},
+                "POST": {"/web/notes", "/web/register", "/web/cmd", "/web/new_game", "/web/rename_garden", "/web/move_with_cat", "/web/bouquets/read"},
             },
             "camping_plaza": {
                 "GET": {"/", "/api/health", "/api/state", "/api/actions", "/api/growth", "/api/achievements", "/styles/a.css", "/scripts/overview.js", "/assets/a.png"},
