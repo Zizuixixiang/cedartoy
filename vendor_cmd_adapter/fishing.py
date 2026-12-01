@@ -18,6 +18,7 @@ import json
 import os
 import re
 import sys
+import tempfile
 
 payload = json.load(sys.stdin)
 save_dir = payload["save_dir"]
@@ -36,6 +37,53 @@ try:
     engine.S = None
 except Exception:
     pass
+
+# 4399 临时补丁（工单 #50）。作者提供脱困机制后，在适配层移除此动作和提示即可。
+CLAIM_BAIT_QUANTITY = 5
+
+def bait_claim_denial(state):
+    minimum = min(bait["cost"] for bait in fishing.BAITS.values())
+    try:
+        inventory = state["bait_inventory"]
+        if any(inventory.get(bait, 0) > 0 for bait in fishing.BAITS):
+            return "还有可用鱼饵，用完后再领取。"
+        if state["points"] >= minimum:
+            return f"最便宜的鱼饵只需 {minimum} 点，当前余额足够，请用 shop 查看。"
+    except (KeyError, TypeError, AttributeError):
+        return "无法读取存档的点数或鱼饵库存，未领取。"
+    return None
+
+def claim_bait():
+    # GAME.run 持有与抛竿、购买及导入共用的存档锁。直接读原档，领取只改库存。
+    try:
+        with open(fishing._SAVE, encoding="utf-8") as source:
+            state = json.load(source)
+    except FileNotFoundError:
+        return "尚无钓鱼存档，请先开局。"
+    except ValueError:
+        return "无法读取钓鱼存档，未领取。"
+    denial = bait_claim_denial(state)
+    if denial:
+        return denial
+    state["bait_inventory"]["basic_worm"] = CLAIM_BAIT_QUANTITY
+    fd, temporary = tempfile.mkstemp(dir=save_dir, prefix=".claim-bait-")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as target:
+            json.dump(state, target, ensure_ascii=False, allow_nan=False)
+            target.flush()
+            os.fsync(target.fileno())
+        os.replace(temporary, fishing._SAVE)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+    return f"4399 临时补丁：已免费领取 {CLAIM_BAIT_QUANTITY} 条普通蚯蚓，可以继续 cast。"
+
+def cmd_with_hint(command):
+    result = fishing.cmd(command)
+    if bait_claim_denial(fishing.S) is None:
+        hint = f'4399 临时补丁：鱼饵已空且点数不足。沿用当前玩家和存档槽，调用 play(game="fishing", action="claim_bait") 免费领 {CLAIM_BAIT_QUANTITY} 条普通蚯蚓。'
+        return hint + "\n" + result
+    return result
 
 reset = payload.get("reset")
 if reset:
@@ -59,9 +107,11 @@ elif command == "__import__":
         data = raw
     with open(os.path.join(save_dir, "fishing_save.json"), "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False)
-    print(fishing.cmd("status"), end="")
+    print(cmd_with_hint("status"), end="")
+elif extra.get("claim_bait"):
+    print(claim_bait(), end="")
 else:
-    print(fishing.cmd(command), end="")
+    print(cmd_with_hint(command), end="")
 '''
 
 
@@ -102,6 +152,8 @@ def play(arguments):
         if not isinstance(command, str) or not command.strip():
             raise VendorCmdError("command 参数必填")
         text = GAME.run(player_id, command)
+    elif action == "claim_bait":
+        text = GAME.run(player_id, "", extra={"claim_bait": True})
     elif action == "export":
         text = export_json_saves("fishing", player_id, SAVE_FILES)
     elif action == "import":
@@ -125,5 +177,5 @@ def play(arguments):
             raise VendorCmdError("save_data 序列化后超过 128KB")
         text = GAME.run(player_id, "__import__", extra={"save_data": save_data})
     else:
-        raise VendorCmdError("未知 fishing action；支持 new/cmd/export/import")
+        raise VendorCmdError("未知 fishing action；支持 new/cmd/claim_bait/export/import")
     return {"game": "fishing", "player_id": player_id, "text": text}

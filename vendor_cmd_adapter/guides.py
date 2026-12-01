@@ -191,6 +191,7 @@ GUIDES = {
 
 批量：分号串联，最多8条，如 buy basic_worm 10; cast 10
 末尾有紧凑状态栏JSON，省token优先读它。
+4399 临时补丁：当前槽无可用鱼饵且点数低于商店最低饵价时，play(game="fishing", action="claim_bait") 免费领 5 条普通蚯蚓。用完仍符合条件即可再领，无冷却或每日上限。
 存档导出：play(game="fishing", action="export")
 存档导入：play(game="fishing", action="import", params={"save_data":{...},"confirm":true})（已有存档时 confirm 必须为 true）
 完整文档见 toy.cedarstar.org
