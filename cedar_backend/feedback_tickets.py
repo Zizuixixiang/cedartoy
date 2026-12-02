@@ -183,6 +183,20 @@ def init_schema(conn):
         raise
 
 
+def close_expired(conn, now):
+    """Close inactive tickets in the caller's write transaction; return the count.
+
+    Only appended public messages restart the seven-day clock. Keep history,
+    notes and notification state intact; legacy rows without messages use their
+    creation time. Both requests and scheduled maintenance use this statement.
+    """
+    return conn.execute("""UPDATE feedback_tickets SET status='closed', updated_at_epoch=?
+        WHERE status IN ('pending','processing') AND coalesce((
+            SELECT created_at_epoch FROM feedback_messages
+            WHERE ticket_id=feedback_tickets.id ORDER BY id DESC LIMIT 1
+        ), created_at_epoch) <= ?""", (now, now - AUTO_CLOSE_AFTER)).rowcount
+
+
 class FeedbackStore:
     def __init__(self, connect, error, ip_hash, *, normalize_email=None, send_email=None):
         self.connect, self.error, self.ip_hash = connect, error, ip_hash
@@ -193,23 +207,12 @@ class FeedbackStore:
         try:
             conn.execute("BEGIN IMMEDIATE")
             init_schema(conn)
-            self._close_expired(conn, int(time.time()))
+            close_expired(conn, int(time.time()))
             conn.commit()
         except Exception:
             conn.close()
             raise
         return conn
-
-    def _close_expired(self, conn, now):
-        # The latest appended public message defines who we are waiting for.
-        # Notes/status edits must not restart the clock. Keep this atomic with
-        # concurrent replies, and bypass review() so no message or mail is added.
-        conn.execute("""UPDATE feedback_tickets SET status='closed', updated_at_epoch=?
-            WHERE status='processing' AND id IN (
-                SELECT t.id FROM feedback_tickets t JOIN feedback_messages m ON m.id=(
-                    SELECT id FROM feedback_messages WHERE ticket_id=t.id ORDER BY id DESC LIMIT 1)
-                WHERE t.status='processing' AND m.role='admin' AND m.created_at_epoch <= ?
-            )""", (now, now - AUTO_CLOSE_AFTER))
 
     def integer(self, value, name, maximum=2**63 - 1):
         if type(value) is not int or not 1 <= value <= maximum:

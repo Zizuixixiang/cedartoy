@@ -52,6 +52,28 @@ supervisorctl -c /etc/supervisor/supervisord.conf restart cedartoy
 
 普通反馈同样默认不发邮件。勾选后，管理员公开回复或首次结单才发送通知；内部备注及仅改处理中不发信。`feedback_tickets.contact_email` 只作通知地址；`feedback_email_events` 记录每次发送的 `sending/sent/failed` 状态。发送失败不回滚工单回复，不自动重试，用户仍可在站内查看。
 
+## 反馈工单自动结单
+
+`pending` / `processing` 工单自最后一次追加公开消息起连续 7×24 小时无人追加即自动结单，最后发言者可以是玩家或管理员；从未回复的工单按首次提问计时，无消息的旧记录回退到创建时间。私有备注、状态编辑、浏览及已有消息的修订均不重置计时。玩家结单后再次回复会恢复为 `pending`。
+
+请求内惰性检查与 `scripts/close_expired_feedback.py` 共用结单逻辑。脚本不导入主服务、不建库或迁移，只更新到期工单的状态和更新时间，不改消息历史、不发送通知、不修改其他表。使用已有数据库的 `mode=rw` 连接和 `BEGIN IMMEDIATE` 事务，最多等待 SQLite 写锁 30 秒；失败返回非零并输出错误，事务回滚，下次每小时任务重试。小时扫描可能比满 7 天晚最多约一小时（锁失败则顺延）。重复执行不会再次修改已关闭工单。
+
+部署由主助手执行，先核实 `cedartoy` 实际进程环境中的 `TURTLE_SOUP_DB`（未设置时主服务默认 `/opt/cedartoy/turtle-soup/backend/turtle_soup.db`），不要使用会话库。脚本要求显式绝对路径（`--db` 或环境变量），cron 不会自动继承 supervisor 环境。安装前将模板中的 `TURTLE_SOUP_DB` 改为已核实路径；下列 `/实际/账号库.db` 也需替换：
+
+```sh
+cd /opt/cedartoy
+# 加载请求内的新逻辑；只改 cron 脚本时无需重启。
+supervisorctl -c /etc/supervisor/supervisord.conf restart cedartoy
+# 首次部署可手动执行一次，输出 {"closed": N}；之后可重复安全执行。
+/usr/bin/python3 scripts/close_expired_feedback.py --db /实际/账号库.db
+# 确认模板数据库路径后安装，每小时整点执行；不需要重启 cron。
+install -o root -g root -m 0644 deploy/cron.d/cedartoy-feedback-cleanup /etc/cron.d/cedartoy-feedback-cleanup
+```
+
+日志为 `/var/log/cedartoy-feedback-cleanup.log`。停用后台扫描可删除对应 `/etc/cron.d/cedartoy-feedback-cleanup`，不删除或回写工单数据；请求内惰性检查仍保留。
+
+针对性验证：`python3 -m unittest tests_toy.test_feedback tests_toy.test_feedback_cleanup tests_toy.test_feedback_email tests_toy.test_feedback_admin_messages tests_toy.test_feedback_unread tests_toy.test_feedback_shared`，仅使用临时数据库。
+
 ## 公告与投票
 
 实现与唯一 DDL 位于 `announcements.py`。命令行必须与服务使用相同 `SESSIONS_DB`；默认 `/opt/cedartoy/data/sessions.db`。不要手写 INSERT 或复制 DDL。

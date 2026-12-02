@@ -1,0 +1,6 @@
+# Verify this absolute path against the cedartoy process environment before installation.
+SHELL=/bin/sh
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+TURTLE_SOUP_DB=/opt/cedartoy/turtle-soup/backend/turtle_soup.db
+
+0 * * * * root cd /opt/cedartoy && /usr/bin/python3 /opt/cedartoy/scripts/close_expired_feedback.py >> /var/log/cedartoy-feedback-cleanup.log 2>&1

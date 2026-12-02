@@ -74,6 +74,7 @@ class FeedbackTests(unittest.TestCase):
 
     def test_listing_status_priority_and_recent_update_order(self):
         expected = {status: [] for status in ("pending", "processing", "closed")}
+        base = int(time.time()) - 3600  # Keep ordering fixtures inside the expiry window.
         with self._connect() as conn:
             feedback_tickets.init_schema(conn)
             # Closed tickets are newer overall; creation order mixes all statuses.
@@ -82,8 +83,8 @@ class FeedbackTests(unittest.TestCase):
                     tid = conn.execute("""INSERT INTO feedback_tickets
                         (owner_id,ip_hash,category,content,status,created_at_epoch,updated_at_epoch)
                         VALUES (?,'test','bug','ordering',?,?,?)""",
-                        (self.human_id, status, created + offset,
-                         updated + offset if updated is not None else None)).lastrowid
+                        (self.human_id, status, base + created + offset,
+                         base + updated + offset if updated is not None else None)).lastrowid
                     expected[status].append(tid)
         # Updated time wins over creation time; equal effective times use descending ID.
         expected = {status: [ids[2], ids[0], ids[1]] for status, ids in expected.items()}
@@ -104,6 +105,7 @@ class FeedbackTests(unittest.TestCase):
 
     def test_listing_pagination_keeps_closed_after_all_active_tickets(self):
         pending, processing, closed = [], [], []
+        base = int(time.time()) - 3600
         with self._connect() as conn:
             feedback_tickets.init_schema(conn)
             for i in range(feedback_tickets.PAGE_SIZE + 3):
@@ -111,8 +113,8 @@ class FeedbackTests(unittest.TestCase):
                     "pending" if i % 2 == 0 else "processing")
                 tid = conn.execute("""INSERT INTO feedback_tickets
                     (owner_id,ip_hash,category,content,status,created_at_epoch,updated_at_epoch)
-                    VALUES (?,'test','bug','pagination',?,100,?)""",
-                    (self.human_id, status, 200 + i)).lastrowid
+                    VALUES (?,'test','bug','pagination',?,?,?)""",
+                    (self.human_id, status, base + 100, base + 200 + i)).lastrowid
                 {"pending": pending, "processing": processing, "closed": closed}[status].append(tid)
         expected = pending[::-1] + processing[::-1] + closed[::-1]
         for admin, token in ((False, self.human_token), (True, self.admin_token)):
@@ -151,7 +153,7 @@ class FeedbackTests(unittest.TestCase):
                     self.assertEqual(reopened["messages"][:-1], before["messages"])
                     self.assertEqual(reopened["message_count"], before["message_count"] + 1)
 
-    def test_auto_close_only_processing_with_latest_public_admin_message(self):
+    def test_auto_close_all_open_statuses_regardless_of_last_speaker(self):
         started = 1800000000
         with patch.object(feedback_tickets, "time", **{"time.return_value": started}):
             pending = self.submit()["ticket_id"]
@@ -163,14 +165,31 @@ class FeedbackTests(unittest.TestCase):
             for tid in (pending_reply, player_last):
                 self.call("admin_review", ticket_id=tid, reply="答复", confirm=True)
             self.call("admin_review", ticket_id=pending_reply, status="pending", confirm=True)
-            # A player follow-up normally reopens; a subsequent manual status edit
-            # must still not make the old admin reply eligible for expiration.
+            # Include an unanswered processing ticket and a player follow-up
+            # manually marked processing, as well as both pending variants.
             self.store.append({"ticket_id": player_last, "query_code": receipt["query_code"], "content": "追问"}, None, "192.0.2.2")
             self.call("admin_review", ticket_id=player_last, status="processing", confirm=True)
         with patch.object(feedback_tickets, "time", **{"time.return_value": started + 30 * 86400}):
             statuses = {t["id"]: t["status"] for t in self.store.listing(admin=True)["tickets"]}
-        self.assertEqual(statuses, {pending: "pending", manual: "processing", pending_reply: "pending",
-                                    player_last: "processing"})
+        self.assertEqual(statuses, {tid: "closed" for tid in (pending, manual, pending_reply, player_last)})
+
+    def test_auto_close_player_reply_restarts_clock_but_notes_status_and_views_do_not(self):
+        started = 1800000000
+        with patch.object(feedback_tickets, "time", **{"time.return_value": started}):
+            tid = self.submit(self.human_id)["ticket_id"]
+            self.call("admin_review", ticket_id=tid, reply="答复", confirm=True)
+        with patch.object(feedback_tickets, "time", **{"time.return_value": started + 86400}):
+            self.store.append({"ticket_id": tid, "content": "追问"}, self.human_id, "192.0.2.2")
+        with patch.object(feedback_tickets, "time", **{"time.return_value": started + 8 * 86400 - 1}):
+            self.call("admin_review", ticket_id=tid, internal_note="私有备注", status="processing", confirm=True)
+            self.assertEqual(self.store.detail(tid, admin=True)["ticket"]["status"], "processing")
+        with patch.object(feedback_tickets, "time", **{"time.return_value": started + 8 * 86400}):
+            detail = self.store.detail(tid, admin=True)
+            self.assertEqual(detail["ticket"]["status"], "closed")
+            self.assertEqual(detail["ticket"]["internal_note"], "私有备注")
+            self.assertEqual(detail["message_count"], 3)
+            self.store.append({"ticket_id": tid, "content": "继续追问"}, self.human_id, "192.0.2.2")
+            self.assertEqual(self.store.detail(tid, self.human_id)["ticket"]["status"], "pending")
 
     def test_auto_close_uses_latest_reply_not_note_or_status_edit_time(self):
         started = 1800000000
