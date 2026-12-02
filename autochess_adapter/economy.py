@@ -3,10 +3,10 @@ from cedar_backend.errors import _McpError
 
 
 FIELDS = {
-    'profile': set(), 'catalog': set(), 'wheel': set(),
+    'profile': set(), 'catalog': set(), 'wheel': set(), 'arcade': set(),
     'buy': {'cosmeticId', 'requestId'}, 'equip': {'cosmeticId', 'requestId'},
     'claim': {'giftId', 'requestId'}, 'gift': {'cosmeticId', 'note', 'requestId'},
-    'subsidize': {'to', 'coins', 'requestId'}, 'wheel_action': {'command'},
+    'subsidize': {'to', 'coins', 'requestId'}, 'wheel_action': {'command'}, 'arcade_action': {'command'},
 }
 
 

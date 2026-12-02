@@ -59,14 +59,14 @@ def api(handler, server, body, path):
                        context=economy.context(server._db_connect, {'id': watched['id'] if watched else owner, 'username': watched['name'] if watched else context['human_name'], 'is_ai': bool(watched)}, slot))
     if path.endswith('/economy'):
         params = economy.params(body)
-        if watched and params['op'] not in ('profile', 'catalog', 'wheel'):
+        if watched and params['op'] not in ('profile', 'catalog', 'wheel', 'arcade'):
             raise _McpError(-32001, '小机钱包仅供查看，请由小机自行操作')
         if _contains_credential(params):
             raise _McpError(-32602, '局外参数不能包含凭据')
         return request(identity, '/platform/economy', params)
     if path.endswith('/bootstrap'):
         result = request(identity, '/platform/web', {'op': 'config', 'params': {}})
-        return {**result, 'name': context['human_name'], 'machines': context['machines'], 'author_stats': author_allowed(owner)}
+        return {**result, 'arcade': 'arcade' in economy.FIELDS, 'name': context['human_name'], 'machines': context['machines'], 'author_stats': author_allowed(owner)}
     if path.endswith('/stats'):
         view = body.get('view')
         if view not in (None, 'breakdown'):
