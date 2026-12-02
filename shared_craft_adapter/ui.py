@@ -85,6 +85,11 @@ def page(name):
         text = text.replace("对方", "伙伴")
     if name == "beads":
         text = text.replace("对方", "伙伴")
+        # Finishing hides the workspace tools, but gifting remains available.
+        reveal = '<button id="reveal" hidden>送给伙伴看</button>'
+        text = replace(text, reveal, "")
+        text = replace(text, '<div class="finish-actions">',
+                       '<div class="finish-actions">' + reveal)
         text = replace(text, '<span id="box-count">',
                        '<select id="stock-actor" aria-label="查看伙伴豆盒" hidden></select><span id="box-count">')
     if name == "crafts":
@@ -114,6 +119,13 @@ function showPresence(entries=[]){
 }""")
             text = text.replace("你和对方画在同一页上", "大家画在同一页上")
         if name == "beads.js":
+            text = replace(text, "current.mode!=='gift'||current.revealed;renderBoard()",
+                           "current.mode!=='gift'||current.revealed||current.owner!==me?.id;renderBoard()")
+            text = replace(text, "if(!current||current.revealed)return;const button=e.currentTarget;",
+                           "if(!current||current.mode!=='gift'||current.revealed||current.owner!==me?.id)return;const button=e.currentTarget;")
+            # The same button is reused when another gift is opened in this page.
+            text = replace(text, "button.hidden=true;say('已经送到",
+                           "button.hidden=true;button.disabled=false;say('已经送到")
             text = function(text, "showBeadPresence", """
 function showBeadPresence(entries=[]){
   const box=$('#bead-presence');box.hidden=false;

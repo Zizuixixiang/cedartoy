@@ -141,6 +141,33 @@ class SharedCraftTests(unittest.TestCase):
         state = self.request("api/canvas").json()["canvas"]
         self.assertEqual((state["width"], state["height"], len(state["strokes"])), (1200, 800, 0))
 
+    def test_human_gift_reveal_permissions_at_each_finish_stage(self):
+        import shared_craft_room.beads as engine
+
+        steps = [("cover", 100), ("heat", 100), ("start_iron", 105),
+                 ("finish_iron", 109), ("lift", 113)]
+        for index, stage in enumerate(("beading", "covered", "heating", "ironing", "cooling", "finished")):
+            with self.subTest(stage=stage):
+                bid = self.play("new_bead_board", 1, title="人类的礼物", mode="gift", size=8)["id"]
+                self.play("place_beads", 1, board_id=bid, beads=[{"x": 1, "y": 1, "color": "F14"}])
+                for action, clock in steps[:index]:
+                    with patch.object(engine, "unix_now", return_value=clock):
+                        self.play("work_bead_finish", 1, board_id=bid, action=action)
+                path = "api/bead-boards/" + bid
+                before = self.request(path).json()["board"]
+                self.assertEqual(before["craft"]["stage"], stage)
+                denied = self.play("reveal_bead_gift", 2, ok=False, board_id=bid)
+                self.assertIn("only the maker", denied["error"])
+                denied_web = self.request(path, "POST", {"action": "reveal", "actor": "1"}, uid=2)
+                self.assertEqual(denied_web.status_code, 400)
+                self.assertEqual(self.request(path).json()["board"], before)
+                self.assertEqual(self.request(path, uid=2).status_code, 400)
+                self.assertTrue(self.request(path, "POST", {"action": "reveal"}).json()["revealed"])
+                after = self.request(path, uid=2).json()["board"]
+                self.assertTrue(after["revealed"])
+                self.assertEqual(after["craft"], before["craft"])
+                self.assertEqual(after["cells"], before["cells"])
+
     def test_three_bead_modes_inventory_handful_and_hidden_gift(self):
         for mode in ("together", "separate", "gift"):
             board = self.play("new_bead_board", 2, title=mode, mode=mode, size=8)
@@ -443,7 +470,7 @@ class SharedCraftGatewayTests(unittest.TestCase):
                 self.assertEqual(result["result"]["content"][1], image)
                 self.assertFalse(result["result"]["isError"])
                 self.assertEqual(play.call_args.args[0]["id"], 2)
-            self.assertIn("shared_craft·共同手作·嘞噫黎", server._tool_list_games())
+            self.assertIn("shared_craft·共同手作间·嘞噫黎", server._tool_list_games())
             guide = json.loads(server._tool_get_guide({"game": "shared_craft"}))["guide"]
             self.assertIn("MIT", guide)
             self.assertNotIn("存档槽", guide)
