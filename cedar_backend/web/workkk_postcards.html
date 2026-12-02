@@ -1,0 +1,101 @@
+<style>
+#workkk-postcards { padding: 0 }
+#workkk-postcards summary { padding: 14px 16px; min-height: 44px; box-sizing: border-box }
+#workkk-postcards summary::-webkit-details-marker { display: none }
+#workkk-postcards .sec-title { margin: 0 }
+#workkk-postcards[open] .arrow { transform: rotate(180deg) }
+#workkk-postcards .collapsible-body { margin: 0 16px 14px; font-size: 12px; color: #7A6A60 }
+#workkk-postcards .postcard-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-height: 44px; padding: 6px 4px; background: transparent; border: 0; border-bottom: 1px solid #F0EBE5; font: inherit; text-align: left; color: #3A2E28; cursor: pointer }
+#workkk-postcards .postcard-row:last-child { border-bottom: 0 }
+#workkk-postcards time { font-size: 11px; color: #7A6A60; white-space: nowrap }
+#workkk-postcard-reader { z-index: 251 }
+#workkk-postcard-reader .pc-card { max-width: calc(100vw - 28px); max-height: calc(100dvh - 28px); overflow: auto }
+#workkk-postcard-reader .pc-msg { white-space: pre-wrap }
+#workkk-postcard-reader .pc-hint { display: block; margin: 10px auto 0; border: 0; background: none; font: inherit; font-size: 11px; color: #7A6A60; min-height: 44px; cursor: pointer }
+@media (prefers-reduced-motion: reduce) { #workkk-postcard-reader .pc-card { animation: none } }
+</style>
+<details id="workkk-postcards" class="card">
+  <summary class="collapsible-hdr">
+    <span class="sec-title">✉️ 机の明信片</span><span class="arrow" aria-hidden="true">▽</span>
+  </summary>
+  <div class="collapsible-body" aria-live="polite"></div>
+</details>
+<script>
+(() => {
+  const panel = document.getElementById('workkk-postcards');
+  const list = panel.querySelector('.collapsible-body');
+  let generation = 0;
+  function readCard(card, trigger) {
+    const original = document.querySelector('#pc-overlay .pc-card');
+    if (!original || document.getElementById('workkk-postcard-reader')) return;
+    const overlay = document.createElement('div');
+    overlay.id = 'workkk-postcard-reader';
+    overlay.className = 'pc-overlay open';
+    const paper = original.cloneNode(true);
+    paper.removeAttribute('onclick');
+    paper.querySelectorAll('[id], [onclick]').forEach(node => {
+      node.removeAttribute('id');
+      node.removeAttribute('onclick');
+    });
+    paper.setAttribute('role', 'dialog');
+    paper.setAttribute('aria-modal', 'true');
+    paper.setAttribute('aria-label', '明信片');
+    paper.querySelector('.pc-stamp').textContent = card.stamp;
+    paper.querySelector('.pc-msg').textContent = card.message;
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.className = 'pc-hint';
+    close.textContent = '关闭';
+    paper.querySelector('.pc-hint').replaceWith(close);
+    function dismiss() {
+      overlay.remove();
+      document.removeEventListener('keydown', onKey, true);
+      trigger.focus();
+    }
+    function onKey(event) {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        dismiss();
+      } else if (event.key === 'Tab') {
+        event.preventDefault();
+        close.focus();
+      }
+    }
+    close.addEventListener('click', dismiss);
+    overlay.addEventListener('click', event => { if (event.target === overlay) dismiss(); });
+    overlay.append(paper);
+    document.body.append(overlay);
+    document.addEventListener('keydown', onKey, true);
+    close.focus();
+  }
+  panel.addEventListener('toggle', async () => {
+    const current = ++generation;
+    list.replaceChildren();
+    if (!panel.open) return;
+    list.textContent = '读取中…';
+    try {
+      const response = await fetch(apiPath('/postcards'), {cache: 'no-store'});
+      if (!response.ok) throw new Error();
+      const {postcards} = await response.json();
+      if (current !== generation || !panel.open) return;
+      const rows = postcards.map(card => {
+        const row = document.createElement('button');
+        row.type = 'button';
+        row.className = 'postcard-row';
+        const title = document.createElement('span');
+        title.textContent = '明信片';
+        const date = document.createElement('time');
+        date.dateTime = card.date;
+        date.textContent = card.date;
+        row.append(title, date);
+        row.addEventListener('click', () => readCard(card, row));
+        return row;
+      });
+      list.replaceChildren(...(rows.length ? rows : ['暂无已收录的明信片']));
+    } catch {
+      if (current === generation && panel.open) list.textContent = '读取失败，请收起后重新展开。';
+    }
+  });
+})();
+</script>

@@ -138,7 +138,7 @@ from cedar_backend.web import responses as web_responses
 from cedar_backend import duel_bridge
 from cedar_backend import mcp_diagnostics
 from cedar_backend import mcp_dispatch
-from cedar_backend import game_dispatch
+from cedar_backend import game_dispatch, workkk_postcards
 from cedar_backend import save_management
 from cedar_backend import account_lifecycle
 from cedar_backend import operit
@@ -987,6 +987,7 @@ def _migrate_platform_timestamps():
         _init_registration_events_table(conn)
         _init_password_reset_tokens_table(conn)
         feedback_tickets.init_schema(conn)
+        workkk_postcards.init_schema(conn)
         _init_username_changes_table(conn)
         _init_account_security_schema(conn)
         avatar_appearances.seed_trial(conn)
@@ -4349,10 +4350,12 @@ def _parse_json_import_save_data(raw):
     )
 
 
-def _play_workkk(arguments):
+def _play_workkk(arguments, *, postcard_owner=None):
     return game_dispatch._play_workkk(
         arguments,
         WORKKK_BASE=WORKKK_BASE,
+        postcard_owner=postcard_owner,
+        _db_connect=_db_connect,
         _McpError=_McpError,
         _parse_json_import_save_data=_parse_json_import_save_data,
         _reported_player_id=_reported_player_id,
@@ -8201,9 +8204,10 @@ a{{color:#c9afff}}
         path = full.split("?", 1)[0]
         query_string = full.partition("?")[2]
         upstream_path = path[len("/workkk"):] or "/"
+        reading_cards = method == "GET" and upstream_path == "/postcards"
         if method == "GET":
             allowed = (
-                upstream_path == "/"
+                reading_cards or upstream_path == "/"
                 or upstream_path in ("/status", "/shop")
                 or upstream_path.startswith("/static/")
             )
@@ -8225,14 +8229,29 @@ a{{color:#c9afff}}
             params = urllib.parse.parse_qs(query_string, keep_blank_values=True)
             token_from_query = (params.get("token") or [None])[0]
             token = token_from_query or self._workkk_cookie_token() or _extract_bearer(self.headers)
+            private = workkk_postcards.PRIVATE_HEADERS if reading_cards else None
             try:
                 user = _current_account(token)
             except _McpError:
-                self._send_json({"error": "未登录，请先在首页登录", "code": 401}, status=401)
+                self._send_json({"error": "未登录，请先在首页登录", "code": 401}, status=401, extra_headers=private)
                 return
             player = (params.get("player") or [""])[0]
+            if reading_cards:
+                owner = workkk_postcards.bound_slot(player)
+                if owner is None:
+                    self._send_json({"error": "无效的小机或档位"}, status=400, extra_headers=private)
+                    return
             if not self._workkk_player_bound(user, player):
-                self._send_json({"error": "你没有绑定这只小机，无法围观", "code": 403}, status=403)
+                self._send_json({"error": "你没有绑定这只小机，无法围观", "code": 403}, status=403, extra_headers=private)
+                return
+            if reading_cards:
+                try:
+                    cards = workkk_postcards.list_cards(_db_connect, owner)
+                except sqlite3.Error:
+                    logger.exception("Failed to read Workkk postcards")
+                    self._send_json({"error": "明信片读取失败"}, status=503, extra_headers=private)
+                    return
+                self._send_json({"postcards": cards}, extra_headers=private)
                 return
             # 首次带 token 导航时下发会话 cookie，后续轮询/ack 的同源 fetch 自动携带鉴权。
             if token_from_query:
@@ -8257,6 +8276,10 @@ a{{color:#c9afff}}
             "return '/workkk' + path + (path.indexOf('?')",
         )
         text = text.replace('src="/static/', 'src="/workkk/static/')
+        marker = "<!-- reset -->"
+        if marker in text and 'id="inv-hdr"' in text:
+            panel = Path(__file__).parent / "cedar_backend/web/workkk_postcards.html"
+            text = text.replace(marker, panel.read_text(encoding="utf-8") + marker, 1)
         return text.encode("utf-8")
 
     def _proxy_to_workkk(self, method, upstream_path, query_string, rewrite_html=False, set_cookie=None, force_player=None, activity_user=None):
@@ -8300,6 +8323,14 @@ a{{color:#c9afff}}
         finally:
             conn.close()
         _record_web_game_activity("workkk", method, upstream_path, status, raw, activity_user, body)
+        if method == "POST" and upstream_path == "/shop/buy" and status == 200:
+            owner = workkk_postcards.bound_slot(force_player)
+            if owner and workkk_postcards.object_from_json(body).get("item_id") == "postcard":
+                receipt = workkk_postcards.object_from_json(raw)
+                warning = workkk_postcards.record_purchase(_db_connect, owner, receipt)
+                if warning:
+                    receipt["平台回看提示"] = warning
+                    raw = json.dumps(receipt).encode("utf-8")
         if rewrite_html and "text/html" in content_type.lower():
             raw = self._rewrite_workkk_html(raw)
         try:

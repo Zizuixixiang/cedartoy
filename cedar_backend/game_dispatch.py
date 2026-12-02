@@ -5,6 +5,8 @@ call time. Nested calls therefore retain the existing server patch points.
 Database paths, mutable state and configuration remain owned by the caller.
 """
 
+from cedar_backend import workkk_postcards
+
 
 def _play_mbti(arguments, *,
     _McpError,
@@ -186,6 +188,8 @@ def _parse_json_import_save_data(raw, *,
 
 def _play_workkk(arguments, *,
     WORKKK_BASE,
+    postcard_owner,
+    _db_connect,
     _McpError,
     _parse_json_import_save_data,
     _reported_player_id,
@@ -258,9 +262,12 @@ def _play_workkk(arguments, *,
     if resp.status_code >= 400:
         raise _McpError(-32602, f"workkk 后端错误 HTTP {resp.status_code}：{resp.text[:200]}")
     try:
-        return resp.json()
+        reply = resp.json()
     except ValueError:
         raise _McpError(-32603, "workkk 后端返回非 JSON 响应")
+    if postcard_owner and resp.status_code == 200:
+        workkk_postcards.record_rpc_purchase(_db_connect, postcard_owner, payload, reply)
+    return reply
 
 
 def _tarot_bound_human_user_id(ai_user, *,

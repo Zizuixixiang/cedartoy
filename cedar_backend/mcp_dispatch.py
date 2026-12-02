@@ -525,7 +525,8 @@ def _tool_play_inner(arguments, path_token, *, defer_duel, authenticated_account
         response = _play_ciyuwu(arguments)
     elif game == "workkk":
         # workkk 是独立进程（8770）上的 JSON-RPC MCP，参考海龟汤 SOUP_BASE 转发。
-        response = _play_workkk(arguments)
+        owner = (account_user["id"], slot) if account_user and account_user.get("is_ai") else None
+        response = _play_workkk(arguments, postcard_owner=owner)
     elif game == "garden_cat":
         # Garden-Cat 是独立 loopback 进程（8771）；只把统一身份放进受信请求头。
         response = _play_garden_cat(
