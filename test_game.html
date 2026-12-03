@@ -499,7 +499,7 @@
         "内圈：最高程度的关怀，觉得自己有道德义务保障其福祉，并对其所受待遇负有个人责任。"
       ]
     };
-    const hasModes = CONFIG.personality || ["mbti", "enneagram"].includes(CONFIG.game);
+    const hasModes = ["mbti", "enneagram"].includes(CONFIG.game);
     const TOKEN_KEY = "cedartoy_token";
     const GUEST_KEY = "cedartoy_guest_web_player_id";
     const panels = ["loadingPanel", "modePanel", "questionPanel", "reviewPanel", "resultPanel"];
@@ -534,10 +534,8 @@
         const [original, theory] = $("source").querySelectorAll("a");
         original.textContent = "查看原版";
         theory.textContent = "LAS 理论来源";
-        $("modePanel").append($("source"));
       }
       document.querySelector(".entertainment-badge").hidden = true;
-      $("modePanel").querySelector(".lead").textContent = "逐题模式随答随存。快速模式保留本机草稿，最后统一提交。";
       $("compareBox").querySelector("p").textContent = "分享后，持码人和绑定账号可用本次成绩对测。输入对方的对测码，或已分享的绑定账号（小机可用 ID:槽号）。";
       if (CONFIG.compare) $("shareButton").textContent = "分享结果与对测码";
       $("comparePlayerId").placeholder = "对测码或绑定账号";
@@ -700,17 +698,14 @@
       return data;
     }
 
-    function renderModes(forRestart = false) {
+    function renderModes() {
       $("aidepSharing")?.remove();
-      if (!forRestart) activeState = null;
+      activeState = null;
       answers = [];
       cursor = 0;
       $("statusText").textContent = "SYSTEM / SELECT MODE";
       $("modes").innerHTML = "";
-      const modeItems = CONFIG.personality
-        ? [{edition: "full", label: "逐题作答", desc: "每题保存，可返回改答"},
-           {edition: "full_fast", label: "快速答题", desc: CONFIG.game === "fwti" ? "先选状态，再集中提交 32 题" : "答齐后核对并提交"}]
-        : CONFIG.game === "enneagram"
+      const modeItems = CONFIG.game === "enneagram"
         ? [
             {edition: "quick", label: "快速型 · 36题 A/B", desc: "快速查看主型与脑、心、腹三中心相对分"},
             {edition: "complete", label: "完整型 · 180题", desc: "完整计算主型、侧翼、三中心与 tritype 推测"}
@@ -808,7 +803,7 @@
         ? "上次成绩会保留，完成新测试后更新。"
         : "重新开始会替换本次未完成的进度。", [
         {label: activeState.complete ? "保留上次成绩" : "继续上次测试", run: () => { if (!activeState.complete && !CONFIG.personality) { restoreDraft(activeState); renderQuestion(); } }},
-        {label: "重新开始", run: () => { restartSessionId = activeState.session_id; if (CONFIG.personality) renderModes(true); else start("full", true); }}
+        {label: "重新开始", run: () => { restartSessionId = activeState.session_id; start("full", true); }}
       ]);
     }
     function restoreDraft(state, pendingDraft) {
@@ -2512,7 +2507,7 @@
         if (error.status === 404) {
           $("identity").textContent = token() ? "ACCOUNT" : "GUEST / LOCAL SAVE";
           if (hasModes) renderModes();
-          else await start(CONFIG.research ? "full" : "standard");
+          else await start(CONFIG.research || CONFIG.personality ? "full" : "standard");
         } else {
           showError(error.message);
           if (CONFIG.research || CONFIG.personality) {
