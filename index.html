@@ -5244,6 +5244,22 @@
       ctaLabel: "开始聊聊 →", ranks: []
     })));
 
+    const personalityTests = [
+      ["twelve_affection", "十二系情感人格测试", "60", "✧", "哪些事会让你心动？从十二系匹配分读自己的情感画像，也可以和另一份答卷对照。", "CedarToy", "心动、表达与相处节奏", "https://doi.org/10.1037/0022-3514.50.2.392"],
+      ["lbti", "LBTI 恋爱脑分型", "20", "♡", "从十个维度找出最像你的恋爱脑原型，再看看双方眼里的天菜和毒药。", "YOU-k", "十维恋爱脑原型", "https://github.com/YOU-k/lbti"],
+      ["fwti", "FWTI 恋爱废物人格", "1＋32", "◇", "先选感情状态，再看自己的恋爱人格、附加称号和最佳搭子。", "Innei", "按感情状态选题", "https://github.com/Innei/FWTI"],
+      ["kuma", "Kuma 恋爱人格", "20", "✿", "找出你的熊类型，看看你在恋爱里怎样表达喜欢，和谁相处合拍。", "Kuma Type Shindan", "四轴恋爱风格", "https://github.com/kumatype-shindan/kuma-type-data"],
+      ["ipip_big_five", "IPIP 大五人格", "50", "◎", "从外向性到想象力，分别读懂自己的五项原始得分。", "IPIP", "五项特质独立计分", "https://ipip.ori.org/newBigFive5broadKey.htm"]
+    ];
+    games.push(...personalityTests.map(([id, name, count, glyph, desc, author, short, url]) => ({
+      id, name, category: "test", mission: "MISSION: SELF REFLECTION", location: "LOCATION: TEST HALL",
+      glyph, badge: "TEST", level: "FULL", metricLabel: "题目数", metric: count,
+      short, desc, logs: [desc, id === "twelve_affection"
+        ? `人格分类灵感来源于 @宿醉羊的<a href="https://4mexrkuzd1fqu.doubao.link/app/app_17hjyrxb10q" target="_blank" rel="noopener noreferrer">《十二系情感人设》</a>，题库参考 <a href="${url}" target="_blank" rel="noopener noreferrer">LAS 爱情态度理论</a>，计分规则、人格解读及配对分析由 CedarToy 独立设计。`
+        : `作者 · ${author}　<a href="${url}" target="_blank" rel="noopener noreferrer">原项目 ↗</a>`], stats: [], footerIcons: [glyph, "◇", "◎"],
+      tags: ["人格测评", "人机共玩"], url: "/" + id, ranks: []
+    })));
+
     // Only source-verified, enabled research scales appear in the test hall.
     const researchScales = [
       ["aidep", "学习时，你有多依赖 AI？", 22, "Wu", true, false],
@@ -6334,7 +6350,7 @@
     }
 
     const saveGameNames = {
-      ...Object.fromEntries(researchScales.map(([id, name]) => [id, name])),
+      ...Object.fromEntries([...researchScales, ...personalityTests].map(([id, name]) => [id, name])),
       turtle_soup: "海龟汤",
       eco: "生态瓶",
       ciyuwu: "词与物",
@@ -6362,7 +6378,7 @@
     };
 
     const saveGameDescriptions = {
-      ...Object.fromEntries(researchScales.map(([id]) => [id, "测试进度与最近结果。"])),
+      ...Object.fromEntries([...researchScales, ...personalityTests].map(([id]) => [id, "测试进度与最近结果。"])),
       turtle_soup: "横向推理战绩与提问表现。",
       eco: "生态瓶长期存档状态。",
       ciyuwu: "词与物跨局进度。",

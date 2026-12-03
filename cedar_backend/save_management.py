@@ -10,6 +10,7 @@ cover migration, rollback and recovery across processes.
 
 import json
 import secrets
+from .personality_tests import TITLES as PERSONALITY_TITLES
 from contextlib import ExitStack
 
 from research_scales import SCALES
@@ -192,7 +193,7 @@ def _stamp_save_owner(game, player_id, user_id, *,
         targets = [("eco_sessions", False)]
     elif game == "ciyuwu":
         targets = [("ciyuwu_sessions", False)]
-    elif game in {"mbti", "enneagram", "dnd", "love", "ecr", "humanity", "sins_virtues", "bdsmtest"} or game in SCALES:
+    elif game in {"mbti", "enneagram", "dnd", "love", "ecr", "humanity", "sins_virtues", "bdsmtest"} or game in SCALES or game in PERSONALITY_TITLES:
         targets = [("test_sessions", True), ("test_results", True)]
     else:
         return
@@ -987,7 +988,7 @@ def _delete_owned_session_rows(game, player_id, *,
             targets = [("eco_sessions", "eco", False)]
         elif game == "ciyuwu":
             targets = [("ciyuwu_sessions", "ciyuwu", False)]
-        elif game in {"dnd", "mbti", "enneagram", "love", "ecr", "humanity", "sins_virtues", "bdsmtest"} or game in SCALES:
+        elif game in {"dnd", "mbti", "enneagram", "love", "ecr", "humanity", "sins_virtues", "bdsmtest"} or game in SCALES or game in PERSONALITY_TITLES:
             targets = [("test_sessions", game, True), ("test_results", game, True)]
         else:
             return deleted
@@ -1105,7 +1106,7 @@ def _delete_save(arguments, raw_token, *,
         raise _McpError(-32602, "game 参数必填")
     if game == "turtle_soup":
         raise _McpError(-32602, "海龟汤对局数据不支持 delete_save")
-    if game not in {"eco", "ciyuwu", "dnd", "mbti", "enneagram", "love", "ecr", "humanity", "sins_virtues", "bdsmtest", "workkk", "camping_plaza", *VENDOR_GAMES} and game not in SCALES:
+    if game not in {"eco", "ciyuwu", "dnd", "mbti", "enneagram", "love", "ecr", "humanity", "sins_virtues", "bdsmtest", "workkk", "camping_plaza", *VENDOR_GAMES} and game not in SCALES and game not in PERSONALITY_TITLES:
         raise _McpError(-32602, "未知或不支持删除存档的游戏")
 
     if not raw_token:

@@ -1,0 +1,352 @@
+[
+  {
+    "id": 1,
+    "original": "Am the life of the party.",
+    "text": "我能把聚会的气氛带动起来。",
+    "dimension": "E",
+    "reverse": false
+  },
+  {
+    "id": 2,
+    "original": "Feel little concern for others.",
+    "text": "我不太关心别人。",
+    "dimension": "A",
+    "reverse": true
+  },
+  {
+    "id": 3,
+    "original": "Am always prepared.",
+    "text": "我总是事先做好准备。",
+    "dimension": "C",
+    "reverse": false
+  },
+  {
+    "id": 4,
+    "original": "Get stressed out easily.",
+    "text": "我很容易感到压力。",
+    "dimension": "ES",
+    "reverse": true
+  },
+  {
+    "id": 5,
+    "original": "Have a rich vocabulary.",
+    "text": "我的词汇量很丰富。",
+    "dimension": "I",
+    "reverse": false
+  },
+  {
+    "id": 6,
+    "original": "Don't talk a lot.",
+    "text": "我话不多。",
+    "dimension": "E",
+    "reverse": true
+  },
+  {
+    "id": 7,
+    "original": "Am interested in people.",
+    "text": "我对了解别人感兴趣。",
+    "dimension": "A",
+    "reverse": false
+  },
+  {
+    "id": 8,
+    "original": "Leave my belongings around.",
+    "text": "我随处放自己的东西。",
+    "dimension": "C",
+    "reverse": true
+  },
+  {
+    "id": 9,
+    "original": "Am relaxed most of the time.",
+    "text": "我大多数时候都很放松。",
+    "dimension": "ES",
+    "reverse": false
+  },
+  {
+    "id": 10,
+    "original": "Have difficulty understanding abstract ideas.",
+    "text": "我理解抽象的想法有困难。",
+    "dimension": "I",
+    "reverse": true
+  },
+  {
+    "id": 11,
+    "original": "Feel comfortable around people.",
+    "text": "与人相处时，我感到自在。",
+    "dimension": "E",
+    "reverse": false
+  },
+  {
+    "id": 12,
+    "original": "Insult people.",
+    "text": "我会出言侮辱别人。",
+    "dimension": "A",
+    "reverse": true
+  },
+  {
+    "id": 13,
+    "original": "Pay attention to details.",
+    "text": "我留意细节。",
+    "dimension": "C",
+    "reverse": false
+  },
+  {
+    "id": 14,
+    "original": "Worry about things.",
+    "text": "我会为各种事情担心。",
+    "dimension": "ES",
+    "reverse": true
+  },
+  {
+    "id": 15,
+    "original": "Have a vivid imagination.",
+    "text": "我的想象很生动。",
+    "dimension": "I",
+    "reverse": false
+  },
+  {
+    "id": 16,
+    "original": "Keep in the background.",
+    "text": "我习惯待在不引人注意的地方。",
+    "dimension": "E",
+    "reverse": true
+  },
+  {
+    "id": 17,
+    "original": "Sympathize with others' feelings.",
+    "text": "我体谅别人的感受。",
+    "dimension": "A",
+    "reverse": false
+  },
+  {
+    "id": 18,
+    "original": "Make a mess of things.",
+    "text": "我会把东西弄得一团糟。",
+    "dimension": "C",
+    "reverse": true
+  },
+  {
+    "id": 19,
+    "original": "Seldom feel blue.",
+    "text": "我很少感到情绪低落。",
+    "dimension": "ES",
+    "reverse": false
+  },
+  {
+    "id": 20,
+    "original": "Am not interested in abstract ideas.",
+    "text": "我对抽象的想法没有兴趣。",
+    "dimension": "I",
+    "reverse": true
+  },
+  {
+    "id": 21,
+    "original": "Start conversations.",
+    "text": "我会主动与人交谈。",
+    "dimension": "E",
+    "reverse": false
+  },
+  {
+    "id": 22,
+    "original": "Am not interested in other people's problems.",
+    "text": "我对别人的难处没有兴趣。",
+    "dimension": "A",
+    "reverse": true
+  },
+  {
+    "id": 23,
+    "original": "Get chores done right away.",
+    "text": "我会马上做完该做的杂务。",
+    "dimension": "C",
+    "reverse": false
+  },
+  {
+    "id": 24,
+    "original": "Am easily disturbed.",
+    "text": "我容易被事情弄得心神不宁。",
+    "dimension": "ES",
+    "reverse": true
+  },
+  {
+    "id": 25,
+    "original": "Have excellent ideas.",
+    "text": "我能想出很棒的主意。",
+    "dimension": "I",
+    "reverse": false
+  },
+  {
+    "id": 26,
+    "original": "Have little to say.",
+    "text": "我没多少话要说。",
+    "dimension": "E",
+    "reverse": true
+  },
+  {
+    "id": 27,
+    "original": "Have a soft heart.",
+    "text": "我心肠软。",
+    "dimension": "A",
+    "reverse": false
+  },
+  {
+    "id": 28,
+    "original": "Often forget to put things back in their proper place.",
+    "text": "我常常忘记把东西放回原处。",
+    "dimension": "C",
+    "reverse": true
+  },
+  {
+    "id": 29,
+    "original": "Get upset easily.",
+    "text": "我很容易心烦。",
+    "dimension": "ES",
+    "reverse": true
+  },
+  {
+    "id": 30,
+    "original": "Do not have a good imagination.",
+    "text": "我的想象力不太好。",
+    "dimension": "I",
+    "reverse": true
+  },
+  {
+    "id": 31,
+    "original": "Talk to a lot of different people at parties.",
+    "text": "聚会时，我会和许多不同的人聊天。",
+    "dimension": "E",
+    "reverse": false
+  },
+  {
+    "id": 32,
+    "original": "Am not really interested in others.",
+    "text": "我对别人其实没多大兴趣。",
+    "dimension": "A",
+    "reverse": true
+  },
+  {
+    "id": 33,
+    "original": "Like order.",
+    "text": "我喜欢井井有条。",
+    "dimension": "C",
+    "reverse": false
+  },
+  {
+    "id": 34,
+    "original": "Change my mood a lot.",
+    "text": "我的心情变化很大。",
+    "dimension": "ES",
+    "reverse": true
+  },
+  {
+    "id": 35,
+    "original": "Am quick to understand things.",
+    "text": "我很快就能理解事物。",
+    "dimension": "I",
+    "reverse": false
+  },
+  {
+    "id": 36,
+    "original": "Don't like to draw attention to myself.",
+    "text": "我不喜欢把别人的注意力引到自己身上。",
+    "dimension": "E",
+    "reverse": true
+  },
+  {
+    "id": 37,
+    "original": "Take time out for others.",
+    "text": "我会专门为别人腾出时间。",
+    "dimension": "A",
+    "reverse": false
+  },
+  {
+    "id": 38,
+    "original": "Shirk my duties.",
+    "text": "我会逃避自己该尽的责任。",
+    "dimension": "C",
+    "reverse": true
+  },
+  {
+    "id": 39,
+    "original": "Have frequent mood swings.",
+    "text": "我的情绪经常起伏不定。",
+    "dimension": "ES",
+    "reverse": true
+  },
+  {
+    "id": 40,
+    "original": "Use difficult words.",
+    "text": "我会使用难懂的词语。",
+    "dimension": "I",
+    "reverse": false
+  },
+  {
+    "id": 41,
+    "original": "Don't mind being the center of attention.",
+    "text": "我不介意成为大家关注的焦点。",
+    "dimension": "E",
+    "reverse": false
+  },
+  {
+    "id": 42,
+    "original": "Feel others' emotions.",
+    "text": "我能感受到别人的情绪。",
+    "dimension": "A",
+    "reverse": false
+  },
+  {
+    "id": 43,
+    "original": "Follow a schedule.",
+    "text": "我按照日程安排做事。",
+    "dimension": "C",
+    "reverse": false
+  },
+  {
+    "id": 44,
+    "original": "Get irritated easily.",
+    "text": "我很容易恼火。",
+    "dimension": "ES",
+    "reverse": true
+  },
+  {
+    "id": 45,
+    "original": "Spend time reflecting on things.",
+    "text": "我会花时间仔细思考事情。",
+    "dimension": "I",
+    "reverse": false
+  },
+  {
+    "id": 46,
+    "original": "Am quiet around strangers.",
+    "text": "我在陌生人面前很安静。",
+    "dimension": "E",
+    "reverse": true
+  },
+  {
+    "id": 47,
+    "original": "Make people feel at ease.",
+    "text": "我能让人感到自在。",
+    "dimension": "A",
+    "reverse": false
+  },
+  {
+    "id": 48,
+    "original": "Am exacting in my work.",
+    "text": "我对自己的工作要求严格。",
+    "dimension": "C",
+    "reverse": false
+  },
+  {
+    "id": 49,
+    "original": "Often feel blue.",
+    "text": "我常常感到情绪低落。",
+    "dimension": "ES",
+    "reverse": true
+  },
+  {
+    "id": 50,
+    "original": "Am full of ideas.",
+    "text": "我脑子里有很多点子。",
+    "dimension": "I",
+    "reverse": false
+  }
+]

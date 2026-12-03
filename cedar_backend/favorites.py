@@ -1,5 +1,6 @@
 """Account-owned favorites, stored alongside toy_users (never save-slot IDs)."""
 
+from .personality_tests import TITLES as PERSONALITY_TITLES
 from .display_titles import RESEARCH_TITLES, DEEPTALK_TITLES
 from deeptalk.catalog import ALIASES
 from tarot_adapter import RITUAL_DISPLAY_NAME
@@ -44,6 +45,7 @@ GAME_NAMES = {
     "sins_virtues": "七宗罪 VS 七美德",
     "bdsmtest": "属性测试"
 }
+GAME_NAMES.update(PERSONALITY_TITLES)
 GAME_NAMES.update(RESEARCH_TITLES)
 GAME_NAMES.update({game: DEEPTALK_TITLES[topic] for game, topic in ALIASES.items()})
 

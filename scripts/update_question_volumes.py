@@ -60,6 +60,14 @@ def build_metadata():
                                                [q['option_a'],q['option_b']] if 'option_a' in q else
                                                [o['text'] for o in q['options']]
                                                for q in questions.get_questions(mode)]) for mode in modes]}
+    import open_personality_tests as opened
+    from open_personality_tests.fwti import STATUSES
+    from twelve_affection.questions import QUESTIONS
+    for game in ('twelve_affection', *opened.GAMES):
+        paths = [(status, opened.get_questions(game, i)) for i, status in enumerate(STATUSES)] if game == 'fwti' else [
+            ('', QUESTIONS if game == 'twelve_affection' else opened.get_questions(game))]
+        games[game] = {'variants': [variant(qs, mode, [[o['text'] for o in q['options']] for q in qs])
+                                    for mode, qs in paths]}
     games['bdsmtest'] = {'unavailable': '原站实时出题，无稳定本地题包；不据93题提示推算'}
     return {'encoding': 'cl100k_base', 'tiktoken_version': tiktoken.__version__,
             'method': 'Unicode len and per-text cl100k_base; each question stem once, each unique option set once',

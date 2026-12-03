@@ -371,6 +371,7 @@
     .review-actions { display: flex; flex-wrap: nowrap; justify-content: space-between; gap: clamp(6px, 2vw, 12px); }
     .review-actions .pixel-button { flex: 1 1 0; min-width: 0; padding-inline: clamp(5px, 2vw, 16px); white-space: nowrap; font-size: clamp(9px, 2.5vw, 12px); }
     .source { margin: 24px 0 0; color: var(--muted); text-align: center; font-size: 12px; }
+    #shareOutput { white-space: pre-line; overflow-wrap: anywhere; user-select: all; }
     .source a { color: var(--purple-darker); }
     .entertainment-badge { width: fit-content; margin: 10px 0 0 auto; color: var(--purple-darker); border: 2px solid var(--purple); padding: 4px 8px; font-size: 9px; letter-spacing: .12em; }
     .loading { display: grid; min-height: 260px; place-items: center; color: var(--purple-dark); text-align: center; }
@@ -461,10 +462,13 @@
           <div class="result-structured" id="resultStructured"></div>
           <p class="result-text" id="resultText" hidden></p>
         </div>
-        <div class="actions">
+        <div class="actions" id="resultActions">
+          <button class="pixel-button secondary pixel" id="shareButton" type="button" hidden>分享结果</button>
+          <button class="pixel-button secondary pixel" id="unshareButton" type="button" hidden>撤回对测码</button>
           <button class="pixel-button pixel" id="restartButton" type="button">RETEST →</button>
           <a class="pixel-button secondary pixel" href="/?tab=test">BACK TO ARCADE</a>
         </div>
+        <p class="question-intro" id="shareOutput" hidden></p>
         <div class="compare-box" id="compareBox" hidden>
           <h3>双人对测</h3>
           <p>输入对方用户名或账号 id；游客可输入 guest: 开头的 id。无需授权，游客与账号同权。</p>
@@ -495,12 +499,13 @@
         "内圈：最高程度的关怀，觉得自己有道德义务保障其福祉，并对其所受待遇负有个人责任。"
       ]
     };
-    const hasModes = ["mbti", "enneagram"].includes(CONFIG.game);
+    const hasModes = CONFIG.personality || ["mbti", "enneagram"].includes(CONFIG.game);
     const TOKEN_KEY = "cedartoy_token";
     const GUEST_KEY = "cedartoy_guest_web_player_id";
     const panels = ["loadingPanel", "modePanel", "questionPanel", "reviewPanel", "resultPanel"];
     let activeState = null;
     let answers = [];
+    let fwtiChanges = [];
     let cursor = 0;
     let busy = false;
     let restartSessionId = null;
@@ -523,7 +528,21 @@
       $("pageDisclaimer").textContent = CONFIG.disclaimer || "";
       $("pageDisclaimer").hidden = !CONFIG.disclaimer;
     }
-    if (CONFIG.game === "enneagram") {
+    if (CONFIG.personality) {
+      setResearchLinkedText($("source"), CONFIG.source);
+      if (CONFIG.game === "twelve_affection") {
+        const [original, theory] = $("source").querySelectorAll("a");
+        original.textContent = "查看原版";
+        theory.textContent = "LAS 理论来源";
+        $("modePanel").append($("source"));
+      }
+      document.querySelector(".entertainment-badge").hidden = true;
+      $("modePanel").querySelector(".lead").textContent = "逐题模式随答随存。快速模式保留本机草稿，最后统一提交。";
+      $("compareBox").querySelector("p").textContent = "分享后，持码人和绑定账号可用本次成绩对测。输入对方的对测码，或已分享的绑定账号（小机可用 ID:槽号）。";
+      if (CONFIG.compare) $("shareButton").textContent = "分享结果与对测码";
+      $("comparePlayerId").placeholder = "对测码或绑定账号";
+      $("comparePlayerId").setAttribute("aria-label", "对方的对测码或绑定账号");
+    } else if (CONFIG.game === "enneagram") {
       $("source").textContent = "题库来自 kcdjmaxx/enneagram-llm-evaluator · ";
       const sourceLink = document.createElement("a");
       sourceLink.href = "https://github.com/kcdjmaxx/enneagram-llm-evaluator";
@@ -669,7 +688,7 @@
       });
       if (response.status === 401 && token() && retryGuest) {
         // A research write must not be replayed under a different identity.
-        if (CONFIG.research) throw new Error("登录已失效，请重新登录后刷新；当前答案仍保留在本机。");
+        if (CONFIG.research || CONFIG.personality) throw new Error("登录已失效，请重新登录后刷新；当前答案仍保留在本机。");
         localStorage.removeItem(TOKEN_KEY);
         return api(action, payload, false);
       }
@@ -681,14 +700,17 @@
       return data;
     }
 
-    function renderModes() {
+    function renderModes(forRestart = false) {
       $("aidepSharing")?.remove();
-      activeState = null;
+      if (!forRestart) activeState = null;
       answers = [];
       cursor = 0;
       $("statusText").textContent = "SYSTEM / SELECT MODE";
       $("modes").innerHTML = "";
-      const modeItems = CONFIG.game === "enneagram"
+      const modeItems = CONFIG.personality
+        ? [{edition: "full", label: "逐题作答", desc: "每题保存，可返回改答"},
+           {edition: "full_fast", label: "快速答题", desc: CONFIG.game === "fwti" ? "先选状态，再集中提交 32 题" : "答齐后核对并提交"}]
+        : CONFIG.game === "enneagram"
         ? [
             {edition: "quick", label: "快速型 · 36题 A/B", desc: "快速查看主型与脑、心、腹三中心相对分"},
             {edition: "complete", label: "完整型 · 180题", desc: "完整计算主型、侧翼、三中心与 tritype 推测"}
@@ -717,6 +739,7 @@
     let ignoredDrafts = [];
     let lastDraftRaw = null;
     function currentDraftKey() {
+      if (CONFIG.personality) return `${draftKey()}_${activeState.session_id}_${activeState.answer_revision}`;
       return CONFIG.research ? `${draftKey()}_session_${activeState.session_id}` : draftKey();
     }
     function preserveDraft(raw) {
@@ -784,13 +807,31 @@
       resumeChoice("重新开始？", activeState.complete
         ? "上次成绩会保留，完成新测试后更新。"
         : "重新开始会替换本次未完成的进度。", [
-        {label: activeState.complete ? "保留上次成绩" : "继续上次测试", run: () => { if (!activeState.complete) { restoreDraft(activeState); renderQuestion(); } }},
-        {label: "重新开始", run: () => { restartSessionId = activeState.session_id; start("full", true); }}
+        {label: activeState.complete ? "保留上次成绩" : "继续上次测试", run: () => { if (!activeState.complete && !CONFIG.personality) { restoreDraft(activeState); renderQuestion(); } }},
+        {label: "重新开始", run: () => { restartSessionId = activeState.session_id; if (CONFIG.personality) renderModes(true); else start("full", true); }}
       ]);
     }
     function restoreDraft(state, pendingDraft) {
       answers = Array(state.total).fill(null);
       cursor = 0;
+      if (CONFIG.personality) {
+        fwtiChanges = [];
+        state.saved_answers.forEach((v, i) => { answers[i] = v; });
+        cursor = Math.min(state.progress, state.total - 1);
+        if (state.mode === "full_fast") {
+          try {
+            const saved = JSON.parse(localStorage.getItem(currentDraftKey()));
+            if (saved?.answers?.length === state.total && saved.answers.every((v,i) =>
+                (i >= state.progress || v === state.saved_answers[i]) &&
+                (v === null || state.questions[i].options.some(o => o.value === v)))) {
+              answers = saved.answers;
+              if (CONFIG.game === "fwti") fwtiChanges = saved.changes || [];
+              cursor = Math.min(state.total - 1, Math.max(0, saved.cursor || 0));
+            }
+          } catch (_) {}
+        }
+        return;
+      }
       if (!CONFIG.research) {
         try {
           const base = currentDraftKey(), candidates = [];
@@ -917,6 +958,7 @@
         session_id: activeState.session_id,
         edition: activeState.edition,
         total: activeState.total,
+        ...(CONFIG.game === "fwti" && activeState.mode === "full_fast" ? {changes: fwtiChanges} : {}),
         answers: [...answers],
         ...(CONFIG.research && activeState.mode === "full" ? {base_answers: activeState.saved_answers} : {}),
         cursor,
@@ -939,7 +981,7 @@
     function clearDraft() {
       // Research drafts may contain choices never acknowledged by the server.
       // Keep them by run instead of deleting them when a result/retest arrives.
-      if (activeState && !CONFIG.research) {
+      if (activeState && !CONFIG.research && !CONFIG.personality) {
         const raw = localStorage.getItem(draftKey());
         if (raw !== null) preserveDraft(raw);
         localStorage.removeItem(draftKey());
@@ -964,17 +1006,25 @@
       restartSessionId = null;
       setIdentity(state);
       if (state.complete) {
+        if (CONFIG.personality) {
+          $("resultActions").prepend($("restartButton"));
+          $("shareOutput").hidden = true;
+          $("shareButton").hidden = false;
+          $("unshareButton").hidden = !state.shared;
+        }
         clearDraft();
         $("statusText").textContent = "SYSTEM / SCAN COMPLETE";
+        if (CONFIG.personality) { $("compareButton").dataset.view = ""; $("compareButton").textContent = "COMPARE →"; }
         renderResult(state.result_data, state.result || "结果已生成。");
-        $("compareBox").hidden = !(CONFIG.game === "love" || CONFIG.game === "ecr");
+        $("compareBox").hidden = !(CONFIG.compare || CONFIG.game === "love" || CONFIG.game === "ecr");
         showPanel("resultPanel");
         if (CONFIG.game === "aidep" && state.identity === "account" && token()) mountAidepSharing(state);
         scrollToResultPanel();
         return;
       }
+      if (CONFIG.personality) document.querySelector(".question-actions").append($("restartButton"));
       restoreDraft(state, pendingDraft);
-      $("statusText").textContent = CONFIG.research && state.mode === "full" ? "SYSTEM / SAVED PROGRESS" : "SYSTEM / LOCAL SAVE";
+      $("statusText").textContent = (CONFIG.research || CONFIG.personality) && state.mode === "full" ? "SYSTEM / SAVED PROGRESS" : "SYSTEM / LOCAL SAVE";
       renderQuestion();
       showPanel("questionPanel");
     }
@@ -1098,9 +1148,11 @@
         : CONFIG.game === "enneagram"
         ? (activeState.edition === "quick" ? "快速型 · 36题 A/B" : "完整型 · 180题")
         : ({dnd: "九阵营 · 36题", love: "爱之语 · 30题", ecr: "依恋类型 · 36题", humanity: "人类浓度 · 20题", sins_virtues: "七宗罪 VS 七美德 · 35题"}[CONFIG.game] || "测试");
-      $("progressLabel").textContent = `${cursor + 1} / ${activeState.total}`;
+      if (CONFIG.personality) $("modeLabel").textContent = activeState.mode === "full" ? "逐题作答" : "快速答题";
+      const meta = CONFIG.game === "fwti" && cursor === 0;
+      $("progressLabel").textContent = meta ? "感情状态" : CONFIG.game === "fwti" ? `${cursor} / 32` : `${cursor + 1} / ${activeState.total}`;
       $("progressFill").style.width = `${Math.max(2, answeredCount / activeState.total * 100)}%`;
-      $("questionNumber").textContent = `QUESTION ${question.number}`;
+      $("questionNumber").textContent = meta ? "前置题" : `QUESTION ${CONFIG.game === "fwti" ? cursor : question.number}`;
       $("questionText").textContent = question.text;
       // Human-page copy only; retain the shared instructions in the API/MCP state.
       const instructions = CONFIG.game === "bsr"
@@ -1151,7 +1203,7 @@
       $("saveAnswerButton").disabled = busy || !Number.isInteger(answers[cursor]);
       $("previousButton").hidden = false;
       $("previousButton").disabled = busy || cursor === 0;
-      $("reviewButton").hidden = sequential || !answers.every(Number.isInteger);
+      $("reviewButton").hidden = sequential || (CONFIG.personality && (meta || activeState.mode === "full")) || !answers.every(Number.isInteger);
     }
     function renderResearchOptions(question) {
       const bareNumber = option => String(option.text).trim() === String(option.value);
@@ -1398,7 +1450,7 @@
       button.className = className;
       button.textContent = label;
       button.classList.toggle("selected", answers[cursor] === value);
-      if (CONFIG.research) button.setAttribute("aria-pressed", String(answers[cursor] === value));
+      if (CONFIG.research || CONFIG.personality) button.setAttribute("aria-pressed", String(answers[cursor] === value));
       button.addEventListener("click", () => answer(value));
       container.appendChild(button);
       return button;
@@ -1411,11 +1463,11 @@
       setButtonsDisabled(true);
       $("statusText").textContent = "SYSTEM / INITIALIZING";
       try {
-        if (discardDraft && activeState && !CONFIG.research) localStorage.removeItem(draftKey());
-        renderState(await api("start", CONFIG.research ? {mode: edition, restart: !!restartSessionId, confirm: discardDraft, session_id: restartSessionId, expected_revision: activeState?.answer_revision} : hasModes ? {edition} : {}));
+        if (discardDraft && activeState && !CONFIG.research && !CONFIG.personality) localStorage.removeItem(draftKey());
+        renderState(await api("start", (CONFIG.research || CONFIG.personality) ? {mode: edition, restart: !!restartSessionId, confirm: discardDraft, session_id: restartSessionId, expected_revision: activeState?.answer_revision} : hasModes ? {edition} : {}));
       } catch (error) {
         showError(error.message);
-        if (CONFIG.research && activeState) {
+        if ((CONFIG.research || CONFIG.personality) && activeState) {
           $("statusText").textContent = "SYSTEM / RETRY";
         } else if (hasModes) {
           renderModes();
@@ -1426,11 +1478,39 @@
       } finally {
         busy = false;
         setButtonsDisabled(false);
-        if (CONFIG.research && activeState && !activeState.complete) renderQuestion();
+        if ((CONFIG.research || CONFIG.personality) && activeState && !activeState.complete) renderQuestion();
       }
     }
-    async function answer(value) {
+    async function answer(value, confirmedBranch = false) {
       if (busy || !activeState) return;
+      if (CONFIG.personality && (activeState.mode === "full" || CONFIG.game === "fwti" && cursor === 0)) {
+        const next = cursor + 1;
+        const sameStatus = CONFIG.game === "fwti" && cursor === 0 && activeState.saved_answers[0] === value;
+        if (sameStatus) { goToQuestion(next); return; }
+        if (CONFIG.game === "fwti" && cursor === 0 && answers.slice(1).some(Number.isInteger) && !confirmedBranch) {
+          resumeChoice("更换感情状态？", "切换后会重新加载这条路径的 32 题，原路径答案将清空。", [
+            {label: "保留当前状态", run: () => {}},
+            {label: "切换并重新答题", run: () => answer(value, true)}
+          ]);
+          return;
+        }
+        busy = true;
+        setButtonsDisabled(true);
+        showError();
+        try {
+          const state = await api("answer", {answer: value, question_id: activeState.questions[cursor].id,
+            ...(fwtiChanges.length ? {changes: fwtiChanges, branch_answers: answers.slice(1)} : {}),
+            session_id: activeState.session_id, expected_revision: activeState.answer_revision});
+          renderState(state);
+          if (!state.complete) cursor = Math.min(next, state.progress, state.total - 1);
+        } catch (error) { showError(error.message); }
+        finally {
+          busy = false;
+          setButtonsDisabled(false);
+          if (!activeState.complete) renderQuestion();
+        }
+        return;
+      }
       if (CONFIG.research && activeState.mode === "full") {
         answers[cursor] = value;
         try { saveDraft(); }
@@ -1441,6 +1521,9 @@
         $("answers").querySelector(".selected")?.focus({preventScroll: true});
         await saveResearchAnswer(Math.min(cursor + 1, activeState.total - 1), false);
         return;
+      }
+      if (CONFIG.game === "fwti" && cursor > 0 && Number.isInteger(answers[cursor]) && answers[cursor] !== value) {
+        fwtiChanges.push([activeState.questions[cursor].id, answers[cursor], value]);
       }
       answers[cursor] = value;
       if (cursor < activeState.total - 1) cursor += 1;
@@ -1822,8 +1905,8 @@
       return true;
     }
 
-    function drawSinsVirtuesRadar(canvas, axes) {
-      if (!canvas?.getContext || !Array.isArray(axes) || axes.length !== 14) return;
+    function drawResultRadar(canvas, axes) {
+      if (!canvas?.getContext || !Array.isArray(axes) || ![12, 14].includes(axes.length)) return;
       const pageStyles = getComputedStyle(document.documentElement);
       const color = (name) => pageStyles.getPropertyValue(name).trim();
       const colors = {
@@ -1841,6 +1924,7 @@
       canvas.width = Math.round(cssWidth * pixelRatio);
       canvas.height = Math.round(cssHeight * pixelRatio);
       const context = canvas.getContext("2d");
+      if (!context) return;
       context.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
       context.clearRect(0, 0, cssWidth, cssHeight);
 
@@ -1879,14 +1963,16 @@
         context.stroke();
       });
 
+      const single = axes.length === 12;
       const datasetIndexes = {
+        all: axes.map((_, i) => i),
         virtue: [1, 2, 3, 4, 5, 6, 7],
         sin: [0, 13, 12, 11, 10, 9, 8]
       };
       const drawDataset = (group, stroke) => {
         const points = datasetIndexes[group]
           .map((index) => pointAt(radius * axes[index].score / 100, index));
-        const pathPoints = [{x: centerX, y: centerY}, ...points, {x: centerX, y: centerY}];
+        const pathPoints = single ? points : [{x: centerX, y: centerY}, ...points, {x: centerX, y: centerY}];
         tracePolygon(pathPoints);
         context.fillStyle = stroke;
         context.globalAlpha = .2;
@@ -1903,8 +1989,11 @@
           context.fill();
         });
       };
-      drawDataset("sin", colors.sin);
-      drawDataset("virtue", colors.virtue);
+      if (single) drawDataset("all", colors.sin);
+      else {
+        drawDataset("sin", colors.sin);
+        drawDataset("virtue", colors.virtue);
+      }
 
       const labelRadius = radius + labelGap;
       const labelSize = compact ? 10 : 12;
@@ -1915,18 +2004,18 @@
         context.textAlign = horizontal > .22 ? "left" : horizontal < -.22 ? "right" : "center";
         context.textBaseline = "alphabetic";
         context.font = `700 ${labelSize}px -apple-system, BlinkMacSystemFont, "Microsoft YaHei", sans-serif`;
-        context.fillStyle = axis.group === "sin" ? colors.sin : colors.virtue;
+        context.fillStyle = single || axis.group === "sin" ? colors.sin : colors.virtue;
         context.fillText(axis.label, position.x, position.y);
         context.font = `${labelSize - 1}px "Silkscreen", "Microsoft YaHei", sans-serif`;
-        context.fillText(`${resultPercent(axis.score)}%`, position.x, position.y + labelSize + 2);
+        context.fillText(single ? String(axis.score) : `${resultPercent(axis.score)}%`, position.x, position.y + labelSize + 2);
       });
     }
 
-    function mountSinsVirtuesRadar(canvas, axes) {
+    function mountResultRadar(canvas, axes) {
       let frame = 0;
       const redraw = () => {
         cancelAnimationFrame(frame);
-        frame = requestAnimationFrame(() => drawSinsVirtuesRadar(canvas, axes));
+        frame = requestAnimationFrame(() => drawResultRadar(canvas, axes));
       };
       redraw();
       if ("ResizeObserver" in window) {
@@ -1993,7 +2082,7 @@
       radarCard.append(legend, radarShell);
       radarSection.appendChild(radarCard);
       root.appendChild(radarSection);
-      resultRadarCleanup = mountSinsVirtuesRadar(radar, axes);
+      resultRadarCleanup = mountResultRadar(radar, axes);
 
       const section = makeResultElement("section", "result-section");
       section.appendChild(makeResultElement("h3", "", "七组成对分数（两侧各自 0—100）"));
@@ -2272,6 +2361,57 @@
       return true;
     }
 
+    function renderPersonalityResult(root, data) {
+      if (data.kind === CONFIG.game + "_compare") {
+        const p = data.pair;
+        if (CONFIG.game === "twelve_affection") {
+          appendResultTextSection(root, `双人综合匹配 · ${data.score} / 100`, "按两份答卷各自的类型分布加权。");
+          for (const [side, person] of [["我", data.player_a], ["对方", data.player_b]]) {
+            appendResultTextSection(root, side + "的类型权重", Object.entries(person.weights)
+              .map(([n, w]) => `${n} ${(100*w).toFixed(1)}%`).join("　"));
+          }
+          const example = data.player_a.low_separation || data.player_b.low_separation;
+          appendResultTextSection(root, `${p.types.join(" × ")} · ${example ? "配对示例" : "类型配对"} ${p.score} 分`,
+            `相处节奏 ${p.components.pace}/40　表达互读 ${p.components.expression}/30　冲突修复 ${p.components.repair}/30`);
+          for (const [k,title] of [["attraction","互相吸引"],["friction","磨合点"],["practice","相处建议"]])
+            appendResultTextSection(root, title, p[k]);
+          appendResultListSection(root, "两份答卷的十二维差异", data.dimension_differences.map(d =>
+            `${d.name} · 我 ${d.a} ／ 对方 ${d.b}（差 ${d.gap}）`));
+          for (const note of data.notes) appendResultTextSection(root, note.title, note.paragraphs.join("\n\n"));
+        } else if (CONFIG.game === "lbti") {
+          appendResultTextSection(root, "两份答卷的方向匹配", data.description);
+        } else if (CONFIG.game === "fwti") {
+          appendResultTextSection(root, `${p.a} × ${p.b}`, `原型配对分 ${p.score.toFixed(2)}`);
+          for (const m of p.matches) appendResultListSection(root, m.owner + (m.side === "best" ? "的最佳搭子" : "的最糟搭子"), [m.summary, ...m.reasons]);
+        } else {
+          appendResultTextSection(root, `${p.level} · ${p.score} 分`, p.headline);
+          appendResultListSection(root, "合拍之处", p.goodPoints);
+          appendResultListSection(root, "相处时留意", p.watchPoints);
+          appendResultListSection(root, "相处建议", p.advice);
+        }
+        return true;
+      }
+      if (data.kind !== CONFIG.game || !Array.isArray(data.sections)) return false;
+      const hero = makeResultElement("div", "result-hero");
+      hero.appendChild(makeResultElement("h2", "", data.headline));
+      root.appendChild(hero);
+      for (const section of data.sections) {
+        if (section.radar) {
+          const shell = makeResultElement("div", "sins-virtues-radar-shell");
+          const canvas = makeResultElement("canvas", "sins-virtues-radar");
+          canvas.setAttribute("aria-label", "十二系匹配分雷达图，逐项分数见下表");
+          canvas.setAttribute("role", "img");
+          shell.append(canvas);
+          root.append(shell);
+          resultRadarCleanup = mountResultRadar(canvas, section.bars.map(b => ({label: b.label, score: b.value})));
+        }
+        if (section.bars) appendMetricBars(root, section.bars, section.title);
+        if (section.items) appendResultListSection(root, section.title, section.items);
+        if (section.paragraphs) appendResultTextSection(root, section.title, section.paragraphs.join("\n\n"));
+      }
+      return true;
+    }
+
     function renderResult(data, fallbackText) {
       const root = $("resultStructured");
       const fallback = $("resultText");
@@ -2282,7 +2422,8 @@
       root.innerHTML = "";
       let rendered = false;
       try {
-        if (CONFIG.research) rendered = renderResearchResult(root, data);
+        if (CONFIG.personality) rendered = renderPersonalityResult(root, data);
+        else if (CONFIG.research) rendered = renderResearchResult(root, data);
         else if (data?.kind === "mbti") rendered = renderMbtiResult(root, data);
         else if (data?.kind === "enneagram") rendered = renderEnneagramResult(root, data);
         else if (data?.kind === "dnd") rendered = renderDndResult(root, data);
@@ -2299,7 +2440,7 @@
       fallback.hidden = rendered;
       if (!rendered) {
         root.innerHTML = "";
-        fallback.textContent = CONFIG.research ? "暂时无法展示分数，请刷新重试。" : fallbackText;
+        fallback.textContent = (CONFIG.research || CONFIG.personality) ? "暂时无法展示分数，请刷新重试。" : fallbackText;
       }
     }
 
@@ -2310,7 +2451,12 @@
       setButtonsDisabled(true);
       $("statusText").textContent = "SYSTEM / CALCULATING";
       try {
-        renderState(await api("answer_batch", {answers: [...answers]}));
+        const key = currentDraftKey();
+        renderState(await api("answer_batch", CONFIG.personality
+          ? {answers: answers.slice(activeState.progress), expected_revision: activeState.answer_revision,
+             ...(fwtiChanges.length ? {changes: fwtiChanges} : {})}
+          : {answers: [...answers]}));
+        if (CONFIG.personality) localStorage.removeItem(key);
       } catch (error) {
         showError(error.message);
         $("statusText").textContent = "SYSTEM / RETRY";
@@ -2323,8 +2469,14 @@
     async function compareResults() {
       if (busy) return;
       const playerId = $("comparePlayerId").value.trim();
+      if (CONFIG.personality && $("compareButton").dataset.view === "pair") {
+        $("compareButton").dataset.view = "";
+        $("compareButton").textContent = "COMPARE →";
+        renderState(activeState);
+        return;
+      }
       if (!playerId) {
-        showError("请输入对方用户名或账号 id；游客请输入 guest: 开头的 id");
+        showError(CONFIG.personality ? "请输入对测码或绑定账号。" : "请输入对方用户名或账号 id；游客请输入 guest: 开头的 id");
         return;
       }
       busy = true;
@@ -2332,7 +2484,17 @@
       setButtonsDisabled(true);
       $("statusText").textContent = "SYSTEM / COMPARING";
       try {
-        renderState(await api("compare", {player_id_b: playerId}));
+        const pair = await api("compare", {player_id_b: playerId, session_id: activeState.session_id});
+        if (CONFIG.personality) {
+          renderResult(pair.result_data, pair.result);
+          $("compareButton").dataset.view = "pair";
+          $("compareButton").textContent = "返回我的结果";
+          $("shareButton").hidden = true;
+          $("unshareButton").hidden = true;
+          $("shareOutput").hidden = true;
+          $("statusText").textContent = "SYSTEM / COMPARE";
+          scrollToResultPanel();
+        } else renderState(pair);
       } catch (error) {
         showError(error.message);
         $("statusText").textContent = "SYSTEM / RETRY";
@@ -2353,7 +2515,7 @@
           else await start(CONFIG.research ? "full" : "standard");
         } else {
           showError(error.message);
-          if (CONFIG.research) {
+          if (CONFIG.research || CONFIG.personality) {
             $("statusText").textContent = "SYSTEM / RETRY";
             $("loadingPanel").querySelector("span").textContent = "连接失败，请刷新重试";
             showPanel("loadingPanel");
@@ -2372,7 +2534,7 @@
     $("submitButton").addEventListener("click", submitAnswers);
     $("compareButton").addEventListener("click", compareResults);
     $("restartButton").addEventListener("click", () => {
-      if (CONFIG.research) {
+      if (CONFIG.research || CONFIG.personality) {
         requestRestart();
         return;
       }
@@ -2381,6 +2543,25 @@
       if (hasModes) renderModes();
       else start("standard", true);
     });
+    async function shareResult(revoke) {
+      if (busy || !activeState?.complete) return;
+      busy = true;
+      setButtonsDisabled(true);
+      try {
+        const data = await api(revoke ? "unshare" : "share", {session_id: activeState.session_id});
+        const text = data.summary + (data.pair_code ? "\n对测码 " + data.pair_code : "");
+        $("shareOutput").textContent = revoke ? "对测码已撤回。" : text;
+        $("shareOutput").hidden = false;
+        $("unshareButton").hidden = revoke || !data.pair_code;
+        activeState.shared = !revoke && !!data.pair_code;
+        if (!revoke && navigator.clipboard) {
+          try { await navigator.clipboard.writeText(text); } catch (_) { /* Selectable text remains available. */ }
+        }
+      } catch (error) { showError(error.message); }
+      finally { busy = false; setButtonsDisabled(false); }
+    }
+    $("shareButton").addEventListener("click", () => shareResult(false));
+    $("unshareButton").addEventListener("click", () => shareResult(true));
     resume();
   </script>
 </body>

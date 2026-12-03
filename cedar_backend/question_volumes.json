@@ -391,6 +391,82 @@
         }
       ]
     },
+    "twelve_affection": {
+      "variants": [
+        {
+          "mode": "",
+          "count": 60,
+          "chars": 1630,
+          "tokens": 2017,
+          "text_sha256": "457f5e35563be77e8827b36f47ed41fd3db5a1cc87bf6eb96cd30e5b4e559eae"
+        }
+      ]
+    },
+    "lbti": {
+      "variants": [
+        {
+          "mode": "",
+          "count": 20,
+          "chars": 1417,
+          "tokens": 1687,
+          "text_sha256": "698422709cff5dabc90237efc716f6faa02b2d28726e93d39eb299020c247c0d"
+        }
+      ]
+    },
+    "fwti": {
+      "variants": [
+        {
+          "mode": "dating",
+          "count": 33,
+          "chars": 3003,
+          "tokens": 3501,
+          "text_sha256": "1e63bbc5876c095025da809585a8be828bee8c664ed6d932fdcc04bdcd588706"
+        },
+        {
+          "mode": "ambiguous",
+          "count": 33,
+          "chars": 3063,
+          "tokens": 3619,
+          "text_sha256": "5c3d24e3211d61c7583a60197b1507323833419a0ef777ae0a55cee36b726869"
+        },
+        {
+          "mode": "crush",
+          "count": 33,
+          "chars": 3114,
+          "tokens": 3692,
+          "text_sha256": "d2cbf9de789b164faafe838b81fd2df9388feea76528e811a31c46fda7ed6243"
+        },
+        {
+          "mode": "solo",
+          "count": 33,
+          "chars": 2400,
+          "tokens": 2879,
+          "text_sha256": "a6236ac875e1cf4eb921dd758922bd780395fb08a3d1698d39e5b1941e0bdaa0"
+        }
+      ]
+    },
+    "kuma": {
+      "variants": [
+        {
+          "mode": "",
+          "count": 20,
+          "chars": 389,
+          "tokens": 481,
+          "text_sha256": "a9f9525e0c4a73b96af83bdd54d19911b457eec723215385d937444bdd6695a1"
+        }
+      ]
+    },
+    "ipip_big_five": {
+      "variants": [
+        {
+          "mode": "",
+          "count": 50,
+          "chars": 548,
+          "tokens": 668,
+          "text_sha256": "566192191dab52510d14a92e0af15d41bb6c964f9d071dcee141fec12bf90e92"
+        }
+      ]
+    },
     "bdsmtest": {
       "unavailable": "原站实时出题，无稳定本地题包；不据93题提示推算"
     }

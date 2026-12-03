@@ -11,6 +11,7 @@ import autochess_adapter
 from shared_craft_adapter.client import ContentResult
 
 import research_scales
+from . import personality_tests
 from deeptalk.catalog import ALIASES as DEEPTALK_ALIASES
 from scale_test_engine import JsonRpcError as ScaleError
 
@@ -273,6 +274,7 @@ def _deserialize_object_param(value, param_name, *,
 
 def _tool_play_inner(arguments, path_token, *, defer_duel, authenticated_account,
     _aidep_shared_result,
+    _personality_action,
     GUEST_PREFIX,
     IDENTITY_GAMES,
     MIN_SAVE_SLOT,
@@ -376,6 +378,8 @@ def _tool_play_inner(arguments, path_token, *, defer_duel, authenticated_account
                 if authenticated_account is not None
                 else _current_account(path_token)
             )
+            if game in personality_tests.TITLES and not account_user.get("is_ai"):
+                raise _McpError(-32003, "人类账号请使用网页测评。")
             if game not in {"puzzle_box", "deeptalk"}:
                 if not (game == "candle" and action == "feedback"):
                     _auto_migrate_legacy_account_saves(account_user)
@@ -386,6 +390,8 @@ def _tool_play_inner(arguments, path_token, *, defer_duel, authenticated_account
             arguments = _without_slot_param(arguments)
             raw = _reported_player_id(arguments)
             guest = _guest_player_id(raw)
+            if game in personality_tests.TITLES and not personality_tests.is_mcp_guest(guest):
+                raise _McpError(-32602, "请使用独立的 MCP 游客身份。")
             if game == "candle" and (not isinstance(guest, str) or not guest.startswith(GUEST_PREFIX)):
                 raise _McpError(-32602, "《烛》游客 player_id 仅支持字母数字，不能指定账号存档槽")
             if guest != raw:
@@ -499,6 +505,13 @@ def _tool_play_inner(arguments, path_token, *, defer_duel, authenticated_account
         response = _play_scale(enneagram_handler, "enneagram", merged_arguments)
     elif game == "dnd":
         response = _play_dnd(merged_arguments)
+    elif game in personality_tests.TITLES:
+        try:
+            response = _personality_action(game, action, merged_arguments, account=account_user)
+        except ScaleError as exc:
+            raise _McpError(exc.code, exc.message) from exc
+        if action == "compare":
+            response.pop("result_data", None)
     elif game in research_scales.MCP_GAMES:
         if str(merged_arguments.get("player_id", "")).startswith("guest:web"):
             raise _McpError(-32602, "网页游客身份不能用于 MCP 量表，请使用独立游客身份。")

@@ -131,7 +131,8 @@ def _human_test_player_context(
         raise error_class(-32602, "游客请求缺少 player_id")
     if guest_player_id_re.fullmatch(reported_player_id) is None:
         raise error_class(-32602, "游客 player_id 必须使用 guest:web 命名空间")
-    if config["handler"].PLAYER_ID_RE.fullmatch(reported_player_id) is None:
+    player_pattern = config.get("player_id_re") or config["handler"].PLAYER_ID_RE
+    if player_pattern.fullmatch(reported_player_id) is None:
         raise error_class(-32602, "player_id 格式不合法")
     return reported_player_id, "guest", None
 

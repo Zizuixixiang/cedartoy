@@ -10,6 +10,7 @@ import sqlite3
 import stat
 import threading
 import time
+from .personality_tests import TITLES as PERSONALITY_TITLES
 from collections import OrderedDict
 from contextlib import closing
 
@@ -71,32 +72,20 @@ def _test_stats(
     sessions_db_connect,
 ):
     player_ids = game_player_ids(user)
-    if not player_ids or not sessions_db_path.exists():
-        return {game: {"test_count": 0} for game in ("mbti", "enneagram", "dnd", "love", "ecr", "humanity", "sins_virtues", "bdsmtest")}
-    placeholders = ",".join("?" * len(player_ids))
-    counts = {game: 0 for game in ("mbti", "enneagram", "dnd", "love", "ecr", "humanity", "sins_virtues", "bdsmtest")}
-    with sessions_db_connect() as conn:
-        rows = conn.execute(
-            f"""
-            SELECT game, COUNT(*) AS test_count
-            FROM test_results
-            WHERE player_id IN ({placeholders}) AND game IN ('mbti', 'enneagram', 'dnd', 'love', 'ecr', 'humanity', 'sins_virtues', 'bdsmtest')
-            GROUP BY game
-            """,
-            player_ids,
-        ).fetchall()
-        for row in rows:
-            counts[row["game"]] = int(row["test_count"])
-    return {
-        "mbti": {"test_count": counts["mbti"]},
-        "enneagram": {"test_count": counts["enneagram"]},
-        "dnd": {"test_count": counts["dnd"]},
-        "love": {"test_count": counts["love"]},
-        "ecr": {"test_count": counts["ecr"]},
-        "humanity": {"test_count": counts["humanity"]},
-        "sins_virtues": {"test_count": counts["sins_virtues"]},
-        "bdsmtest": {"test_count": counts["bdsmtest"]},
-    }
+    games = ("mbti", "enneagram", "dnd", "love", "ecr", "humanity", "sins_virtues", "bdsmtest", *PERSONALITY_TITLES)
+    counts = {game: {"test_count": 0} for game in games}
+    if player_ids and sessions_db_path.exists():
+        placeholders = ",".join("?" * len(player_ids))
+        game_params = ",".join("?" * len(games))
+        with sessions_db_connect() as conn:
+            rows = conn.execute(
+                f"SELECT game, COUNT(*) AS test_count FROM test_results "
+                f"WHERE player_id IN ({placeholders}) AND game IN ({game_params}) GROUP BY game",
+                (*player_ids, *games),
+            )
+            for row in rows:
+                counts[row["game"]]["test_count"] = int(row["test_count"])
+    return counts
 
 
 def _game_overview(
@@ -106,17 +95,7 @@ def _game_overview(
 ):
     tests = test_stats(user)
     soup = turtle_soup_stats(conn, user)
-    return {
-        "turtle_soup": soup,
-        "mbti": tests["mbti"],
-        "enneagram": tests["enneagram"],
-        "dnd": tests["dnd"],
-        "love": tests["love"],
-        "ecr": tests["ecr"],
-        "humanity": tests["humanity"],
-        "sins_virtues": tests["sins_virtues"],
-        "bdsmtest": tests["bdsmtest"],
-    }
+    return {**tests, "turtle_soup": soup}
 
 
 def _count_table_rows(
@@ -387,6 +366,7 @@ def _activity_catalog(
     names.setdefault("bdsmtest", "BDSM倾向测试")
     names.setdefault("autochess", "私人自走棋")
     # These enabled packages are appended with games.push on the homepage.
+    names.update(PERSONALITY_TITLES)
     names.update({game: RESEARCH_TITLES[game] for game in SCALES})
     names.update({game: DEEPTALK_TITLES[topic] for game, topic in DEEPTALK_ALIASES.items()})
     names["deeptalk"] = "DeepTalk（旧记录未细分）"

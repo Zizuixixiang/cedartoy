@@ -75,6 +75,7 @@ RESERVED_SINGLE_SEGMENT_PATHS = {
     "/dnd",
     "/love",
     "/ecr",
+    "/twelve_affection", "/fwti", "/lbti", "/kuma", "/ipip_big_five",
     "/humanity",
     "/sins_virtues",
     "/duel",

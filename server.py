@@ -64,6 +64,7 @@ from dnd import questions as dnd_questions
 from dnd import scoring as dnd_scoring
 from dnd import web_questions_zh as dnd_web_questions
 import research_scales
+from cedar_backend import personality_tests
 from ecr import handler as ecr_handler
 from ecr import questions as ecr_questions
 from ecr import scoring as ecr_scoring
@@ -1418,7 +1419,7 @@ def _mcp_path_and_token(request_target):
             "/humanity", "/sins_virtues",
         )
         or path.startswith("/api/")
-        or path.removeprefix("/") in research_scales.SCALES
+        or path.removeprefix("/") in HUMAN_TEST_GAMES
     ):
         return path, None
     token = urllib.parse.unquote(path.strip("/"))
@@ -2906,7 +2907,7 @@ def _extract_bearer(headers):
 
 # Compatibility exports; implementation and metadata live in human_tests.
 WEB_GUEST_PLAYER_ID_RE = human_tests.WEB_GUEST_PLAYER_ID_RE
-HUMAN_TEST_GAMES = {**human_tests.HUMAN_TEST_GAMES, **research_scales.human_configs()}
+HUMAN_TEST_GAMES = {**human_tests.HUMAN_TEST_GAMES, **research_scales.human_configs(), **personality_tests.human_configs()}
 HUMAN_TEST_PUBLIC_EDITIONS = human_tests.HUMAN_TEST_PUBLIC_EDITIONS
 
 
@@ -2994,11 +2995,23 @@ def _human_test_action(game, action, raw_token, body):
         return _human_test_action_unlocked(game, action, raw_token, body)
 
 
+def _personality_action(game, action, args, *, account=None, web=False):
+    return personality_tests.execute(game, action, args, account=account, web=web,
+                                     db_path=SESSIONS_DB_PATH, account_connect=_db_connect)
+
+
 def _human_test_action_unlocked(game, action, raw_token, body):
     if game == "aidep" and action == "sharing":
         user = _current_account(raw_token)
         return aidep_sharing.access(research_scales.SCALES['aidep'], _db_connect, user, _McpError,
                                     change=body if body else None)
+    if game in personality_tests.TITLES:
+        player_id, identity, user = _human_test_player_context(game, raw_token, body.get("player_id"))
+        with game_activity.capture_changes():
+            state = _personality_action(game, action, {**body, "player_id": player_id}, account=user, web=True)
+            if user and game_activity.observed_change():
+                game_activity.record(SESSIONS_DB_PATH, game, action, user, state, changed=True)
+        return {**state, "identity": identity}
     if game in research_scales.SCALES:
         player_id, identity, user = _human_test_player_context(game, raw_token, body.get("player_id"))
         with game_activity.capture_changes():
@@ -3043,8 +3056,8 @@ ANTI_ADDICTION_DEFAULT_REMIND = anti_addiction.ANTI_ADDICTION_DEFAULT_REMIND
 ANTI_ADDICTION_DEFAULT_FORCE = anti_addiction.ANTI_ADDICTION_DEFAULT_FORCE
 ANTI_ADDICTION_DEFAULT_LOCK_MINUTES = anti_addiction.ANTI_ADDICTION_DEFAULT_LOCK_MINUTES
 ANTI_ADDICTION_DEFAULT_ALLOW_SELF_RESET = anti_addiction.ANTI_ADDICTION_DEFAULT_ALLOW_SELF_RESET
-IDENTITY_GAMES = IDENTITY_GAMES | research_scales.MCP_GAMES
-ANTI_ADDICTION_TEST_GAMES = anti_addiction.ANTI_ADDICTION_TEST_GAMES | research_scales.MCP_GAMES
+IDENTITY_GAMES = IDENTITY_GAMES | research_scales.MCP_GAMES | frozenset(personality_tests.TITLES)
+ANTI_ADDICTION_TEST_GAMES = anti_addiction.ANTI_ADDICTION_TEST_GAMES | research_scales.MCP_GAMES | frozenset(personality_tests.TITLES)
 ANTI_ADDICTION_MINI_GAMES = anti_addiction.ANTI_ADDICTION_BASE_MINI_GAMES | frozenset(VENDOR_GAMES) | {"shared_craft"}
 
 
@@ -3656,6 +3669,7 @@ def _tool_list_games(path_token=None, *, arguments=None):
     tests = (
         "mbti·MBTI 人格·南山君 | enneagram·九型人格·Max Ross | dnd·九阵营·南山君 | love·爱之语·南山君 | ecr·依恋类型·南山君 | humanity·人类浓度检测·南山君 | sins_virtues·七宗罪 VS 七美德·南山君 | bdsmtest·属性测试·南山君"
     )
+    tests += "".join(f" | {g}·{title}·{personality_tests.AUTHORS[g]}" for g, title in personality_tests.TITLES.items())
     games = (
         f"turtle_soup·海龟汤·南山君 | duel·双弈·南山君&Clio | tarot·{RITUAL_DISPLAY_NAME}·林默Moon | ai_life·AI人生桌游·乐诶雷女士 | detroit·底特律：变人·如火如風的容 | fishing·AI钓鱼·初一 | bar·空杯俱乐部·西兰花 | forest·格林童话境遇·阿尢 | moonlit·月幕万象·苏苏脆脆 | eco·瓶中生态·南山君&Clio | ciyuwu·词与物·{AUTHORS['ciyuwu']['name'].split('（', 1)[0]} | leek·韭菜修炼之道·贰拾壹 | delve·下矿·包工头 | nowhere·乌有乡·{AUTHORS['nowhere']['name'].split('（', 1)[0]} | travel·旅行·沈澈&sevenleft | arcade·街机厅·多肉饲养员 | burger·午间汉堡铺·飞鸢 | crucible_echoes·坩埚余响·athok | imitator_td·植物大战丧尸随机版·すみか | puzzle_box·解谜盲盒·Runsheng_ | memoria·Memoria Station·雨刀 | white_room·白房间·雨刀 | candle·烛·略略 | shared_craft·共同手作间·嘞噫黎 | market·出门买菜上桌吃饭·{AUTHORS['market']['name'].split('（', 1)[0]} | workkk·AI打工人·💤 | garden_cat·花园与猫咪·乐诶雷女士 | "
         f"{camping_label}·露营广场·乐诶雷女士"
@@ -3733,6 +3747,8 @@ def _tool_get_guide(arguments, *, path_token=None):
         return json.dumps({"game": game, "guide": guide}, ensure_ascii=False)
     if not game or not isinstance(game, str):
         raise _McpError(-32602, "game 参数必填")
+    if game in personality_tests.TITLES:
+        return json.dumps({"game": game, "guide": personality_tests.guide(game)}, ensure_ascii=False)
     if game in research_scales.MCP_GAMES:
         return json.dumps({"game": game, "guide": research_scales.guide(game)}, ensure_ascii=False)
     if game in research_scales.SCALES:
@@ -4175,6 +4191,7 @@ def _tool_play_inner_unlocked(
         _auto_migrate_legacy_account_saves=_auto_migrate_legacy_account_saves,
         _current_account=_current_account,
         _aidep_shared_result=_aidep_shared_result,
+        _personality_action=_personality_action,
         _deserialize_object_param=_deserialize_object_param,
         _duel_bound_human_player_id=_duel_bound_human_player_id,
         _duel_household_ai_names=_duel_household_ai_names,
@@ -5003,7 +5020,7 @@ class CedarToyHandler(BaseHTTPRequestHandler):
             return False
         if path in _ROOT_MCP_PATHS:
             return True
-        if path in {"/admin", "/health", "/mbti", "/enneagram", "/dnd", "/love", "/ecr", "/humanity", "/sins_virtues"} or path.startswith("/api/") or path.removeprefix("/") in research_scales.SCALES:
+        if path in {"/admin", "/health", "/mbti", "/enneagram", "/dnd", "/love", "/ecr", "/humanity", "/sins_virtues"} or path.startswith("/api/") or path.removeprefix("/") in HUMAN_TEST_GAMES:
             return False
         tokenish = path.strip("/")
         return bool(tokenish and "/" not in tokenish)
@@ -8063,8 +8080,10 @@ a{{color:#c9afff}}
             "source": config["source"],
             "disclaimer": config.get("disclaimer", ""),
             "research": config.get("research", False),
+            "personality": config.get("personality", False),
+            "compare": config.get("compare", False),
             "total": config.get("total"),
-            "modes": ["full", "full_fast"] if config.get("research") else [],
+            "modes": ["full", "full_fast"] if config.get("research") or config.get("personality") else [],
         }
         html = template.replace("__TEST_GAME_CONFIG__", json.dumps(page_config, ensure_ascii=False))
         self._send_html_bytes(html.encode("utf-8"))

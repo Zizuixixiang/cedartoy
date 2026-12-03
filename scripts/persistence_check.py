@@ -491,6 +491,9 @@ if __name__ == "__main__":
     if sys.argv[1:] == ["--deeptalk"]:
         from check_deeptalk_persistence import main as deeptalk_main
         sys.exit(deeptalk_main())
+    if sys.argv[1:] == ["--personality-tests"]:
+        sys.exit(subprocess.call([sys.executable, "-B", "-m", "unittest",
+                                  "tests_toy.test_personality_integration.ColdProcessTests"], cwd=ROOT))
     if sys.argv[1:] == ["--research-scales"]:
         from check_research_scale_persistence import main as research_main
         sys.exit(research_main())
@@ -531,5 +534,5 @@ if __name__ == "__main__":
             "tests.test_monopoly_integration.MonopolyIntegrationTests.test_build_sell_mortgage_redeem_and_consensual_trade_are_persisted",
         ], cwd=duel))
     if sys.argv[1:]:
-        sys.exit("用法：persistence_check.py [--memoria|--garden-cat|--autochess|--duel-monopoly|--duel-bomb-plane|--duel-carcassonne|--duel-ka-wu-xing|--duel-liars-bar|--nowhere|--candle|--deeptalk|--research-scales|--shared-craft]")
+        sys.exit("用法：persistence_check.py [--memoria|--garden-cat|--autochess|--duel-monopoly|--duel-bomb-plane|--duel-carcassonne|--duel-ka-wu-xing|--duel-liars-bar|--nowhere|--candle|--deeptalk|--research-scales|--personality-tests|--shared-craft]")
     sys.exit(main())

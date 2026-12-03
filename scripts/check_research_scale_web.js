@@ -18,6 +18,7 @@ from unittest.mock import Mock
 from tests_toy.tarot_server_test_bootstrap import install_missing_optional_game_stubs
 install_missing_optional_game_stubs()
 import server
+server.VENDOR_SAVE_ROOT = server.SESSIONS_DB_PATH.parent / "saves"
 for config in server.HUMAN_TEST_GAMES.values():
     config['handler'].DB_PATH = str(server.SESSIONS_DB_PATH)
 original_account=server._current_account
@@ -60,6 +61,10 @@ async function page(game, saved={}, options={}) {
   const dom=new JSDOM(response.body,{url:'https://fixture.invalid/'+game,runScripts:'dangerously',pretendToBeVisual:true,
     beforeParse(window){
       Object.defineProperty(window, 'innerWidth', {value:options.width || 1280});
+      if (game === 'twelve_affection') {
+        // Exercise radar drawing calls; jsdom has no raster canvas.
+        window.HTMLCanvasElement.prototype.getContext = () => new Proxy({}, {get: () => () => {}});
+      }
       window.HTMLElement.prototype.scrollIntoView=function(){};
       // jsdom does not implement the native dialog top layer; browser test covers it.
       window.HTMLDialogElement.prototype.showModal=function(){this.open=true;};
@@ -104,7 +109,7 @@ async function choose(dom,option=0){
   } else dom.window.document.querySelectorAll('#answers button')[option].click();
   await until(()=>!dom.window.eval('busy'),'answer saved');
 }
-async function homeTitles(width, query="") {
+async function homeTitles(width, query="", personalityOnly=false) {
   const errors=[];
   const virtualConsole=new VirtualConsole();
   virtualConsole.on('jsdomError',error=>errors.push(error.message));
@@ -112,7 +117,7 @@ async function homeTitles(width, query="") {
     url:'https://fixture.invalid/'+query,runScripts:'dangerously',pretendToBeVisual:true,virtualConsole,
     beforeParse(window) {
       window.innerWidth=width;
-      window.matchMedia=query=>({matches:query.includes('max-width: 599px') && width<600});
+      window.matchMedia=query=>({matches:query.includes('max-width: 599px') && width<600, addEventListener() {}, removeEventListener() {}});
       window.fetch=async url=>({ok:true,status:200,json:async()=>String(url).includes('rooms')?[]:{}});
     }
   });
@@ -124,6 +129,30 @@ async function homeTitles(width, query="") {
     assert.equal(d.querySelector('.tab-button.active').dataset.filter,expected);
     assert.equal(dom.window.eval('games.filter(g=>g.testGroup==="deeptalk").length'),10);
     d.querySelector('[data-filter="test"]').click();
+    if (personalityOnly) {
+      const cards = JSON.parse(dom.window.eval('JSON.stringify(personalityTests.map(([id, name]) => ({id,name})))'));
+      let enteredUrl;
+      if (width >= 600) dom.window.openGame = game => { enteredUrl = game.url; };
+      for (const {id,name} of cards) {
+        const card = d.querySelector(`.game-card[data-game="${id}"]`);
+        assert.ok(!card.classList.contains('hidden'));
+        assert.equal(card.querySelector('.game-title').textContent,name);
+        const open = card.querySelector('.card-open');
+        open.focus();
+        open.click();
+        if (width >= 600) assert.equal(enteredUrl, '/' + id);
+        assert.equal(dom.window.eval('currentGame().url'), '/' + id);
+        assert.ok(d.querySelector('#detailDesc a').href.startsWith('https://'));
+        if (id === 'twelve_affection') {
+          const intro = d.querySelector(width < 600 ? '#drawerLogs' : '#detailDesc');
+          assert.ok(intro.textContent.endsWith('人格分类灵感来源于 @宿醉羊的《十二系情感人设》，题库参考 LAS 爱情态度理论，计分规则、人格解读及配对分析由 CedarToy 独立设计。'));
+          assert.equal(intro.querySelector('a[href="https://4mexrkuzd1fqu.doubao.link/app/app_17hjyrxb10q"]').textContent, '《十二系情感人设》');
+          assert.equal(intro.querySelector('a[href="https://doi.org/10.1037/0022-3514.50.2.392"]').textContent, 'LAS 爱情态度理论');
+        }
+      }
+      assert.deepEqual(errors, []);
+      return;
+    }
     const names=JSON.parse(dom.window.eval('JSON.stringify(Object.fromEntries(researchScales.map(([id,name])=>[id,name])))'));
     assert.equal(Object.keys(names).length,18);
     const examples={"aidep": "学习时，你有多依赖 AI？", "bsfl": "你害怕一个人吗？", "bsr": "什么话会让你觉得深刻？", "evs": "什么情况下你更容易受伤？", "ipip_adhd": "ADHD 相关特征", "ipip_empathy": "别人难过时，你会被触动吗？", "ipip_need_for_cognition": "你有多喜欢动脑？", "ipip_self_monitoring": "你会因场合调整自己的表现吗？", "ipip_sociability": "你有多喜欢社交？", "irrc": "亲密关系中的你：优势与难题", "jrrs": "恋爱中的你有多容易吃醋？", "mesx": "你的关怀圈有多大？", "ppts": "你的做事节奏：拖延与抢先完成", "rbi": "你怎样维系亲密关系？", "rnss": "你在人际关系中的需求被满足了吗？", "romlon": "你的浪漫孤独感有多强？", "ross": "难过时，你会怎么向伴侣求助？", "rss": "哪些习惯会让恋爱变难？"};
@@ -511,6 +540,9 @@ async function checkHumanUiFixes() {
 }
 
 async function main(){
+  if (process.argv.includes('--personality-tests')) {
+    return require('./check_personality_web')({page, request, until, choose, storage, homeTitles, $});
+  }
   if(process.env.HUMAN_UI_FIXES_ONLY==='1') return checkHumanUiFixes();
   if(process.env.RESUME_SAFETY_ONLY==='1') return checkIntegratedResumeSafety();
   if(process.env.SCALE_UI_ONLY==='1') return checkScaleControls();

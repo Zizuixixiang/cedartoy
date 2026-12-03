@@ -222,7 +222,7 @@ class SinsVirtuesTests(unittest.TestCase):
         self.assertIn("sins_virtues", server.IDENTITY_GAMES)
         self.assertIn("sins_virtues", server.ANTI_ADDICTION_TEST_GAMES)
         self.assertIn("sins_virtues", server.HUMAN_TEST_GAMES)
-        self.assertIn(questions.DISCLAIMER, server._tool_list_games())
+        self.assertNotIn(questions.DISCLAIMER, server._tool_list_games())
 
         index = server.TOY_INDEX_PATH.read_text(encoding="utf-8")
         card = index.split('id: "sins_virtues"', 1)[1].split("ranks: []", 1)[0]
@@ -232,7 +232,7 @@ class SinsVirtuesTests(unittest.TestCase):
         page = server.TEST_GAME_INDEX_PATH.read_text(encoding="utf-8")
         self.assertIn("renderSinsVirtuesResult", page)
         self.assertIn('data.dominant_pair_name || "七宗罪 VS 七美德"', page)
-        self.assertIn("function drawSinsVirtuesRadar", page)
+        self.assertIn("function drawResultRadar", page)
         self.assertIn("drawDataset(\"sin\"", page)
         self.assertIn("drawDataset(\"virtue\"", page)
         self.assertIn("[20, 40, 60, 80, 100]", page)
@@ -240,7 +240,7 @@ class SinsVirtuesTests(unittest.TestCase):
         self.assertIn("context.setTransform(pixelRatio", page)
         self.assertIn("ResizeObserver", page)
         self.assertIn("width: min(100%, 520px)", page)
-        radar_renderer = page.split("function drawSinsVirtuesRadar", 1)[1].split(
+        radar_renderer = page.split("function drawResultRadar", 1)[1].split(
             "function scheduleSinsVirtuesRadar", 1
         )[0]
         self.assertIn("virtue: [1, 2, 3, 4, 5, 6, 7]", radar_renderer)
@@ -250,7 +250,7 @@ class SinsVirtuesTests(unittest.TestCase):
         )[0]
         self.assertIn("const points = datasetIndexes[group]", dataset_renderer)
         self.assertIn(
-            "const pathPoints = [{x: centerX, y: centerY}, ...points, "
+            "const pathPoints = single ? points : [{x: centerX, y: centerY}, ...points, "
             "{x: centerX, y: centerY}]",
             dataset_renderer,
         )
@@ -314,8 +314,8 @@ class SinsVirtuesTests(unittest.TestCase):
         self.assertNotIn("chart.js", page.lower())
 
         guide = Path("turtle-soup/backend/guides/sins_virtues.md").read_text(encoding="utf-8")
-        self.assertIn(questions.DISCLAIMER, guide)
-        self.assertIn("不做互补归一", guide)
+        self.assertIn("不作诊断或道德评价", guide)
+        self.assertIn("每对不互补", guide)
         leaderboard = Path("turtle-soup/backend/routers/leaderboard.py").read_text(encoding="utf-8")
         self.assertIn('"sins_virtues_sins"', leaderboard)
         self.assertIn('"sins_virtues_virtues"', leaderboard)

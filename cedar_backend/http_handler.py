@@ -7,6 +7,7 @@ proxy boundaries. Route order and response bytes are preserved.
 from urllib.parse import parse_qs
 
 from research_scales import SCALES
+from .personality_tests import TITLES as PERSONALITY_TESTS
 from . import travel_postcards
 
 
@@ -235,6 +236,10 @@ def do_POST(
     if path == "/api/aidep/sharing":
         self._handle_human_test_api("aidep", "sharing")
         return
+    personality_match = re.fullmatch(r"/api/([a-z0-9_]+)/(start|status|answer|answer_batch|result|get_result|compare|share|unshare)", path)
+    if personality_match and personality_match.group(1) in PERSONALITY_TESTS:
+        self._handle_human_test_api(*personality_match.groups())
+        return
     research_match = re.fullmatch(r"/api/([a-z0-9_]+)/(start|answer|save_answer|answer_batch|result|status|get_result)", path)
     if research_match and research_match.group(1) in SCALES:
         self._handle_human_test_api(*research_match.groups())
@@ -460,7 +465,7 @@ def do_GET(
         self._handle_forest_page(params)
         return
 
-    if path.removeprefix("/") in SCALES:
+    if path.removeprefix("/") in SCALES or path.removeprefix("/") in PERSONALITY_TESTS:
         self._send_human_test_page(path.removeprefix("/"))
         return
     if path in ("/mbti", "/enneagram", "/dnd", "/love", "/ecr", "/humanity", "/sins_virtues") and not params.get("action"):
@@ -575,7 +580,7 @@ def do_GET(
         self._handle_human_test_api("aidep", "sharing", params=params)
         return
     research_match = re.fullmatch(r"/api/([a-z0-9_]+)/(result|status)", path)
-    if research_match and research_match.group(1) in SCALES:
+    if research_match and (research_match.group(1) in SCALES or research_match.group(1) in PERSONALITY_TESTS):
         self._handle_human_test_api(*research_match.groups(), params=params)
         return
     human_test_match = re.fullmatch(r"/api/(mbti|enneagram|dnd|love|ecr|humanity|sins_virtues)/result", path)

@@ -22,7 +22,7 @@ class QuestionVolumeTests(unittest.TestCase):
     def test_precomputed_values_match_every_actual_question_and_static_guide(self):
         data = build_metadata()
         self.assertEqual(metadata(), data)
-        self.assertEqual(len(data['games']), 35)
+        self.assertEqual(len(data['games']), 40)
         self.assertNotIn('aidep', data['games'])
         examples = {'dt_relations': (13,516,593), 'dt_romance100': (100,1294,1667),
                     'dt_dilemmas30': (30,1902,2353), 'dt_learning_goals': (28,438,503), 'ipip_adhd': (12,191,217)}
@@ -43,7 +43,7 @@ class QuestionVolumeTests(unittest.TestCase):
         ids = lambda s: re.findall(r'(?:^|\n| \| )([a-z][a-z0-9_]*)(?:（[^）]*）)?·', s)
         self.assertEqual(ids(deep), list(catalog.ALIASES))
         expected = ['mbti','enneagram','dnd','love','ecr','humanity','sins_virtues','bdsmtest']
-        self.assertEqual(ids(tests), expected + sorted(research_scales.MCP_GAMES))
+        self.assertEqual(ids(tests), expected + list(server.personality_tests.TITLES) + sorted(research_scales.MCP_GAMES))
         all_ids = ids(deep) + ids(tests) + ids(games)
         self.assertEqual(len(all_ids), len(set(all_ids)))
         self.assertNotIn('deeptalk', all_ids)
@@ -55,7 +55,7 @@ class QuestionVolumeTests(unittest.TestCase):
     def test_all_guides_measured_once_and_no_human_only_mcp(self):
         import tiktoken
         encoder = tiktoken.get_encoding('cl100k_base')
-        for game in (*catalog.ALIASES, *sorted(research_scales.MCP_GAMES), *LEGACY_MODES, 'bdsmtest'):
+        for game in (*catalog.ALIASES, *server.personality_tests.TITLES, *sorted(research_scales.MCP_GAMES), *LEGACY_MODES, 'bdsmtest'):
             with self.subTest(game=game):
                 result = server._handle_root_mcp({'jsonrpc':'2.0','id':1,'method':'tools/call',
                     'params':{'name':'get_guide','arguments':{'game':game}}})['result']

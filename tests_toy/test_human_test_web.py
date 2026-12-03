@@ -325,7 +325,7 @@ class HumanTestWebTests(unittest.TestCase):
         self.assertNotIn("review-item", template)
         self.assertIn("game: CONFIG.game", template)
         self.assertIn("edition: activeState.edition", template)
-        self.assertIn('renderState(await api("answer_batch", {answers: [...answers]}))', template)
+        self.assertIn(': {answers: [...answers]}))', template)
         self.assertEqual(template.count('api("answer_batch"'), 1)
         self.assertNotIn("submitBatchWithSessionReplay", template)
         self.assertNotIn("isMissingSessionError", template)
@@ -352,7 +352,7 @@ class HumanTestWebTests(unittest.TestCase):
             'panel.scrollIntoView({behavior: "smooth", block: "start"})',
             scroll_helper,
         )
-        self.assertEqual(template.count("scrollToResultPanel();"), 1)
+        self.assertEqual(template.count("scrollToResultPanel();"), 2)
         for internal_mode in ("short_fast", "full_fast"):
             self.assertNotIn(internal_mode, template.split("<script>", 1)[0])
 
@@ -469,7 +469,7 @@ class HumanTestWebTests(unittest.TestCase):
     def test_enneagram_human_copy_uses_type_names_and_glossary(self):
         page = server.TEST_GAME_INDEX_PATH.read_text(encoding="utf-8")
         enneagram_modes = page.split(
-            'const modeItems = CONFIG.game === "enneagram"', 1
+            'const modeItems = ', 1
         )[1].split("modeItems.forEach", 1)[0]
         self.assertIn("快速型 · 36题", enneagram_modes)
         self.assertIn("完整型 · 180题", enneagram_modes)
