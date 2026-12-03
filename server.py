@@ -135,6 +135,7 @@ from cedar_backend import anti_addiction
 from cedar_backend import public_stats, duel_history
 from cedar_backend import satellite_proxy
 from cedar_backend import http_handler, http_server
+from cedar_backend.web import detroit_extras as detroit_extras_web
 from cedar_backend.web import responses as web_responses
 from cedar_backend import duel_bridge
 from cedar_backend import mcp_diagnostics
@@ -4878,6 +4879,8 @@ class CedarToyHandler(BaseHTTPRequestHandler):
             )
 
     def do_POST(self):
+        if detroit_extras_web.handles(self.path):
+            return detroit_extras_web.serve(self)
         self._mcp_diagnostic = None
         outcome = "completed"
         try:
@@ -4928,6 +4931,8 @@ class CedarToyHandler(BaseHTTPRequestHandler):
         )
 
     def do_GET(self):
+        if detroit_extras_web.handles(self.path):
+            return detroit_extras_web.serve(self)
         self._mcp_diagnostic = None
         path, path_token = self._request_path_and_token()
         if getattr(self, "headers", None) is not None and self._is_mcp_event_stream_get(path):
@@ -4991,6 +4996,8 @@ class CedarToyHandler(BaseHTTPRequestHandler):
         )
 
     def do_OPTIONS(self):
+        if detroit_extras_web.handles(self.path):
+            return detroit_extras_web.serve(self)
         return http_handler.do_OPTIONS(
             self,
         )
