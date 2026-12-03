@@ -1,5 +1,5 @@
 """Python 3.10 compatible gateway client; no engine imports in CedarToy."""
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import os
 from urllib.parse import urlsplit
 
@@ -11,6 +11,8 @@ AUTHOR_READ_ACTIONS = frozenset({"author_inbox", "author_image"})
 @dataclass
 class ContentResult:
     content: list
+    # Other MCP CallToolResult fields, e.g. structuredContent or isError.
+    fields: dict = field(default_factory=dict)
 
 
 def request(user_id, method, path, *, body=None, query=""):

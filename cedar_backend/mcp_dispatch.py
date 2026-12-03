@@ -7,6 +7,7 @@ Database paths, mutable state and configuration remain owned by the caller.
 import json
 
 import autochess_adapter
+import detroit_extras
 
 from shared_craft_adapter.client import ContentResult
 
@@ -147,7 +148,12 @@ def _handle_root_mcp(payload, user_agent, path_token, client_ip, bearer_token, *
                     text = _tool_feedback(arguments, path_token=path_token or bearer_token, client_ip=client_ip)
                 else:
                     raise _McpError(-32601, f"未知工具：{name}")
-                content = list(text.content) if isinstance(text, ContentResult) else [{"type": "text", "text": text}]
+                result = {"isError": False}
+                if isinstance(text, ContentResult):
+                    result.update(text.fields)
+                    content = list(text.content)
+                else:
+                    content = [{"type": "text", "text": text}]
                 forced_announcement = _mcp_forced_announcement(
                     ai_player_id, forced_announcement_game
                 )
@@ -156,9 +162,7 @@ def _handle_root_mcp(payload, user_agent, path_token, client_ip, bearer_token, *
                 if duel_reminder:
                     content.append({"type": "text", "text": duel_reminder})
                 append_feedback_reminder(content)
-                return _json_rpc_result(
-                    request_id, {"content": content, "isError": False}
-                )
+                return _json_rpc_result(request_id, {**result, "content": content})
             except _McpError as exc:
                 error_text = (
                     _duel_mcp_error_text(exc)
@@ -227,7 +231,9 @@ def _tool_play(arguments, path_token, *, defer_duel, authenticated_account,
     slot_hint = None
     try:
         game = arguments.get("game") if isinstance(arguments, dict) else None
-        if (path_token or authenticated_account is not None) and (
+        action = arguments.get("action") if game == "detroit" else None
+        extras = isinstance(action, str) and action in detroit_extras.ACTIONS
+        if not extras and (path_token or authenticated_account is not None) and (
             (game in IDENTITY_GAMES and game not in {"puzzle_box", "deeptalk"}) or game == "turtle_soup"
         ):
             slot_hint = _save_slot_from_arguments(arguments)
@@ -356,6 +362,24 @@ def _tool_play_inner(arguments, path_token, *, defer_duel, authenticated_account
     if params is not raw_params:
         arguments = dict(arguments)
         arguments["params"] = params
+
+    if game == "detroit" and action in detroit_extras.ACTIONS:
+        # Check platform auth locally, before save migration, ownership stamping
+        # or provisioning the main game's remote owner. Pass only reader params.
+        if authenticated_account is None:
+            if not path_token:
+                raise _McpError(-32001, "detroit 仅支持已认证账号；请使用 CedarToy 统一 MCP 地址")
+            _current_account(path_token)
+        try:
+            result = detroit_extras.read(action, params or {})
+            return ContentResult(result["content"], {k: v for k, v in result.items() if k != "content"})
+        except detroit_extras.UpstreamError as exc:
+            raise _McpError(-32002, str(exc)) from None
+        except detroit_extras.ExtrasError as exc:
+            raise _McpError(-32602, str(exc)) from None
+    if game == "detroit" and action not in detroit_adapter.MCP_TOOLS and action not in ("rest", "vote", "announcements"):
+        # Unknown reader tools must not fall through to legacy save migration.
+        raise _McpError(-32602, "未知的底特律操作")
 
     if game in DEEPTALK_ALIASES:
         topic_id = DEEPTALK_ALIASES[game]

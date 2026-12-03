@@ -21,6 +21,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import detroit_adapter
+import detroit_extras
 import account_deletion
 
 # This worktree intentionally has a sparse vendor checkout.  These two adapters
@@ -185,6 +186,63 @@ class DetroitIntegrationTests(unittest.TestCase):
         ):
             _token, target = handler._detroit_human_target(requested_player="42:3")
         self.assertEqual(target["player"], captured["player_id"])
+
+    def test_story_hut_uses_platform_auth_before_any_save_handling(self):
+        args = {"locale": "zh-Hant", "story_id": "chapter_1", "page": 2, "version": "v1"}
+        author = {"content": [{"type": "text", "text": "第二页"}],
+                  "structuredContent": {"page": 2, "next_page": 3}, "_meta": {"citation": "story:2"}}
+        payload = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                   "params": {"name": "play", "arguments": {"game": "detroit", "action": "read_original_afterstory",
+                              "player_id": "untrusted", "cookie": "private", "params": args}}}
+        with (
+            patch.object(server, "_authenticated_ai_player_id", return_value=None),
+            patch.object(server, "_mcp_forced_announcement", return_value=None),
+            patch.object(server, "_feedback_unread_reminder", return_value=None),
+            patch.object(server, "_current_account", return_value={"id": 42}) as auth,
+            patch.object(server, "_save_slot_from_arguments", side_effect=AssertionError),
+            patch.object(server, "_auto_migrate_legacy_account_saves", side_effect=AssertionError),
+            patch.object(server, "_stamp_save_owner", side_effect=AssertionError),
+            patch.object(detroit_adapter, "play", side_effect=AssertionError),
+            patch.object(detroit_extras, "read", return_value=author) as reader,
+        ):
+            self.assertTrue(server._handle_root_mcp(payload)["result"]["isError"])
+            reader.assert_not_called()
+            for token_source in ("path_token", "bearer_token"):
+                with self.subTest(token_source=token_source):
+                    result = server._handle_root_mcp(payload, **{token_source: "test-token"})["result"]
+                    self.assertEqual(result, {**author, "isError": False})
+                    auth.assert_called_with("test-token")
+                    reader.assert_called_with("read_original_afterstory", args)
+            reader.return_value = {**author, "isError": True}
+            self.assertEqual(server._handle_root_mcp(payload, bearer_token="test-token")["result"],
+                             {**author, "isError": True})
+            reader.side_effect = detroit_extras.UpstreamError("故事小屋请求超时。")
+            result = server._handle_root_mcp(payload, path_token="test-token")["result"]
+            self.assertTrue(result["isError"])
+            self.assertIn("超时", result["content"][0]["text"])
+            auth.side_effect = server._McpError(-32001, "无效凭据")
+            reader.reset_mock()
+            self.assertTrue(server._handle_root_mcp(payload, bearer_token="invalid")["result"]["isError"])
+            reader.assert_not_called()
+        self.assertFalse(self.save_root.exists())
+
+    def test_invalid_story_hut_calls_do_not_reach_either_upstream_or_storage(self):
+        with (
+            patch.object(detroit_extras, "_bearer", side_effect=AssertionError),
+            patch.object(server, "_auto_migrate_legacy_account_saves", side_effect=AssertionError),
+            patch.object(detroit_adapter, "play", side_effect=AssertionError),
+        ):
+            for action, params in (
+                ("read_extra", {}), ("list_extras", {}), ("delete_production_talk", {"id": "a"}),
+                ("tools/call", {"name": "delete_save"}), ([], {}),
+                ("list_original_afterstories", {"locale": "zh-Hans", "slot": 2}),
+                ("read_production_talk", {"locale": "zh-Hant", "id": "a", "player_id": "42"}),
+            ):
+                with self.subTest(action=action), self.assertRaises(server._McpError) as caught:
+                    server._tool_play({"game": "detroit", "action": action, "params": params},
+                                      authenticated_account={"id": 42})
+                self.assertEqual(caught.exception.code, -32602)
+        self.assertFalse(self.save_root.exists())
 
     def test_human_entry_redirect_sets_browser_session_and_protects_api(self):
         human_token = "test-human-token"
@@ -468,7 +526,15 @@ class DetroitIntegrationTests(unittest.TestCase):
         self.assertIn(
             "https://detroit-blind-run-rongrong.d7kjvtpfc4.chatgpt.site/host", guide
         )
-        self.assertIn("detroit·仿生人叙事·如火如風的容", server._tool_list_games())
+        for term in (*detroit_extras.ACTIONS, "locale", "story_id", "含剧透", "每读完一页由人类决定"):
+            self.assertIn(term, guide)
+        self.assertIn("detroit·底特律：变人·如火如風的容", server._tool_list_games())
+        for tools, legacy in ((server._ROOT_PLATFORM_TOOLS, False), (server._KELIVO_PLATFORM_TOOLS, True)):
+            schema = next(tool["inputSchema"] for tool in tools if tool["name"] == "play")
+            fields = schema["properties"]["params"]["properties"]
+            for field in ("id", "story_id", "locale", "page", "version"):
+                self.assertEqual(field in fields, legacy)
+            self.assertTrue({"section", "confirm_spoiler"}.isdisjoint(fields))
         redacted = server._redact_http_log_text(
             f"GET /detroit-mcp?connection={FAKE_CONNECTION} and {MCP_URL}"
         )

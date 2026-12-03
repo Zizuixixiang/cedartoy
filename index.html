@@ -830,11 +830,30 @@
       gap: 10px;
     }
 
-    .stat-item {
+    .stat-item, .screen .detroit-reading {
       padding: 8px 10px;
       background: #3a3a3a;
       border-left: 4px solid var(--purple);
     }
+
+    .detroit-reading {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      min-height: 44px;
+      color: var(--purple-light);
+      font-size: var(--desktop-control, 12px);
+      line-height: 1.5;
+      text-decoration: none;
+    }
+
+    :is(.preview, .drawer):not([data-game="detroit"]) .detroit-reading,
+    .drawer[data-game="detroit"] #drawerRanks:has(.empty-rank) { display: none; }
+
+    .detroit-reading small { display: block; font-size: var(--desktop-meta, 11px); }
+    .detroit-reading:is(:hover, :focus-visible) strong { text-decoration: underline; }
+    .detroit-reading:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 
     .stat-item.pink { border-color: var(--pink); }
     .stat-label { font-size: 9px; color: var(--purple); margin-bottom: 4px; }
@@ -3078,7 +3097,7 @@
       margin-bottom: 14px;
     }
 
-    .drawer-metric {
+    .drawer-metric, .drawer .detroit-reading {
       display: flex;
       align-items: center;
       justify-content: space-between;
@@ -3100,6 +3119,8 @@
       text-overflow: ellipsis;
       white-space: nowrap;
     }
+
+    .drawer .detroit-reading { color: var(--text); }
 
     .drawer-metric-label {
       font-size: 10px;
@@ -3717,6 +3738,10 @@
                     <div class="rank-title">排行榜</div>
                     <ol class="rank-list" id="rankList"></ol>
                   </div>
+                  <a class="detroit-reading" href="https://detroit-extras-preview-20261116.d7kjvtpfc4.chatgpt.site/?lang=zh-Hant&amp;section=home" target="_blank" rel="noopener noreferrer">
+                    <span><strong>故事小屋 · 扩展阅读</strong><small>后日谈 / 开发秘话 · 含剧透</small></span>
+                    <span aria-hidden="true">↗</span><span class="sr-only">（在新标签页打开）</span>
+                  </a>
                   <div class="arcade-bank" data-bank-scope="screen"></div>
                   <div class="modal-actions" data-autochess-stats-entry style="display:none">
                     <button class="pixel-btn watch-btn secondary" data-autochess-stats type="button">管理统计</button>
@@ -11391,6 +11416,7 @@
     }
 
     window.matchMedia("(max-width: 599px)").addEventListener("change", renderGames);
+    $("drawerRanks").after(document.querySelector(".screen .detroit-reading").cloneNode(true));
     renderGames();
     renderDetail();
     renderAuth();

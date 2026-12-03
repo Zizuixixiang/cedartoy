@@ -52,6 +52,11 @@ DETROIT_GUIDE = """# detroit·底特律：变人
 - read_progress / read_record_card 查公开进度 / 已发生记录。
 - save_chapter_reflection 传 revision、reflection（最多 3000 字）；start_next_chapter 传 revision。
 
+故事小屋是作者为《底特律：变人》写的同人扩展，含剧透。只读，独立于主游戏及存档。仅在人类主动选读时打开后日谈，每读完一页由人类决定是否继续。
+以下 action 的 params 均必填 locale（zh-Hans 或 zh-Hant）：
+- list_original_afterstories 列后日谈；read_original_afterstory 传目录中的 story_id，可选整数 page（1–100）和字符串 version（最多 100 字）。
+- list_production_talks 列制作秘话；read_production_talk 传目录中的 id。
+
 并发：推进写入用最新 revision，场景写入还原样传 node_id；过期先重读。record_choice、continue_scene、章末两操作可带稳定 request_id，同一请求重试须复用。play_step 不支持 request_id，结果不确定时不会自动重试：先 read_current_scene；仅 revision/node_id 均未变，才以相同参数加 confirm_retry=true 重试；已变化则按新场景继续。
 
 存档：完整备份含隐藏状态，勿交给盲玩的 AI。导入 / 导出 / 备份 / 删除走人类网页；删除须输入“刪除”确认。
@@ -249,8 +254,8 @@ def _tool_get_guide(
     if game == "ai_life":
         return json.dumps({"game": "ai_life", "guide": guide_with_slot_note(guide_texts["AI_LIFE_GUIDE"])}, ensure_ascii=False)
     if game == "detroit":
-        return json.dumps({"game": "detroit", "guide": guide_texts["DETROIT_GUIDE"] +
-                           SAVE_SLOT_GUIDE_NOTE.replace("slot=1-5", "slot=1-12")}, ensure_ascii=False)
+        return json.dumps({"game": "detroit", "guide": guide_with_slot_note(
+            guide_texts["DETROIT_GUIDE"]).replace("slot=1-5", "slot=1-12")}, ensure_ascii=False)
     if game == "tarot":
         return json.dumps({"game": "tarot", "guide": guide_texts["TAROT_GUIDE"]}, ensure_ascii=False)
     if game == "garden_cat":

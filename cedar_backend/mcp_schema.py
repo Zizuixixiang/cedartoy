@@ -489,6 +489,10 @@ def _build_kelivo_platform_tools(platform_tools, *, feedback_max_length):
         takeover_schema.pop("enum", None)
     # Nowhere exposes its full action-specific contracts via play(schema).
     properties = play_tool["inputSchema"]["properties"]["params"].setdefault("properties", {})
+    # Strict legacy clients need the reader's nested keys. page and version
+    # already have compatible types below.
+    for name in ("locale", "id", "story_id"):
+        properties.setdefault(name, {"type": "string"})
     # Some clients inject JSON Schema defaults into every game's params.
     # Keep turtle_soup's default semantics in its descriptions/backend only.
     for name in ("is_locked", "include_finished"):

@@ -48,7 +48,7 @@ _PLAYER_RE = re.compile(r"^[1-9][0-9]*(?::(?:[2-9]|1[0-2]))?$")
 _VIRTUAL_SAVE_RE = re.compile(r"^ct-(1[0-2]|[1-9])-([0-9a-f]{64})$")
 _CONNECTION_RE = re.compile(r"^dbr_[A-Za-z0-9_-]{16,}$")
 _SAVE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,160}$")
-_MCP_TOOLS = frozenset(
+MCP_TOOLS = frozenset(
     {
         "list_saves",
         "create_save",
@@ -320,7 +320,7 @@ def _ensure_owner_and_connection_unlocked(player_id: str, state: dict | None) ->
 
 
 def _mcp_call_unlocked(state: dict, tool: str, arguments: dict) -> dict:
-    if tool not in _MCP_TOOLS:
+    if tool not in MCP_TOOLS:
         raise DetroitError("未知的底特律操作")
     url = _validate_mcp_url(state.get("mcp_url"))
     payload = {
@@ -484,7 +484,7 @@ def _reconcile_save_unlocked(player_id: str, state: dict) -> tuple[dict, list[di
 
 def play(player_id: str, action: str, arguments: dict) -> dict:
     """Call one upstream MCP tool for one canonical CedarToy player/slot."""
-    if action not in _MCP_TOOLS:
+    if action not in MCP_TOOLS:
         raise DetroitError("未知的底特律操作")
     if not isinstance(arguments, dict):
         raise DetroitError("params 必须是对象")
