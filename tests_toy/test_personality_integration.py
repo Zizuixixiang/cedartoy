@@ -132,6 +132,42 @@ class PersonalityIntegrationTests(unittest.TestCase):
         self.assertEqual(call(game, action, args), state)
         return state
 
+    def test_lbti_shared_pair_analysis_web_and_mcp(self):
+        from open_personality_tests import lbti
+        from tests_toy.test_open_personality_tests import lbti_answers
+
+        for call, code in ((self.web, 'WHITEMOON'), (self.mcp, 'DAZI')):
+            run = call('lbti', 'start', {'mode': 'full_fast'})
+            call('lbti', 'answer_batch', {**self.meta(run), 'answers': lbti_answers(lbti.TYPES[code]['pattern'])})
+        own = self.web('lbti', 'share', {})
+        peer = self.mcp('lbti', 'share', {})
+        web = self.web('lbti', 'compare', {'player_id_b': peer['pair_code']})
+        mcp = self.mcp('lbti', 'compare', {'player_id_b': own['pair_code']})
+        view = web['result_data']
+        self.assertEqual(view['pair'], dict(a='WHITEMOON', b='DAZI', a_to_b='原表未列出', b_to_a='原表未列出'))
+        info = view['analysis']
+        self.assertIn('熟悉的约会', info['fit'])
+        self.assertIn('你习惯在争执后等对方先开口', info['friction'])
+        self.assertIn('对方习惯在争执后等对方先开口', mcp['result'])
+        self.assertIn('几点回来谈', info['advice'])
+        self.assertIn(info['friction'], web['result'])
+        for key in ('basis', 'fit', 'advice', 'table_note'):
+            self.assertIn(info[key], mcp['result'])
+        self.assertEqual(set(info), {'basis', 'fit', 'friction', 'advice', 'table_note'})
+        self.assertEqual(set(mcp), {'ok', 'comparison', 'complete', 'game', 'result', 'slot'})
+        for secret in (own['pair_code'], peer['pair_code'], '2:2', 'Reader', 'Machine',
+                       'receipt', 'answers', 'scores', 'rankings', 'session_id'):
+            self.assertNotIn(secret, json.dumps([web, mcp], ensure_ascii=False))
+        with sqlite3.connect(server.SESSIONS_DB_PATH) as db:
+            db.execute("UPDATE test_results SET result_detail=json_remove(result_detail, '$.levels', '$.scores') "
+                       "WHERE game='lbti' AND player_id='2:2'")
+        legacy = self.web('lbti', 'compare', {'player_id_b': peer['pair_code']})['result_data']
+        self.assertEqual(legacy['pair'], view['pair'])
+        self.assertIn('对方 · 类型原型', legacy['analysis']['basis'])
+        self.assertIn('你 · 类型原型', self.mcp('lbti', 'compare', {'player_id_b': own['pair_code']})['result'])
+        self.web('lbti', 'unshare', {})
+        self.mcp('lbti', 'compare', {'player_id_b': own['pair_code']}, error=True)
+
     def test_twelve_affection_source_credit(self):
         guide = json.loads(server._tool_get_guide({'game': 'twelve_affection'}))['guide']
         source_doc = (Path(__file__).resolve().parents[1] / 'twelve_affection' / 'README.md').read_text()

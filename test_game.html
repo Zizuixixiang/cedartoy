@@ -555,6 +555,7 @@
     .open-cards > section:nth-child(2) { background: var(--rose-paper); }
     .open-cards .result-copy-paragraph { margin: 4px 0 8px; }
     .open-cards .personality-caption { margin-bottom: 4px; }
+    .lbti-pair-analysis .open-cards { margin: 10px 0 14px; }
     .open-notes { gap: 12px 20px; }
     .open-notes > div { padding-inline-start: 12px; border-inline-start: 3px solid var(--purple-light); }
     .open-notes h4, .open-notes p { margin: 0; }
@@ -2883,6 +2884,19 @@
       root.append(cards);
     }
 
+    function lbtiPairAnalysis(root, analysis) {
+      if (!analysis) return;
+      const section = reportSection(root, "相处分析", "lbti-pair-analysis");
+      const note = [analysis.basis, analysis.table_note].filter(Boolean).join(" · ");
+      section.append(makeResultElement("p", "personality-meta", note));
+      const cards = makeResultElement("div", "open-cards");
+      for (const [title, text] of [["相处契合点", analysis.fit], ["需要磨合的地方", analysis.friction]]) {
+        personalityCopy(reportCard(cards, "", title), [text]);
+      }
+      section.append(cards, makeResultElement("h4", "", "相处建议"));
+      personalityCopy(section, [analysis.advice]);
+    }
+
     function lbtiReport(root, data) {
       const hero = personalityHero(root, data.name, data.caption, data.tagline);
       const matches = makeResultElement("dl", "open-matches");
@@ -2996,6 +3010,7 @@
         else {
           report.classList.add("open-report");
           openPairReport(report, data);
+          if (CONFIG.game === "lbti") lbtiPairAnalysis(report, data.analysis);
         }
       } else if (data.kind === CONFIG.game && Array.isArray(data.sections)) {
         if (data.kind === "twelve_affection") affectionReport(report, data);

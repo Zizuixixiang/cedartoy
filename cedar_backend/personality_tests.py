@@ -520,7 +520,7 @@ def _sharing(conn, engine, action, player, detail, args, account, account_connec
         'A', detail['result_value'], detail, 'B', other_detail['result_value'], other_detail
     )
     if game == 'lbti':
-        data['description'] = engine.scoring.format_compare(data)
+        data['description'] = lbti.pair_report(data['pair'])
     return dict(
         ok=True,
         comparison=True,

@@ -55,11 +55,21 @@ class Scoring:
         return self.module.report({**detail, 'result_value': result_value}) + f'\n完成于 {completed_at_label}'
 
     def build_compare_data(self, id_a, a, detail_a, id_b, b, detail_b):
-        return {'player_a': {'player_id': id_a, 'code': a}, 'player_b': {'player_id': id_b, 'code': b},
+        from . import lbti
+
+        data = {'player_a': {'player_id': id_a, 'code': a}, 'player_b': {'player_id': id_b, 'code': b},
                 'pair': self.module.pair(a, b)}
+        if self.module is lbti:
+            from .lbti_pair_analysis import analyze
+            data['analysis'] = analyze(data['pair'], detail_a, detail_b)
+        return data
 
     def format_compare(self, data):
-        return self.module.pair_report(data['pair'])
+        text = self.module.pair_report(data['pair'])
+        if 'analysis' in data:
+            from .lbti_pair_analysis import format_analysis
+            text += '\n' + format_analysis(data['analysis'])
+        return text
 
 
 class ProfileEngine(ScaleTestEngine):
