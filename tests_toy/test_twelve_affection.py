@@ -86,6 +86,9 @@ class TwelveAffectionTests(unittest.TestCase):
 
     def test_all_neutral(self):
         r = score([3] * 60)
+        self.assertEqual(scoring._dimension_notes(r["dimensions"]), [
+            "各维回答都靠近中间档。可以回想最近一次想见面、想独处或想被安慰的时刻，看看当时哪一种愿望最清楚。",
+        ])
         self.assertEqual(set(r["scores"].values()), {50})
         self.assertEqual(r["rank_groups"], [list(TYPES)])
         self.assertTrue(r["low_separation"])
@@ -140,6 +143,15 @@ class TwelveAffectionTests(unittest.TestCase):
             self.assertTrue(all(0 <= v <= 1 for v in r["dimensions"].values()))
             for term in ("作为AI", "不代表", "不确保", "无法保证", "非专业心理量表", "阴郁系"):
                 self.assertNotIn(term, report)
+
+    def test_dimension_notes_show_each_score_out_of_one(self):
+        dims = dict.fromkeys(questions.DIMENSIONS, .5)
+        dims.update(D=.75, G=.35, H=.70)
+        self.assertEqual(scoring._dimension_notes(dims), [
+            "情绪敏感 0.75/1｜" + content.DIMENSION_COPY["D"][1],
+            "奉献 0.35/1｜" + content.DIMENSION_COPY["G"][0],
+            "情绪敏感 0.75/1 × 表达克制 0.70/1　" + content.INTERACTIONS["D", "H"],
+        ])
 
     def test_independence_and_reassurance_can_coexist_in_one_report(self):
         def report_with(high_axes):

@@ -142,7 +142,18 @@ async function homeTitles(width, query="", personalityOnly=false) {
         open.click();
         if (width >= 600) assert.equal(enteredUrl, '/' + id);
         assert.equal(dom.window.eval('currentGame().url'), '/' + id);
-        assert.ok(d.querySelector('#detailDesc a').href.startsWith('https://'));
+        const {desc} = dom.window.eval('currentGame()');
+        const detail = d.querySelector('#detailDesc');
+        assert.ok(desc);
+        assert.equal(detail.textContent.split(desc).length - 1, 1, id + ' desktop description count');
+        assert.ok(detail.querySelector('a').href.startsWith('https://'));
+        if (width < 600) {
+          const logs = d.querySelector('#drawerLogs');
+          assert.equal(d.querySelector('#drawerDesc').textContent, desc);
+          assert.ok(!logs.textContent.includes(desc), id + ' drawer repeats the description');
+          assert.deepEqual([...logs.querySelectorAll('a')].map(a => [a.textContent, a.href]),
+            [...detail.querySelectorAll('a')].map(a => [a.textContent, a.href]));
+        }
         if (id === 'twelve_affection') {
           const intro = d.querySelector(width < 600 ? '#drawerLogs' : '#detailDesc');
           assert.ok(intro.textContent.endsWith('人格分类灵感来源于 @宿醉羊的《十二系情感人设》，题库参考 LAS 爱情态度理论，计分规则、人格解读及配对分析由 CedarToy 独立设计。'));

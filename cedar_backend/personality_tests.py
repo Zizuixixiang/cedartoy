@@ -312,7 +312,7 @@ def execute(game, action, args, *, web=False, account=None, account_connect=None
                 raise JsonRpcError(-32000, '当前测试人数过多，请稍后再试。')
             # A confirmed new run supersedes the public grant immediately, even if left unfinished.
             if 'pair_code' in detail:
-                for key in ('share_owner', 'share_role', 'pair_code'):
+                for key in ('share_owner', 'code_owner', 'share_role', 'pair_code'):
                     detail.pop(key, None)
                 conn.execute(
                     'UPDATE test_results SET result_detail=? WHERE player_id=? AND game=?',
@@ -346,6 +346,8 @@ def execute(game, action, args, *, web=False, account=None, account_connect=None
                 game_activity.observe_change(rev, rev + 1)
                 if result:
                     detail = dict(result, mode=mode, session_id=sid, receipt=receipt)
+                    if web and engine.supports_compare:
+                        _grant_code(detail, player, _share_role(account), code_only=True)
                     conn.execute(
                         '''INSERT INTO test_results(player_id,game,result_value,result_detail,completed_at)
                         VALUES(?,?,?,?,?) ON CONFLICT(player_id,game) DO UPDATE SET result_value=excluded.result_value,
@@ -364,11 +366,15 @@ def execute(game, action, args, *, web=False, account=None, account_connect=None
                 raise JsonRpcError(-32602, '请先完成本次作答。')
             if 'session_id' in args and args['session_id'] != sid:
                 raise JsonRpcError(-32602, '结果已更新，请刷新后重试。')
-            return _sharing(conn, engine, action, player, detail, args, account, account_connect)
+            if web and action == 'share' and 'code_only' in args and type(args['code_only']) is not bool:
+                raise JsonRpcError(-32602, 'code_only 须为布尔值。')
+            return _sharing(conn, engine, action, player, detail, args, account, account_connect,
+                            code_only=web and args.get('code_only') is True)
         elif action not in ('status', 'result', 'get_result', 'start'):
             raise JsonRpcError(-32602, '未知测评操作。')
         if run:
             return _active(engine, player, mode, run, web)
+        owns_code = _owns_code(detail, player, _share_role(account))
         state = dict(
             ok=True,
             complete=True,
@@ -376,13 +382,15 @@ def execute(game, action, args, *, web=False, account=None, account_connect=None
             player_id=player,
             session_id=detail['session_id'],
             mode=mode,
-            shared=detail.get('share_owner') == player,
+            shared=owns_code and detail.get('share_owner') == player,
         )
         if not web and action == 'status':
             return {**state, 'summary': summary(game, detail)}
         if web:
             from .personality_reports import report_view
 
+            if engine.supports_compare and owns_code:
+                state['pair_code'] = detail['pair_code']
             state['result_data'] = report_view(game, detail)
         else:
             state['result'] = engine.scoring.format_result(mode, detail)
@@ -409,23 +417,39 @@ def summary(game, d):
     return f'{(fwti if game == "fwti" else kuma).TYPES[code]["name"]}（{code}）'
 
 
-def _sharing(conn, engine, action, player, detail, args, account, account_connect):
+def _share_role(account):
+    return 'guest' if not account else 'ai' if account.get('is_ai') else 'human'
+
+
+def _owns_code(detail, player, role):
+    owner = detail.get('share_owner') or detail.get('code_owner')
+    return bool(detail.get('pair_code') and owner == player and detail.get('share_role') == role)
+
+
+def _grant_code(detail, player, role, *, code_only):
+    if not _owns_code(detail, player, role):
+        detail.update(share_role=role, pair_code='pair-' + secrets.token_urlsafe(18))
+    # share_owner is the existing explicit ID grant. Even older readers must deny private codes by ID.
+    if code_only:
+        detail.pop('share_owner', None)
+        detail['code_owner'] = player
+    else:
+        detail.pop('code_owner', None)
+        detail['share_owner'] = player
+
+
+def _sharing(conn, engine, action, player, detail, args, account, account_connect, *, code_only):
     game = engine.game
     if action in ('share', 'unshare'):
         result = {'summary': TITLES[game] + ' · ' + summary(game, detail)}
         if not engine.supports_compare:
             return result
         if action == 'share':
-            role = 'guest' if not account else 'ai' if account.get('is_ai') else 'human'
-            if detail.get('share_owner') != player or detail.get('share_role') != role:
-                detail.update(
-                    share_owner=player, share_role=role, pair_code='pair-' + secrets.token_urlsafe(18)
-                )
+            _grant_code(detail, player, _share_role(account), code_only=code_only)
             result['pair_code'] = detail['pair_code']
         else:
-            detail.pop('share_owner', None)
-            detail.pop('share_role', None)
-            detail.pop('pair_code', None)
+            for key in ('share_owner', 'code_owner', 'share_role', 'pair_code'):
+                detail.pop(key, None)
         conn.execute(
             'UPDATE test_results SET result_detail=? WHERE player_id=? AND game=?',
             (json.dumps(detail, ensure_ascii=False), player, game),
@@ -441,12 +465,15 @@ def _sharing(conn, engine, action, player, detail, args, account, account_connec
     if by_code:
         row = conn.execute(
             """SELECT player_id,result_detail FROM test_results WHERE game=?
-            AND json_extract(result_detail,'$.pair_code')=? AND json_extract(result_detail,'$.share_owner')=player_id""",
+            AND json_extract(result_detail,'$.pair_code')=?
+            AND coalesce(json_extract(result_detail,'$.share_owner'), json_extract(result_detail,'$.code_owner'))=player_id""",
             (game, target),
         ).fetchone()
         if not row:
             raise denied
         other, other_detail = row[0], json.loads(row[1])
+        if other.startswith('guest:') and other_detail.get('share_role') != 'guest':
+            raise denied
     else:
         if not account:
             raise denied

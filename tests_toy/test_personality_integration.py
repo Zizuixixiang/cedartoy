@@ -212,6 +212,72 @@ class PersonalityIntegrationTests(unittest.TestCase):
                 with server._db_connect() as conn:
                     conn.execute('UPDATE toy_users SET deleted_at=NULL WHERE id=2')
 
+    def test_private_code_lifecycle_and_legacy_grants(self):
+        game = 'kuma'
+        completed = self.finish(game, self.web, 'full_fast')
+        code = completed['pair_code']
+        sid = {'session_id': completed['session_id']}
+        self.assertFalse(completed['shared'])
+        status, body = self.request('/api/kuma/result?player_id=2', bearer=self.human)
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)['pair_code'], code)
+        with sqlite3.connect(server.SESSIONS_DB_PATH) as db:
+            saved = json.loads(db.execute("SELECT result_detail FROM test_results WHERE player_id='1'").fetchone()[0])
+        self.assertNotIn('share_owner', saved)  # Also denied by the pre-change ID lookup.
+        self.assertNotIn(code, json.dumps(completed['result_data']))
+        self.finish(game, self.mcp, 'full_fast')
+        self.mcp(game, 'compare', {'player_id_b': 'Reader'}, error=True)
+        pair = self.mcp(game, 'compare', {'player_id_b': code})
+        self.assertNotIn(code, json.dumps(pair))
+        self.assertEqual(self.web(game, 'result', {'player_id': '2:2'})['pair_code'], code)
+        self.web(game, 'result', {'player_id': '1'}, token=self.other, status=404)
+        self.web(game, 'result', {'player_id': '1'}, token='', status=400)
+        self.web(game, 'result', {}, token='', status=404)
+
+        # Explicit shares use the original persisted representation and keep the existing code.
+        self.web(game, 'share', {**sid, 'code_only': 'true'}, status=400)
+        self.mcp(game, 'compare', {'player_id_b': 'Reader'}, error=True)
+        self.assertEqual(self.web(game, 'share', sid)['pair_code'], code)
+        self.assertEqual(self.mcp(game, 'compare', {'player_id_b': 'Reader'}), pair)
+        self.assertTrue(self.web(game, 'status', {})['shared'])
+        self.web(game, 'share', {**sid, 'code_only': True})
+        self.mcp(game, 'compare', {'player_id_b': '1'}, error=True)
+        self.assertEqual(self.mcp(game, 'compare', {'player_id_b': code}), pair)
+
+        self.web(game, 'unshare', sid)
+        # Unshared legacy rows and earlier revocations are indistinguishable.
+        for action in ('status', 'result', 'start', 'get_result'):
+            self.assertNotIn('pair_code', self.web(game, action, {}))
+        status, body = self.request('/api/kuma/status', bearer=self.human)
+        self.assertEqual(status, 200)
+        self.assertNotIn('pair_code', json.loads(body))
+        self.mcp(game, 'compare', {'player_id_b': code}, error=True)
+        new_code = self.web(game, 'share', {**sid, 'code_only': True})['pair_code']
+        self.assertNotEqual(code, new_code)
+        self.mcp(game, 'compare', {'player_id_b': 'Reader'}, error=True)
+        self.web(game, 'start', {**sid, 'mode': 'full_fast', 'restart': True, 'confirm': True})
+        self.mcp(game, 'compare', {'player_id_b': new_code}, error=True)
+        self.web(game, 'share', sid, status=400)
+
+    def test_rekeyed_save_does_not_transfer_grants(self):
+        game = 'kuma'
+        guest = self.finish(game, lambda *args: self.web(*args, token=''), 'full_fast')
+        code = self.web(game, 'share', {}, token='')['pair_code']
+        # Claims and slot moves change the storage key without rewriting the grant owner.
+        with sqlite3.connect(server.SESSIONS_DB_PATH) as db:
+            db.execute('UPDATE test_results SET player_id=? WHERE game=? AND player_id=?',
+                       ('1', game, guest['player_id']))
+        restored = self.web(game, 'result', {})
+        self.assertFalse(restored['shared'])
+        self.assertNotIn(code, json.dumps(restored))
+        self.web(game, 'compare', {'player_id_b': code}, status=404)
+        self.finish(game, self.mcp, 'full_fast')
+        self.mcp(game, 'compare', {'player_id_b': 'Reader'}, error=True)
+        replacement = self.web(game, 'share', {'code_only': True})['pair_code']
+        self.assertNotEqual(code, replacement)
+        self.mcp(game, 'compare', {'player_id_b': replacement})
+        self.mcp(game, 'compare', {'player_id_b': 'Reader'}, error=True)
+
     def test_fwti_branch_revisions_and_retries(self):
         for mode in ('full', 'full_fast'):
             state = self.web('fwti', 'start', dict(mode=mode), token='' if mode == 'full' else self.human)

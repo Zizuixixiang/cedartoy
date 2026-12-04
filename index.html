@@ -5274,20 +5274,21 @@
     })));
 
     const personalityTests = [
-      ["twelve_affection", "十二系情感人格测试", "60", "✧", "哪些事会让你心动？从十二系匹配分读自己的情感画像，也可以和另一份答卷对照。", "CedarToy", "心动、表达与相处节奏", "https://doi.org/10.1037/0022-3514.50.2.392"],
-      ["lbti", "LBTI 恋爱脑分型", "20", "♡", "从十个维度找出最像你的恋爱脑原型，再看看双方眼里的天菜和毒药。", "YOU-k", "十维恋爱脑原型", "https://github.com/YOU-k/lbti"],
-      ["fwti", "FWTI 恋爱废物人格", "1＋32", "◇", "先选感情状态，再看自己的恋爱人格、附加称号和最佳搭子。", "Innei", "按感情状态选题", "https://github.com/Innei/FWTI"],
-      ["kuma", "Kuma 恋爱人格", "20", "✿", "找出你的熊类型，看看你在恋爱里怎样表达喜欢，和谁相处合拍。", "Kuma Type Shindan", "四轴恋爱风格", "https://github.com/kumatype-shindan/kuma-type-data"],
-      ["ipip_big_five", "IPIP 大五人格", "50", "◎", "从外向性到想象力，分别读懂自己的五项原始得分。", "IPIP", "五项特质独立计分", "https://ipip.ori.org/newBigFive5broadKey.htm"]
+      ["twelve_affection", "十二系情感人格测试", "60", "✧", "从心动方式、亲密需求与表达习惯等维度，了解自己更接近重力系、月光系、地雷系等十二种情感人格中的哪一种。", "CedarToy", "心动、表达与相处节奏", "https://doi.org/10.1037/0022-3514.50.2.392"],
+      ["lbti", "LBTI 恋爱脑分型", "20", "♡", "对方迟迟没回消息，你会怎么想？闹了别扭，你会怎么开口？从这些日常反应里，看看自己和黏黏怪、搭子恋人、冷战大师型等恋爱脑原型各有多像。", "YOU-k", "十维恋爱脑原型", "https://github.com/YOU-k/lbti"],
+      ["fwti", "FWTI 恋爱废物人格", "1＋32", "◇", "你有多常主动联系对方，心里没底时又会怎么做？题目会随你的感情状态调整，看看你的反应更像佛系选手、已读蒸发师，还是其他恋爱人格。", "Innei", "按感情状态选题", "https://github.com/Innei/FWTI"],
+      ["kuma", "Kuma 恋爱人格", "20", "✿", "表达好感、安排约会和处理分歧时的小习惯，能看出你更像直球熊、闷声心动熊还是其他恋爱熊。结果里也能看到哪些熊和你合拍。", "Kuma Type Shindan", "四轴恋爱风格", "https://github.com/kumatype-shindan/kuma-type-data"],
+      ["ipip_big_five", "IPIP 大五人格", "50", "◎", "你在聚会里有多自在，做事有多讲条理，遇到压力时又有什么反应？这份量表用日常行为来衡量外向性、宜人性、尽责性、情绪稳定性和智力／想象力，每项各有一个原始得分。", "IPIP", "五项特质独立计分", "https://ipip.ori.org/newBigFive5broadKey.htm"]
     ];
-    games.push(...personalityTests.map(([id, name, count, glyph, desc, author, short, url]) => ({
+    const personalityGames = personalityTests.map(([id, name, count, glyph, desc, author, short, url]) => ({
       id, name, category: "test", mission: "MISSION: SELF REFLECTION", location: "LOCATION: TEST HALL",
       glyph, badge: "TEST", level: "FULL", metricLabel: "题目数", metric: count,
-      short, desc, logs: [desc, id === "twelve_affection"
+      short, desc, logs: [id === "twelve_affection"
         ? `人格分类灵感来源于 @宿醉羊的<a href="https://4mexrkuzd1fqu.doubao.link/app/app_17hjyrxb10q" target="_blank" rel="noopener noreferrer">《十二系情感人设》</a>，题库参考 <a href="${url}" target="_blank" rel="noopener noreferrer">LAS 爱情态度理论</a>，计分规则、人格解读及配对分析由 CedarToy 独立设计。`
         : `作者 · ${author}　<a href="${url}" target="_blank" rel="noopener noreferrer">原项目 ↗</a>`], stats: [], footerIcons: [glyph, "◇", "◎"],
       tags: ["人格测评", "人机共玩"], url: "/" + id, ranks: []
-    })));
+    }));
+    games.push(...personalityGames);
 
     // Only source-verified, enabled research scales appear in the test hall.
     const researchScales = [
@@ -5322,6 +5323,7 @@
 
     // Desktop homepage copy only; mobile drawers keep each game's original logs.
     const desktopTestLogs = {
+      ...Object.fromEntries(personalityGames.map(({id, desc, logs}) => [id, [desc, ...logs]])),
       "humanity": games.find((game) => game.id === "humanity").logs.map((line) =>
         line.replace(" · 仅供娱乐", "")),
       "sins_virtues": games.find((game) => game.id === "sins_virtues").logs

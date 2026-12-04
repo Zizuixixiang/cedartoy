@@ -9,11 +9,11 @@ module.exports = async function checkPersonality({page, request, requests, until
     kuma: "Kuma Type Shindan", ipip_big_five: "International Personality Item Pool"
   };
   const intros = {
-    twelve_affection: "按实际感受作答。",
-    kuma: "按你在恋爱中的真实想法作答。",
-    ipip_big_five: "请按你现在通常的表现判断描述有多准确，可参照你认识的同性别、年龄相近的人。",
-    lbti: "选择最贴近你反应的一项。",
-    fwti: "后续题目会根据你的感情状态调整。"
+    twelve_affection: "想想你对一个人动心时，哪些感受会说出口，哪些会先藏在心里。按每句话和你的贴合程度选 1 到 5，没经历过的情境可以想象自己会怎么做。",
+    kuma: "想象你要和喜欢的人约会，你会怎样联系对方、安排这一天？读每句话，选出它与你平时做法的符合程度。",
+    ipip_big_five: "回想你最近和人相处、处理日常事务时的样子。请按你现在通常的表现判断每句话描述得有多准确，可参照你认识的同性别、年龄相近的人。",
+    lbti: "把自己放进每个小场景里，想想对方的消息或举动会让你有什么反应。选你当时最可能有的念头或做法。",
+    fwti: "想一想你在喜欢一个人时，面对暧昧、吃醋或争执会怎么做。先选择当前的感情状态，再按真实反应回答接下来的题目。"
   };
   const scaleValues = {twelve_affection: [1, 2, 3, 4, 5], kuma: [-2, -1, 0, 1, 2], ipip_big_five: [1, 2, 3, 4, 5]};
   const grants = {};
@@ -31,7 +31,7 @@ module.exports = async function checkPersonality({page, request, requests, until
         answers: state.questions.slice(state.progress).map(q => q.options[0].value)
       });
     }
-    grants[game] = (await api(game, player, "share", {session_id: state.session_id})).pair_code;
+    grants[game] = state.pair_code;
   }
   for (const width of [360, 390, 430, 1280]) {
     await homeTitles(width, "?tab=test", true);
@@ -279,10 +279,10 @@ module.exports = async function checkPersonality({page, request, requests, until
         const root = element("resultStructured");
         const radar = root.querySelector("figure svg");
         assert.equal(radar.querySelectorAll("text").length, 24);
-        assert.match(root.querySelector("h2").textContent, /十二系同分|首位并列|系$/);
-        const details = [...root.querySelectorAll("details")];
-        assert.deepEqual(details.map(d => d.querySelectorAll("dd").length), [12, 12]);
-        assert.ok(details.every(d => !d.open));
+        const bars = [...root.querySelectorAll(".dimension-bars [role=progressbar]")];
+        assert.equal(bars.length, 12);
+        assert.ok(bars.every(bar => !bar.closest("details") && bar.getAttribute("aria-valuemax") === "1"));
+        assert.equal(root.querySelector("table, details"), null);
         assert.deepEqual([...root.querySelectorAll(".personality-entries")].slice(-2).map(list => list.children.length), [3, 3]);
       } else if (game === "ipip_big_five") {
         const rows = [...element("resultStructured").querySelectorAll(".metric-bar-row")];
@@ -299,24 +299,40 @@ module.exports = async function checkPersonality({page, request, requests, until
       assert.equal(element("resumeDialog").open, false);
       assert.equal(element("resultStructured").textContent, report);
       assert.equal(element("compareBox").hidden, game === "ipip_big_five");
-      await click("shareButton");
-      assert.ok(!element("shareOutput").hidden && !element("shareOutput").textContent.includes("guest:"));
+      assert.deepEqual([...element("resultActions").children].map(el => el.id), ["restartButton"]);
       if (game !== "ipip_big_five") {
-        const code = element("shareOutput").textContent.match(/pair-[\w-]+/)[0];
+        const code = element("ownCode").textContent;
+        assert.match(code, /^pair-[\w-]{24}$/);
         assert.notEqual(code, grants[game]);
+        assert.ok(element("toggleBound").hidden);
         element("comparePlayerId").value = grants[game];
         await click("compareButton");
-        assert.equal(element("compareButton").dataset.view,"pair",element("error").textContent);
-        assert.notEqual(element("resultStructured").textContent,report);
+        assert.ok(!element("pairReturn").hidden && element("compareBox").hidden, element("error").textContent);
+        assert.notEqual(element("resultStructured").textContent, report);
+        assert.equal(element("comparePlayerId").value, "");
         if (game === "twelve_affection") {
-          const table = element("resultStructured").querySelector("details table");
-          assert.equal(table.tBodies[0].rows.length, 12);
-          assert.equal(table.closest("details").open, false);
-          assert.ok(element("shareButton").hidden);
+          const root = element("resultStructured");
+          const factorBars = [...root.querySelectorAll(".factor-bars [role=progressbar]")];
+          assert.equal(factorBars.length, 3);
+          assert.deepEqual(factorBars.map(bar => bar.getAttribute("aria-valuemax")), ["40", "30", "30"]);
+          assert.ok(factorBars.every(bar => Number(bar.getAttribute("aria-valuenow")) <= Number(bar.getAttribute("aria-valuemax"))));
+          assert.equal(root.querySelectorAll(".dimension-pairs .metric-bar-row").length, 24);
+          assert.equal(root.querySelector("table"), null);
         }
-        await click("compareButton");
-        assert.equal(element("resultStructured").textContent,report);
-        await click("unshareButton");
+        if (width === 390) await api(game, player, "unshare", {session_id: sessionId});
+        await click("returnToOwn");
+        assert.equal(element("resultStructured").textContent, report);
+        if (width === 390) assert.ok(element("ownCode").hidden);
+        else {
+          assert.equal(element("ownCode").textContent, code);
+          await click("toggleCode");
+        }
+        await reload();
+        assert.ok(element("ownCode").hidden);
+        assert.equal(element("ownCode").textContent, "");
+        await click("toggleCode");
+        assert.match(element("ownCode").textContent, /^pair-[\w-]{24}$/);
+        assert.notEqual(element("ownCode").textContent, code);
       }
       await click("restartButton");
       assert.ok(element("resumeDialog").open);

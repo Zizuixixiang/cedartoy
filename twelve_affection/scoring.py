@@ -122,11 +122,11 @@ def _dimension_notes(dims):
         selected += same_side[:1]
     if not selected:
         return ["各维回答都靠近中间档。可以回想最近一次想见面、想独处或想被安慰的时刻，看看当时哪一种愿望最清楚。"]
-    notes = [f"{DIMENSIONS[d]} {dims[d]:.2f}｜{DIMENSION_COPY[d][int(dims[d] > .5)]}" for d in selected]
+    notes = [f"{DIMENSIONS[d]} {dims[d]:.2f}/1｜{DIMENSION_COPY[d][int(dims[d] > .5)]}" for d in selected]
     pair = max(INTERACTIONS, key=lambda p: min(dims[p[0]], dims[p[1]]))
     first, second = pair
     if min(dims[first], dims[second]) >= .65:
-        notes.append(f"{DIMENSIONS[first]} {dims[first]:.2f} × {DIMENSIONS[second]} {dims[second]:.2f}　"
+        notes.append(f"{DIMENSIONS[first]} {dims[first]:.2f}/1 × {DIMENSIONS[second]} {dims[second]:.2f}/1　"
                      + INTERACTIONS[pair])
     return notes
 
