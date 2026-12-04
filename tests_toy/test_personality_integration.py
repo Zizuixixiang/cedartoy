@@ -152,10 +152,14 @@ class PersonalityIntegrationTests(unittest.TestCase):
         self.assertIn('几点回来谈', info['advice'])
         self.assertIn(info['friction'], web['result'])
         self.assertEqual(view['description'], '白月光型与搭子恋人')
-        self.assertTrue(mcp['result'].startswith('搭子恋人与白月光型\n相处分析 · 双方答卷十维得分\n'))
+        self.assertTrue(mcp['result'].startswith('搭子恋人与白月光型\n十维原分（2～8，我/对方）\n'))
+        for row in info['dimensions']:
+            self.assertEqual(set(row), {'name', 'a', 'b'})
+            self.assertIn(f"{row['name']} {row['a']}/{row['b']}", web['result'])
+            self.assertIn(f"{row['name']} {row['b']}/{row['a']}", mcp['result'])
         for key in ('basis', 'fit', 'advice'):
             self.assertIn(info[key], mcp['result'])
-        self.assertEqual(set(info), {'basis', 'fit', 'friction', 'advice'})
+        self.assertEqual(set(info), {'dimensions', 'basis', 'fit', 'friction', 'advice'})
         self.assertEqual(set(mcp), {'ok', 'comparison', 'complete', 'game', 'result', 'slot'})
         for secret in (own['pair_code'], peer['pair_code'], '2:2', 'Reader', 'Machine',
                        'receipt', 'answers', 'scores', 'rankings', 'session_id'):
@@ -165,6 +169,7 @@ class PersonalityIntegrationTests(unittest.TestCase):
                        "WHERE game='lbti' AND player_id='2:2'")
         legacy = self.web('lbti', 'compare', {'player_id_b': peer['pair_code']})['result_data']
         self.assertEqual(legacy['pair'], view['pair'])
+        self.assertEqual(legacy['analysis']['dimensions'], [{**row, 'b': None} for row in info['dimensions']])
         self.assertIn('对方 · 类型原型', legacy['analysis']['basis'])
         self.assertIn('你 · 类型原型', self.mcp('lbti', 'compare', {'player_id_b': own['pair_code']})['result'])
         self.web('lbti', 'unshare', {})

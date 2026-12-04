@@ -1,9 +1,10 @@
 from itertools import product
+import re
 import unittest
 
 from open_personality_tests import lbti, score_answers
 from open_personality_tests.common import Scoring
-from open_personality_tests.lbti_pair_analysis import RISKS, TOPICS
+from open_personality_tests.lbti_pair_analysis import RISKS, RISK_PRACTICES, TOPICS
 from tests_toy.test_open_personality_tests import lbti_answers
 
 
@@ -28,8 +29,16 @@ class PairAnalysisTests(unittest.TestCase):
                 self.assertEqual(data['pair'], lbti.pair(a, b))
                 info = data['analysis']
                 self.assertEqual(info['basis'], '双方答卷十维得分')
+                self.assertEqual(info['dimensions'], [
+                    dict(name=lbti.DIMS[d]['name'], a=results[a]['scores'][d], b=results[b]['scores'][d])
+                    for d in lbti.ORDER])
                 for key in ('fit', 'friction', 'advice'):
-                    self.assertTrue(info[key])
+                    size = len(re.findall('[一-鿿]', info[key]))
+                    self.assertTrue(100 <= size <= 160, (key, size))
+                reverse = compare(results[b], results[a])['analysis']
+                self.assertEqual(info['advice'], reverse['advice'])
+                self.assertEqual(info['dimensions'], [
+                    dict(name=row['name'], a=row['b'], b=row['a']) for row in reverse['dimensions']])
                 report = Scoring(lbti).format_compare(data)
                 self.assertNotIn('原表', report)
                 self.assertNotIn('%', report)
@@ -54,7 +63,7 @@ class PairAnalysisTests(unittest.TestCase):
                     info = compare(a, a)['analysis']
                     self.assertIn(RISKS[dim, 1], info['friction'])
                     self.assertNotIn(TOPICS[dim].high, info['fit'])
-                    self.assertEqual(info['advice'], TOPICS[dim].practice)
+                    self.assertIn(RISK_PRACTICES[dim], info['advice'])
 
     def test_neutral_opposite_and_swapped_roles(self):
         neutral = sheet([5] * 10)
@@ -64,7 +73,10 @@ class PairAnalysisTests(unittest.TestCase):
         low, high = sheet([2] * 10), sheet([8] * 10)
         for peer in (neutral, high):
             forward, reverse = (compare(x, y)['analysis'] for x, y in ((low, peer), (peer, low)))
-            self.assertEqual(forward['fit'], reverse['fit'])
+            self.assertIn('你享受熟悉的约会安排', forward['fit'])
+            self.assertIn('对方享受熟悉的约会安排', reverse['fit'])
+            self.assertEqual(forward['dimensions'], [
+                dict(name=d['name'], a=d['b'], b=d['a']) for d in reverse['dimensions']])
             self.assertEqual(forward['advice'], reverse['advice'])
             self.assertIn('你愿意在争执后先开口', forward['friction'])
             self.assertIn('对方愿意在争执后先开口', reverse['friction'])
@@ -93,9 +105,26 @@ class PairAnalysisTests(unittest.TestCase):
         mixed = historical(partial, {}, second='COLDWAR')
         self.assertIn('对方 · 类型原型', mixed['basis'])
         self.assertEqual(both['friction'], mixed['friction'])
+        self.assertTrue(all(d['a'] is None and d['b'] is None for d in historical({}, {})['dimensions']))
+        self.assertEqual(mixed['dimensions'], [
+            dict(name=lbti.DIMS[d]['name'], a=2 if d == 'C1' else None, b=None) for d in lbti.ORDER])
+        self.assertEqual(both['dimensions'][lbti.ORDER.index('C1')], dict(name='冷战倾向', a=2, b='高'))
+        disjoint = historical(partial, {'levels': {'M1': 'L'}})
+        self.assertIn('类型原型', disjoint['basis'])
+        self.assertEqual(disjoint['dimensions'][lbti.ORDER.index('M1')], dict(name='激情驱动', a=None, b='低'))
         for a, b, first, second in [(None, {}, 'SCHRODINGER', 'SCHRODINGER'),
-                                    (partial, {}, 'WHITEMOON', 'SCHRODINGER'),
-                                    (partial, {'levels': {'M1': 'L'}}, 'WHITEMOON', 'DAZI')]:
+                                    (partial, {}, 'WHITEMOON', 'SCHRODINGER')]:
             info = historical(a, b, first, second)
             self.assertIn('缺少双方可对照的维度', info['fit'])
             self.assertTrue(info['advice'])
+
+    def test_all_seven_scores_and_private_detail_allowlist(self):
+        # Only dimension totals survive, even with full answer/receipt metadata in the reports.
+        for score in range(2, 9):
+            own, other = sheet([score] * 10), sheet([10 - score] * 10)
+            own.update(answers=['private'], receipt='private', not_a_dimension='private')
+            other['scores']['private'] = 8
+            data = compare(own, other)
+            self.assertNotIn('private', str(data))
+            self.assertEqual(data['analysis']['dimensions'], [
+                dict(name=lbti.DIMS[d]['name'], a=score, b=10 - score) for d in lbti.ORDER])

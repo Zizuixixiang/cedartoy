@@ -555,6 +555,9 @@
     .open-cards > section:nth-child(2) { background: var(--rose-paper); }
     .open-cards .result-copy-paragraph { margin: 4px 0 8px; }
     .open-cards .personality-caption { margin-bottom: 4px; }
+    .lbti-dimensions .result-section { margin: 0; }
+    .open-report .lbti-dimensions h4 { font-size: 14px; }
+    .lbti-dimensions .metric-bar-value { grid-column: 3; }
     .lbti-pair-analysis .open-cards { margin: 10px 0 14px; }
     .open-notes { gap: 12px 20px; }
     .open-notes > div { padding-inline-start: 12px; border-inline-start: 3px solid var(--purple-light); }
@@ -2002,6 +2005,11 @@
           makeResultElement("span", "metric-bar-name", entry.label),
           makeResultElement("span", "metric-bar-value", entry.display ?? String(value))
         );
+        if (entry.unscored) {
+          row.append(labels);
+          bars.append(row);
+          return;
+        }
         const track = makeResultElement("div", "metric-bar-track");
         track.setAttribute("role", "progressbar");
         track.setAttribute("aria-label", entry.label);
@@ -2884,10 +2892,33 @@
       root.append(cards);
     }
 
+    function lbtiPairDimensions(root, dimensions) {
+      const chart = reportSection(root, "十维得分（2～8）");
+      const grid = makeResultElement("div", "paired-bars dimension-pairs lbti-dimensions");
+      for (const {name, a, b} of dimensions) {
+        const card = makeResultElement("section", "");
+        const heading = makeResultElement("h4", "", name);
+        if (Number.isInteger(a) && Number.isInteger(b)) {
+          heading.append(makeResultElement("small", "", "差 " + Math.abs(a - b)));
+        }
+        card.append(heading);
+        const rows = [["我", a, ""], ["对方", b, "peer"]].map(([label, value, fillClass]) => ({
+          label, value, fillClass, min: 2, max: 8,
+          display: value ?? "缺失", unscored: !Number.isInteger(value)
+        }));
+        appendMetricBars(card, rows);
+        grid.append(card);
+      }
+      chart.append(grid);
+    }
+
     function lbtiPairAnalysis(root, analysis) {
       if (!analysis) return;
+      if (analysis.dimensions) lbtiPairDimensions(root, analysis.dimensions);
       const section = reportSection(root, "相处分析", "lbti-pair-analysis");
-      section.append(makeResultElement("p", "personality-meta", analysis.basis));
+      if (analysis.basis !== "双方答卷十维得分") {
+        section.append(makeResultElement("p", "personality-meta", analysis.basis));
+      }
       const cards = makeResultElement("div", "open-cards");
       for (const [title, text] of [["相处契合点", analysis.fit], ["需要磨合的地方", analysis.friction]]) {
         personalityCopy(reportCard(cards, "", title), [text]);
