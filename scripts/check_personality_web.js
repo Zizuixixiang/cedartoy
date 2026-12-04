@@ -320,6 +320,10 @@ module.exports = async function checkPersonality({page, request, requests, until
         assert.deepEqual(notes.map(n => n.querySelector("h4").textContent), rows.map(r => r.querySelector(".metric-bar-name").textContent));
         assert.ok(notes.every(n => n.querySelector("p").textContent.length > 10));
       }
+      const completedCode = dom.window.eval("activeState.pair_code");
+      if (completedCode && width === 430) {
+        assert.equal((await api(game, player, "share", {session_id: sessionId})).pair_code, completedCode);
+      }
       await reload();
       assert.equal(element("resultPanel").hidden, false);
       assert.equal(element("resumeDialog").open, false);
@@ -329,8 +333,33 @@ module.exports = async function checkPersonality({page, request, requests, until
       if (game !== "ipip_big_five") {
         const code = element("ownCode").textContent;
         assert.match(code, /^pair-[\w-]{24}$/);
+        assert.equal(code, completedCode);
+        assert.equal(dom.window.eval("activeState.shared"), width === 430);
         assert.notEqual(code, grants[game]);
-        assert.ok(element("toggleBound").hidden);
+        const box = element("compareBox");
+        if (width === 360 || width === 390) {
+          const style = dom.window.getComputedStyle(element("ownCode"));
+          assert.equal(style.maxWidth, "100%");
+          assert.equal(style.overflowWrap, "anywhere");
+          assert.equal(dom.window.getComputedStyle(element("ownCode").parentElement).flexWrap, "wrap");
+        }
+        assert.deepEqual([...box.querySelectorAll("button")].map(b => b.id), ["ownCode", "compareButton"]);
+        assert.equal(box.querySelector("p").textContent, "输入小机对测码或 ID，查看匹配度。");
+        assert.doesNotMatch(box.textContent, /停用|启用|关闭|允许绑定|持码|授权/);
+        assert.equal(element("codeLabel").textContent, "我的对测码");
+        const writes = [];
+        const clipboard = {writeText: async value => { writes.push(value); }};
+        Object.defineProperty(dom.window.navigator, "clipboard", {value: clipboard});
+        const beforeCopy = requests.length;
+        await click("ownCode");
+        assert.deepEqual(writes, [code]);
+        await until(() => element("codeLabel").textContent === "已复制", "copy feedback");
+        clipboard.writeText = async () => { throw new Error("denied"); };
+        await click("ownCode");
+        await until(() => element("codeNotice").textContent === "请手动复制对测码", "manual copy");
+        assert.equal(element("codeLabel").textContent, "我的对测码");
+        assert.equal(dom.window.getSelection().toString(), code);
+        assert.equal(requests.length, beforeCopy);
         element("comparePlayerId").value = grants[game];
         await click("compareButton");
         assert.ok(!element("pairReturn").hidden && element("compareBox").hidden, element("error").textContent);
@@ -348,17 +377,28 @@ module.exports = async function checkPersonality({page, request, requests, until
         if (width === 390) await api(game, player, "unshare", {session_id: sessionId});
         await click("returnToOwn");
         assert.equal(element("resultStructured").textContent, report);
-        if (width === 390) assert.ok(element("ownCode").hidden);
+        if (width === 390) assert.equal(element("ownCode").textContent, "生成对测码");
         else {
           assert.equal(element("ownCode").textContent, code);
-          await click("toggleCode");
+          assert.equal(dom.window.eval("activeState.shared"), width === 430);
+          await api(game, player, "unshare", {session_id: sessionId});
         }
+        // Old unshared results and explicit revocations have the same stored state.
+        const beforeReload = requests.length;
         await reload();
-        assert.ok(element("ownCode").hidden);
-        assert.equal(element("ownCode").textContent, "");
-        await click("toggleCode");
-        assert.match(element("ownCode").textContent, /^pair-[\w-]{24}$/);
-        assert.notEqual(element("ownCode").textContent, code);
+        assert.deepEqual(requests.slice(beforeReload).map(r => r.url), [`/api/${game}/result`]);
+        assert.equal(element("ownCode").closest("[hidden]"), null);
+        assert.equal(element("ownCode").textContent, "生成对测码");
+        await click("ownCode");
+        assert.equal(requests.at(-1).url, `/api/${game}/share`);
+        assert.equal(requests.at(-1).body.code_only, true);
+        assert.equal(requests.at(-1).body.session_id, sessionId);
+        const generated = element("ownCode").textContent;
+        assert.match(generated, /^pair-[\w-]{24}$/);
+        assert.notEqual(generated, code);
+        await reload();
+        assert.equal(element("ownCode").textContent, generated);
+        assert.equal(dom.window.eval("activeState.shared"), false);
       }
       await click("restartButton");
       assert.ok(element("resumeDialog").open);

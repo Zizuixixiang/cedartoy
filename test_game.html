@@ -442,11 +442,20 @@
     .personality-radar svg { display: block; width: 100%; }
     .personality-radar text { fill: var(--text); font-size: 13px; }
     .personality-radar .radar-value { font-size: 12px; fill: #715b7e; font-variant-numeric: tabular-nums; }
-    .personality-entries { list-style: none; padding: 0; margin: 0; }
-    .personality-entry { padding: 12px 0; border-top: 1px solid var(--purple-light); }
-    .personality-entry h4 { display: flex; align-items: baseline; gap: 10px; margin: 0 0 5px; font-size: 17px; }
-    .personality-entry p:last-child { margin-bottom: 0; }
-    .personality-entry .personality-value { margin-left: auto; font-size: 15px; }
+    .affection-reading { display: grid; gap: 20px; margin-top: 20px; }
+    .affection-reading .result-section { margin: 0; }
+    .affection-reading .result-section h3 { margin: 0 0 8px; line-height: 1.5; }
+    .affection-reading p.result-copy-paragraph { font-size: 15px; line-height: 1.8; }
+    .affection-reading p:last-child { margin-bottom: 0; }
+    .affection-reading .personality-entries { display: grid; gap: 6px; list-style: none; padding: 0; margin: 0; }
+    .affection-reading .personality-entry { padding: 10px 12px; background: #f5f1f8; }
+    /* The solo report closes with the three friction matches, including for tied profiles. */
+    .affection-reading > section:last-child .personality-entry { background: #fcf1f3; }
+    .affection-reading .personality-entry h4 {
+      display: flex; align-items: baseline; gap: 10px; margin: 0 0 4px;
+      font-size: 15px; line-height: 1.5; font-weight: 600; color: #574860;
+    }
+    .affection-reading .personality-value { flex: none; margin-inline-start: auto; font-size: 14px; font-weight: 600; }
     .personality-detail { margin-top: 14px; border-top: 1px solid var(--purple-light); }
     .personality-detail summary { min-height: 44px; padding: 12px 0; font-size: 15px; font-weight: 700; color: #736186; cursor: pointer; }
     .personality-detail summary:focus-visible { outline: 2px solid var(--purple-darker); outline-offset: 2px; }
@@ -489,8 +498,10 @@
     .personality-panel .compare-form button { padding-inline: 12px; color: var(--text); }
     .personality-panel .compare-box p { margin: 8px 0; font-size: 14px; }
     .code-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; font-size: 13px; }
+    #codeLabel { min-width: 5em; }
     .code-line button, .pair-return button { min-height: 32px; padding: 3px 0; color: #655374; background: transparent; border: 0; text-decoration: underline; text-underline-offset: 3px; }
-    .code-line #ownCode { font: 600 13px monospace; user-select: all; overflow-wrap: anywhere; }
+    .code-line #ownCode { max-width: 100%; font: 600 13px monospace; text-align: start; -webkit-user-select: all; user-select: all; overflow-wrap: anywhere; }
+    #codeNotice { font-size: 13px; overflow-wrap: anywhere; }
     .personality-panel button:focus-visible { outline: 2px solid var(--purple-darker); outline-offset: 2px; }
     .personality-panel .actions { margin-top: 14px; }
     .personality-panel #restartButton { color: #453a4f; }
@@ -645,15 +656,10 @@
           <h3>双人对测</h3>
           <div id="codeControls" hidden>
             <div class="code-line">
-              <span>我的对测码</span>
-              <button id="ownCode" type="button" title="复制对测码"></button>
-              <button id="toggleCode" type="button"></button>
+              <span id="codeLabel" role="status">我的对测码</span>
+              <button id="ownCode" type="button"></button>
             </div>
-            <div class="code-line">
-              <span id="codeRule"></span>
-              <button id="toggleBound" type="button"></button>
-              <span id="codeNotice" role="status"></span>
-            </div>
+            <div id="codeNotice" role="status"></div>
           </div>
           <p>输入对方用户名或账号 id；游客可输入 guest: 开头的 id。无需授权，游客与账号同权。</p>
           <div class="compare-form">
@@ -2719,7 +2725,9 @@
       appendMetricBars(root, Object.entries(data.dimensions).map(([label, value]) => ({
         label, value, max: 1, display: value.toFixed(2)
       })), "十二维倾向（0～1）", "dimension-bars");
-      for (const section of data.sections) personalitySection(root, section);
+      const reading = makeResultElement("div", "affection-reading");
+      for (const section of data.sections) personalitySection(reading, section);
+      root.append(reading);
     }
 
     function appendPairedBars(root, title, rows, labels, max, modifier) {
@@ -3127,37 +3135,47 @@
       if (hasModes) renderModes();
       else start("standard", true);
     });
+    let copyFeedbackTimer;
     function renderCodeControls() {
-      const {pair_code: code, shared, identity} = activeState;
+      const code = activeState.pair_code;
       $("codeControls").hidden = false;
-      $("ownCode").textContent = code || "";
-      $("ownCode").hidden = !code;
-      $("toggleCode").textContent = code ? "停用" : "启用对测码";
-      $("codeRule").textContent = code ? (shared && identity === "account" ? "持码或已绑定 ID 可对测" : "持码可对测") : "";
-      $("toggleBound").hidden = !code || identity !== "account";
-      $("toggleBound").textContent = shared ? "关闭 ID 对测" : "允许绑定 ID 对测";
+      $("ownCode").textContent = code || "生成对测码";
+      $("ownCode").title = code ? "复制对测码" : "";
+      $("ownCode").setAttribute("aria-label", code ? `复制对测码 ${code}` : "生成对测码");
+      clearTimeout(copyFeedbackTimer);
+      $("codeLabel").textContent = "我的对测码";
       $("codeNotice").textContent = "";
     }
 
-    async function updateCode(action, codeOnly) {
-      if (busy || !activeState?.complete) return;
+    async function generateCode() {
       busy = true;
       setButtonsDisabled(true);
       try {
-        const data = await api(action, {session_id: activeState.session_id, code_only: codeOnly});
+        const data = await api("share", {session_id: activeState.session_id, code_only: true});
         activeState.pair_code = data.pair_code;
-        activeState.shared = !!data.pair_code && !codeOnly;
         renderCodeControls();
       } catch (error) { $("codeNotice").textContent = error.message; }
       finally { busy = false; setButtonsDisabled(false); }
     }
-    $("toggleCode").addEventListener("click", () => updateCode(activeState.pair_code ? "unshare" : "share", true));
-    $("toggleBound").addEventListener("click", () => updateCode("share", activeState.shared));
     $("ownCode").addEventListener("click", async () => {
+      if (busy || !activeState?.complete) return;
+      const code = activeState.pair_code;
+      if (!code) return generateCode();
+      clearTimeout(copyFeedbackTimer);
+      $("codeLabel").textContent = "我的对测码";
+      $("codeNotice").textContent = "";
       try {
-        await navigator.clipboard.writeText(activeState.pair_code);
-        $("codeNotice").textContent = "已复制";
-      } catch (_) { $("codeNotice").textContent = "可选中对测码复制"; }
+        await navigator.clipboard.writeText(code);
+        $("codeLabel").textContent = "已复制";
+        copyFeedbackTimer = setTimeout(() => { $("codeLabel").textContent = "我的对测码"; }, 1800);
+      } catch (_) {
+        const range = document.createRange();
+        range.selectNodeContents($("ownCode"));
+        const selection = window.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+        $("codeNotice").textContent = "请手动复制对测码";
+      }
     });
     $("returnToOwn").addEventListener("click", async () => {
       if (busy) return;
