@@ -2887,8 +2887,7 @@
     function lbtiPairAnalysis(root, analysis) {
       if (!analysis) return;
       const section = reportSection(root, "相处分析", "lbti-pair-analysis");
-      const note = [analysis.basis, analysis.table_note].filter(Boolean).join(" · ");
-      section.append(makeResultElement("p", "personality-meta", note));
+      section.append(makeResultElement("p", "personality-meta", analysis.basis));
       const cards = makeResultElement("div", "open-cards");
       for (const [title, text] of [["相处契合点", analysis.fit], ["需要磨合的地方", analysis.friction]]) {
         personalityCopy(reportCard(cards, "", title), [text]);
@@ -2956,18 +2955,9 @@
     function openPairReport(root, data) {
       const {pair: p, player_a: a, player_b: b} = data;
       if (CONFIG.game === "lbti") {
-        const section = reportSection(root, "双方的匹配视角");
-        if (p.a_to_b === p.b_to_a) {
-          section.classList.add("result-hero");
-          personalityCopy(section, [data.description]);
-          return;
-        }
-        const cards = makeResultElement("div", "open-cards");
-        for (const [side, from, to, result] of [["你", a, b, p.a_to_b], ["对方", b, a, p.b_to_a]]) {
-          const card = reportCard(cards, side + "的视角", result);
-          card.append(makeResultElement("p", "result-copy-paragraph", from.name + "看" + to.name));
-        }
-        section.append(cards);
+        const [title, ...directions] = data.description.split("\n");
+        const section = reportSection(root, title, "result-hero");
+        personalityCopy(section, directions);
         return;
       }
       const fwti = CONFIG.game === "fwti";
@@ -2981,17 +2971,16 @@
       }
       hero.append(people);
       if (fwti) {
-        hero.append(makeResultElement("p", "personality-meta", p.analysis.credit));
         const cards = makeResultElement("div", "open-cards");
         for (const section of p.analysis.sections) {
           const card = reportSection(cards, section.title);
+          if (section.text) personalityCopy(card, [section.text]);
           if (section.match_side) {
             const match = p.matches.find(m => m.side === section.match_side);
-            card.append(makeResultElement("h4", "", section.label));
+            card.append(makeResultElement("h4", "", section.label + " · 原评"));
             personalityCopy(card, [match.summary]);
             reportList(card, match.reasons);
           }
-          if (section.text) personalityCopy(card, [section.text]);
         }
         root.append(cards);
       } else {

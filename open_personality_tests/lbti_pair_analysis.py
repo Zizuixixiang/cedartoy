@@ -86,8 +86,6 @@ def analyze(pair, detail_a, detail_b):
     b, numeric_b, source_b = _profile(pair['b'], detail_b)
     basis = '双方' + source_a if source_a == source_b else f'你 · {source_a} / 对方 · {source_b}'
     result = dict(basis=basis)
-    if '原表未列出' in (pair['a_to_b'], pair['b_to_a']):
-        result['table_note'] = '原表只列天菜和毒药，未列出的方向也可能合拍。'
 
     dims = [d for d in TOPICS if d in a and d in b]
     if not dims:
@@ -156,8 +154,6 @@ def analyze(pair, detail_a, detail_b):
 
 
 def format_analysis(analysis):
-    lines = [analysis['table_note']] if 'table_note' in analysis else []
-    lines.extend([f"相处分析 · {analysis['basis']}",
-                  '相处契合点 · ' + analysis['fit'], '需要磨合的地方 · ' + analysis['friction'],
-                  '相处建议 · ' + analysis['advice']])
-    return '\n'.join(lines)
+    return '\n'.join([f"相处分析 · {analysis['basis']}",
+                      '相处契合点 · ' + analysis['fit'], '需要磨合的地方 · ' + analysis['friction'],
+                      '相处建议 · ' + analysis['advice']])

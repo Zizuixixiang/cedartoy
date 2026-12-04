@@ -30,8 +30,9 @@ class PairAnalysisTests(unittest.TestCase):
                 self.assertEqual(info['basis'], '双方答卷十维得分')
                 for key in ('fit', 'friction', 'advice'):
                     self.assertTrue(info[key])
-                self.assertEqual('table_note' in info, '原表未列出' in data['pair'].values())
-                self.assertNotIn('%', Scoring(lbti).format_compare(data))
+                report = Scoring(lbti).format_compare(data)
+                self.assertNotIn('原表', report)
+                self.assertNotIn('%', report)
 
     def test_same_type_with_different_scores(self):
         # Both retain the exact WHITEMOON pattern, even within the same L/H bands.

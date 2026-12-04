@@ -2,6 +2,7 @@
 import hashlib
 import itertools
 import json
+import re
 import unittest
 
 from open_personality_tests import fwti
@@ -10,7 +11,7 @@ from tests_toy.test_open_personality_tests import fwti_answers
 
 
 CASES = [('VOID', 'VOID', '86.70'), ('VOID', 'SFL', '73.35'), ('CHS', 'CNV', '61.55'),
-         ('RBS', 'ANR', '105.55'), ('MAD', 'RAT', '-24.25')]
+         ('RBS', 'ANR', '105.55'), ('RBS', 'RBS', '115.10'), ('MAD', 'RAT', '-24.25')]
 
 
 def profile_answers(code):
@@ -46,6 +47,7 @@ class FwtiPairTests(unittest.TestCase):
         codes = sorted(fwti.TYPES)
         self.assertEqual(len(codes), 16)
         original_fields = []
+        distinct = [set(), set(), set()]
         for a, b in itertools.product(codes, repeat=2):
             with self.subTest(a=a, b=b):
                 pair = fwti.pair(a, b)
@@ -54,12 +56,17 @@ class FwtiPairTests(unittest.TestCase):
                 sections = pair['analysis']['sections']
                 self.assertEqual([s['title'] for s in sections], ['合拍之处', '需要留意', '相处建议'])
                 text = fwti.pair_report(pair)
-                for section in sections:
-                    if 'text' in section:
-                        self.assertTrue(section['text'].strip())
-                        self.assertIn(section['text'], text)
-                    else:
-                        self.assertTrue(any(m['side'] == section['match_side'] for m in pair['matches']))
+                self.assertNotIn('credit', pair['analysis'])
+                self.assertNotIn('原型与搭子原评来自', text)
+                for seen, section in zip(distinct, sections):
+                    note = section['text']
+                    self.assertTrue(70 <= len(re.findall(r'[一-鿿]', note)) <= 130)
+                    self.assertEqual(text.count(note), 1)
+                    if a <= b:
+                        # Changing just the names would still be the same reading.
+                        seen.add(note.replace(fwti.TYPES[a]['name'], '').replace(fwti.TYPES[b]['name'], ''))
+                    if 'match_side' in section:
+                        self.assertIn(note + '\n' + section['label'] + ' · 原评\n', text)
                 for match in pair['matches']:
                     for line in [match['summary'], *match['reasons']]:
                         self.assertEqual(text.count(line), 1)
@@ -69,6 +76,8 @@ class FwtiPairTests(unittest.TestCase):
                         self.assertNotIn(default['summary'], text)
                         self.assertNotIn(default['reason'], text)
 
+        self.assertEqual([len(seen) for seen in distinct], [136, 136, 136])
+
         # caaeb7a, all raw floats and directional match records (including original wording).
         raw = json.dumps(original_fields, sort_keys=True, separators=(',', ':'), ensure_ascii=False)
         self.assertEqual(hashlib.sha256(raw.encode()).hexdigest(),
@@ -77,11 +86,12 @@ class FwtiPairTests(unittest.TestCase):
     def test_readings_follow_the_prototypes(self):
         cases = [
             ('VOID', 'VOID', ('独处', '等对方先开口')),
-            ('VOID', 'SFL', ('晚回一条消息', '心大派更愿意先开口', '恋爱绝缘体习惯多等一等')),
-            ('CHS', 'CNV', ('表达情绪', '赛博舔狗更愿意先开口')),
-            ('MAD', 'RAT', ('关系是否安稳', '互为最糟搭子')),
-            ('RBS', 'ANR', ('互为最佳搭子', '什么时候想有人陪')),
-            ('MAD', 'VOID', ('差距相对最小', '需要缓一缓的人')),
+            ('VOID', 'SFL', ('表达喜欢都偏含蓄', '恋爱绝缘体更少主动', '心里的踏实程度', '周六一起吃碗面')),
+            ('CHS', 'CNV', ('已读蒸发师', '邀约容易落到同一个人身上')),
+            ('MAD', 'RAT', ('把担心收起来', '越急着靠近', '互为最糟搭子')),
+            ('RBS', 'ANR', ('互为最佳搭子', '谁来邀约', '好消息')),
+            ('RBS', 'RBS', ('临时要加班', '一起庆祝的晚上')),
+            ('MAD', 'VOID', ('能试的交集很小', '下次由自己发邀请')),
         ]
         for a, b, phrases in cases:
             with self.subTest(a=a, b=b):

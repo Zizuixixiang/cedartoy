@@ -151,9 +151,11 @@ class PersonalityIntegrationTests(unittest.TestCase):
         self.assertIn('对方习惯在争执后等对方先开口', mcp['result'])
         self.assertIn('几点回来谈', info['advice'])
         self.assertIn(info['friction'], web['result'])
-        for key in ('basis', 'fit', 'advice', 'table_note'):
+        self.assertEqual(view['description'], '白月光型与搭子恋人')
+        self.assertTrue(mcp['result'].startswith('搭子恋人与白月光型\n相处分析 · 双方答卷十维得分\n'))
+        for key in ('basis', 'fit', 'advice'):
             self.assertIn(info[key], mcp['result'])
-        self.assertEqual(set(info), {'basis', 'fit', 'friction', 'advice', 'table_note'})
+        self.assertEqual(set(info), {'basis', 'fit', 'friction', 'advice'})
         self.assertEqual(set(mcp), {'ok', 'comparison', 'complete', 'game', 'result', 'slot'})
         for secret in (own['pair_code'], peer['pair_code'], '2:2', 'Reader', 'Machine',
                        'receipt', 'answers', 'scores', 'rankings', 'session_id'):

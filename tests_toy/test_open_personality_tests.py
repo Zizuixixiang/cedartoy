@@ -61,17 +61,23 @@ class LbtiTest(unittest.TestCase):
             first, second = m['a_to_b'], m['b_to_a']
             name_a, name_b = lbti.TYPES[a]['cn'], lbti.TYPES[b]['cn']
             self.assertNotIn('score', m)
+            title, *directions = report.splitlines()
+            self.assertEqual(title, f'两位都是{name_a}' if a == b else f'{name_a}与{name_b}')
             if first == second:
-                self.assertEqual(len(report.splitlines()), 1)
-                self.assertEqual(report.count(first), 1)
-                self.assertEqual(report.count(name_a), 1)
-                self.assertIn(name_b, report)
-                if first == '原表未列出':
-                    self.assertTrue(report.endswith('原表未列出这组配对。'))
+                self.assertEqual(directions, [] if first == '原表未列出' else [f'互为「{first}」。'])
             else:
-                self.assertEqual(report.splitlines(), [f'{name_a}看{name_b} · {first}', f'{name_b}看{name_a} · {second}'])
+                expected = [f'{src}看{dst} · {relation}'
+                            for src, dst, relation in ((name_a, name_b, first), (name_b, name_a, second))
+                            if relation in ('天菜', '毒药')]
+                self.assertEqual(directions, expected)
         p = lbti.pair('SEAKING', 'WHITEMOON')
         self.assertEqual((p['a_to_b'], p['b_to_a']), ('天菜', '原表未列出'))
+
+    def test_two_different_listed_directions(self):
+        # This combination of labels does not occur in the current lists.
+        p = dict(a='WHITEMOON', b='DAZI', a_to_b='天菜', b_to_a='毒药')
+        self.assertEqual(lbti.pair_report(p).splitlines(),
+                         ['白月光型与搭子恋人', '白月光型看搭子恋人 · 天菜', '搭子恋人看白月光型 · 毒药'])
 
 
 class FwtiTest(unittest.TestCase):

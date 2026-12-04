@@ -128,14 +128,13 @@ def pair(a, b):
 
 def pair_report(p):
     lines = [f"{TYPES[p['a']]['name']} × {TYPES[p['b']]['name']} · 原型配对分 {p['score']:.2f}"]
-    lines.append(p['analysis']['credit'])
     for section in p['analysis']['sections']:
         lines.append(section['title'])
-        if 'match_side' in section:
-            match = next(m for m in p['matches'] if m['side'] == section['match_side'])
-            lines.extend([section['label'], match['summary'], *match['reasons']])
         if 'text' in section:
             lines.append(section['text'])
+        if 'match_side' in section:
+            match = next(m for m in p['matches'] if m['side'] == section['match_side'])
+            lines.extend([section['label'] + ' · 原评', match['summary'], *match['reasons']])
     return '\n'.join(lines)
 
 

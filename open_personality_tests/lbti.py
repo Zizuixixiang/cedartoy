@@ -58,13 +58,17 @@ def pair(a, b):
 
 def pair_report(p):
     a, b = TYPES[p['a']]['cn'], TYPES[p['b']]['cn']
-    if p['a_to_b'] == p['b_to_a']:
-        pair_name = f"两位都是{a}" if p['a'] == p['b'] else f"{a}与{b}"
-        relation = p['a_to_b']
-        if relation == '原表未列出':
-            return f"{pair_name}，原表未列出这组配对。"
-        return f"{pair_name}在原表中互为「{relation}」。"
-    return f"{a}看{b} · {p['a_to_b']}\n{b}看{a} · {p['b_to_a']}"
+    title = f"两位都是{a}" if p['a'] == p['b'] else f"{a}与{b}"
+    first, second = p['a_to_b'], p['b_to_a']
+    if first == second:
+        if first in ('天菜', '毒药'):
+            return f"{title}\n互为「{first}」。"
+        return title
+    lines = [title]
+    for viewer, other, relation in ((a, b, first), (b, a, second)):
+        if relation in ('天菜', '毒药'):
+            lines.append(f"{viewer}看{other} · {relation}")
+    return '\n'.join(lines)
 
 
 def report(result):
