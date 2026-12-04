@@ -237,12 +237,44 @@ class GardenCatPhase2Tests(unittest.TestCase):
             self.assertEqual(play("status", compact=False)["state"]["money"], 34)
         self.assertFalse(Path(self.game_api.STORE.state_file_for("43")).exists())
 
+    def test_view_accepts_integer_item_ids_from_mcp_clients(self):
+        import server
+
+        self._put_state("42:2", lambda state: state.update(letters_received=[0, 1, 2, 3]))
+
+        class Response:
+            def __init__(self, response):
+                self.status_code = response.status_code
+                self.json = response.get_json
+
+        def forward(method, url, *, json, headers, timeout):
+            target = urllib.parse.urlsplit(url)
+            return Response(self.client.open(target.path + ("?" + target.query if target.query else ""),
+                                             method=method, json=json, headers=headers))
+
+        def view(section, **params):
+            return server._play_garden_cat({"game": "garden_cat", "action": "view", "player_id": "42:2",
+                                             "params": {"section": section, **params}})
+
+        with patch.object(server.httpx, "request", side_effect=forward):
+            letters = view("letters")
+            self.assertIn({"section": "letters", "item_id": "4"}, letters["available_views"])
+            for section, item_id in (("letters", 4), ("garden", 1)):
+                with self.subTest(section=section):
+                    numeric = view(section, item_id=item_id)
+                    self.assertEqual(numeric["item"], view(section, item_id=str(item_id))["item"])
+            self.assertTrue(view("letters", item_id=4)["item"]["text"])
+
     def test_new_actions_reject_invalid_params_before_forwarding(self):
         import server
         for action, params in (
             ("batch", {"commands": "water all"}), ("batch", {"commands": []}),
             ("batch", {"commands": ["water all"] * 51}), ("batch", {"commands": [False]}),
             ("view", {}), ("view", {"section": ["garden"]}),
+            ("view", {"section": "letters", "item_id": True}),
+            ("view", {"section": "letters", "item_id": 4.0}),
+            ("view", {"section": "letters", "item_id": " "}),
+            ("view", {"section": 4}),
             ("view", {"section": "journal", "page": True}),
             ("view", {"section": "journal", "page": 0}),
         ):

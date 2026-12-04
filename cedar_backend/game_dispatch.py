@@ -449,6 +449,9 @@ def _play_garden_cat(arguments, owner_name, *,
         selectors = {}
         for key in ("section", "detail", "item_id"):
             value = extra.get(key)
+            # Some MCP clients coerce numeric string IDs into integers.
+            if key == "item_id" and type(value) is int:
+                value = str(value)
             if value is not None:
                 if not isinstance(value, str) or not value.strip():
                     raise _McpError(-32602, f"garden_cat view 的 params.{key} 必须是非空字符串")
