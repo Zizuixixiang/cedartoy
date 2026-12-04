@@ -423,13 +423,24 @@
     }
     .personality-report .metric-bar-value, .personality-value { font-variant-numeric: tabular-nums; }
     .personality-value { white-space: nowrap; color: #815864; font-weight: 700; }
-    .personality-roles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 0; margin: 0; background: var(--bg); }
-    .personality-role { padding: 7px 3px; border-top: 2px solid var(--purple-light); text-align: center; }
-    .personality-role.lead { border-color: var(--purple-darker); }
-    .personality-role dt { font-size: 12px; color: #726777; }
-    .personality-role dd { margin: 3px 0 0; font-size: 16px; }
-    .personality-role.lead dd { font-weight: 700; }
-    .personality-role .personality-value { display: block; font-size: 14px; font-weight: 600; }
+    .personality-roles {
+      display: grid; grid-template-columns: max-content minmax(0, 1fr) max-content; gap: 6px 12px;
+      margin: 0; padding: 16px 18px; background: var(--bg);
+    }
+    .personality-roles dt { grid-column: 1 / -1; font-size: 12px; font-weight: 700; color: #726777; }
+    .personality-role + dt { margin-top: 6px; }
+    .personality-role {
+      grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; align-items: baseline;
+      margin: 0; font-size: 15px; line-height: 1.4; white-space: nowrap;
+    }
+    .personality-role .personality-value { grid-column: -2; text-align: right; }
+    .personality-role-track { grid-area: 1 / 2; align-self: center; height: 6px; background: var(--purple-light); }
+    .personality-role-track > span { display: block; height: 100%; background: var(--pink); }
+    .personality-role.lead { grid-template-columns: 1fr auto; gap: 6px 12px; color: #655374; font-size: 30px; line-height: 1.2; }
+    .personality-role.lead .personality-value { color: inherit; font-size: 24px; }
+    .personality-role.lead small { color: #726777; font-size: 12px; font-weight: 500; }
+    .personality-role.lead .personality-role-track { grid-area: 2 / 1 / auto / -1; height: 8px; }
+    .personality-role.lead .personality-role-track > span { background: var(--purple-darker); }
     .personality-overview { padding-bottom: 12px; border-bottom: 2px solid var(--purple-light); }
     .personality-overview .personality-meta { margin-top: 6px; text-align: center; }
     .personality-radar { width: min(100%, 350px); margin: 6px auto 0; }
@@ -1311,7 +1322,10 @@
       } else {
         $("mbtiPoles").hidden = true;
         $("answers").className = "answers";
-        question.options.forEach((option) => addAnswer(option.value, `${option.value}. ${option.text}`));
+        question.options.forEach((option, index) => {
+          const number = CONFIG.personality ? index + 1 : option.value;
+          addAnswer(option.value, `${number}. ${option.text}`);
+        });
       }
       const lastQuestion = !meta && cursor === activeState.total - 1;
       $("saveAnswerButton").hidden = !sequential && !CONFIG.personality;
@@ -2612,19 +2626,28 @@
       overview.append(group);
       if (!allTied) {
         const roles = makeResultElement("dl", "personality-roles");
-        for (const name of [...leaders, ...secondary]) {
-          const lead = leaders.includes(name);
-          const row = makeResultElement("div", lead ? "personality-role lead" : "personality-role");
-          const item = makeResultElement("dd", "", name);
-          item.append(makeResultElement("span", "personality-value", String(scores[name])));
-          row.append(makeResultElement("dt", "", lead ? (tied ? "并列首位" : "主人格") : "辅人格"), item);
-          roles.append(row);
+        for (const [names, label] of [[leaders, tied ? "并列首位" : "主人格"], [secondary, "辅人格"]]) {
+          if (!names.length) continue;
+          roles.append(makeResultElement("dt", "", label));
+          const lead = names === leaders;
+          for (const name of names) {
+            const row = makeResultElement("dd", lead ? "personality-role lead" : "personality-role");
+            const score = makeResultElement("span", "personality-value", String(scores[name]));
+            if (lead) score.append(makeResultElement("small", "", " / 100"));
+            const track = makeResultElement("span", "personality-role-track");
+            track.setAttribute("aria-hidden", "true");
+            const fill = makeResultElement("span", "");
+            fill.style.width = scores[name] + "%";
+            track.append(fill);
+            row.append(makeResultElement(lead ? "strong" : "span", "", name), score, track);
+            roles.append(row);
+          }
         }
         group.append(roles);
       }
       if (allTied || (!tied && data.low_separation)) {
         group.append(makeResultElement("p", "personality-meta", allTied
-          ? "十二系同分，本次未分主次，双人对测中各系等权。" : "前两系相差不超过 3 分，可结合画像一起读。"));
+          ? "十二系同分，本次未分主次，双人对测中各系等权。" : "前两系接近，可结合画像参考。"));
       }
       appendMetricBars(root, Object.entries(data.dimensions).map(([label, value]) => ({
         label, value, max: 1, display: value.toFixed(2)

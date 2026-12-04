@@ -116,7 +116,7 @@ module.exports = async function checkPersonality({page, request, requests, until
         } else {
           assert.equal(track, null);
           assert.ok(buttons.every(b => b.classList.contains("answer-button")));
-          assert.deepEqual(buttons.map(b => b.textContent), choices.map(o => `${o.value}. ${o.text}`));
+          assert.deepEqual(buttons.map(b => b.textContent), choices.map((o, index) => `${index + 1}. ${o.text}`));
         }
         buttons.forEach((b, i) => {
           const selected = choices[i].value === selectedValue;
@@ -194,6 +194,7 @@ module.exports = async function checkPersonality({page, request, requests, until
       const index = dom.window.eval("cursor");
       assertQuestion(dom.window.eval("answers[cursor]"));
       const sessionId = dom.window.eval("activeState.session_id");
+      const firstValue = dom.window.eval("activeState.questions[cursor].options[0].value");
       await choose(dom);
       const before = element("questionText").textContent;
       await reload();
@@ -201,7 +202,8 @@ module.exports = async function checkPersonality({page, request, requests, until
       assert.equal(dom.window.eval("activeState.session_id"), sessionId);
       if (!legacyFast) {
         await click("previousButton");
-        assertQuestion(dom.window.eval("activeState.saved_answers[cursor]"));
+        assert.equal(dom.window.eval("activeState.saved_answers[cursor]"), firstValue);
+        assertQuestion(firstValue);
         const changed = dom.window.eval("activeState.questions[cursor].options[1].value");
         await choose(dom, 1);
         // Recover the edit from the server with only the guest identity on the device.
