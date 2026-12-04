@@ -13,16 +13,6 @@ def report_view(game, d):
     def prose(title, *paragraphs):
         sections.append(dict(title=title, paragraphs=[p for p in paragraphs if p]))
 
-    def listing(title, items, *, detail=False):
-        if items:
-            sections.append(dict(title=title, items=list(items), detail=detail))
-
-    def metrics(title, rows, lower, upper):
-        sections.append(dict(
-            title=title, detail=True,
-            bars=[dict(label=name, value=value, min=lower, max=upper) for name, value in rows],
-        ))
-
     if game == 'twelve_affection':
         leaders = d['rank_groups'][0]
         name = leaders[0]
@@ -43,61 +33,67 @@ def report_view(game, d):
             ]))
     elif game == 'lbti':
         t, runner = lbti.TYPES[code], lbti.TYPES[d['secondary']]
-        view.update(name=t['cn'], caption=code, tagline=t['intro'])
-        prose('', t['desc'], t['slogan'], t['warning'])
-        place = '最接近的标准型' if d['fallback'] else '双型' if d['hybrid'] else '次匹配'
-        similarity = d['rankings'][0 if d['fallback'] else 1]['similarity']
-        runner_copy = (runner['intro'], runner['desc'], runner['slogan'], runner['warning'])
-        sections.append(dict(title=place, entries=[dict(
-            name=runner['cn'], value=f'{similarity}%', paragraphs=runner_copy if d['fallback'] or similarity >= 55 else (),
-        )]))
-        listing('关键维度', [
-            lbti.DIMS[k]['name'] + ' · '
-            + {'H': lbti.DIMS[k]['hi'], 'M': '介于两端之间', 'L': lbti.DIMS[k]['lo']}[d['levels'][k]]
-            for k in d['decisive']
-        ])
-        for label, key in [('天菜', 'match_high'), ('毒药', 'match_low')]:
-            if t[key]:
-                prose(label, '、'.join(lbti.TYPES[c]['cn'] for c in t[key]))
-        listing('相似度前五', [f"{lbti.TYPES[r['code']]['cn']} · {r['similarity']}%" for r in d['rankings'][:5]], detail=True)
-        metrics('十维得分', [(lbti.DIMS[k]['name'] + ' · ' + d['levels'][k], v) for k, v in d['scores'].items()], 2, 8)
+        ranking = d['rankings']
+        second = ranking[0 if d['fallback'] else 1]['similarity']
+        levels = {'L': '低', 'M': '中', 'H': '高'}
+        view.update(
+            name=t['cn'], caption=code, tagline=t['intro'], fallback=d['fallback'], hybrid=d['hybrid'],
+            similarity=d['similarity'], runner=dict(name=runner['cn'], similarity=second),
+            dimensions=[dict(label=lbti.DIMS[k]['name'], value=d['scores'][k], level=levels[d['levels'][k]])
+                        for k in lbti.ORDER],
+            ranking=[dict(label=lbti.TYPES[r['code']]['cn'], value=r['similarity']) for r in ranking[:5]],
+            partners=[dict(label=label, names=[lbti.TYPES[c]['cn'] for c in t[key]])
+                      for key, label in [('match_high', '天菜'), ('match_low', '毒药')] if t[key]],
+        )
+        if d['decisive']:
+            sections.append(dict(title='关键维度', entries=[
+                dict(name=lbti.DIMS[k]['name'] + ' · ' + levels[d['levels'][k]],
+                     text={'H': lbti.DIMS[k]['hi'], 'M': '介于两端之间', 'L': lbti.DIMS[k]['lo']}[d['levels'][k]])
+                for k in d['decisive']
+            ]))
+        prose(t['cn'] + '的画像', t['desc'], t['slogan'], t['warning'])
+        if d['fallback'] or second >= 55:
+            prose(runner['cn'] + '的画像', runner['intro'], runner['desc'], runner['slogan'], runner['warning'])
     elif game == 'fwti':
         t = fwti.TYPES[code]
         hidden = code != d['closest']
-        view.update(name=t['name'], caption=('隐藏人格 · ' if hidden else '') + code, tagline=t['tagline'])
-        view['meta'] = f"恋爱废物指数 · {t['wasteLevel']}　关键词 · {t['cnSlang']}"
-        prose('', t['description'])
-        if hidden:
-            prose('最接近的主型', f"{fwti.TYPES[d['closest']]['name']}（{d['closest']}）")
+        poles = {'避': '回避接触', '追': '主动追求', '闷': '闷在心里', '暴': '当场爆发',
+                 '离': '保持距离', '黏': '喜欢黏近', '佛': '放松信任', '疑': '容易起疑'}
+        view.update(
+            name=t['name'], caption=('隐藏人格 · ' if hidden else '') + code, tagline=t['tagline'],
+            closest=fwti.TYPES[d['closest']]['name'] + '（' + d['closest'] + '）' if hidden else None,
+            waste_level=t['wasteLevel'], keywords=[word.strip() for word in t['cnSlang'].split('/')],
+            axes=[dict(label=name, left=poles[neg], right=poles[pos], value=d['scores'][k])
+                  for k, (name, pos, neg) in fwti.DIMS.items()],
+            habits=t['traits'], phrases=t['catchphrases'],
+            titles=[dict(name=fwti.DATA['titles'][k]['name'], text=fwti.DATA['titles'][k]['description'])
+                    for k in d['tags']],
+        )
+        view['partners'] = []
+        for key, label in [('best', '最佳搭子'), ('worst', '最糟搭子')]:
+            match = d['matches'][key]
+            view['partners'].append(dict(label=label, name=fwti.TYPES[match['code']]['name'],
+                                         summary=match['summary'], reasons=match['reasons']))
+        view['portrait'] = [t['description']]
         if code == 'ALL':
-            prose('', '你的四维都接近零，在恋爱场上像一面镜子，照见谁就像谁。')
-        if d['tags']:
-            sections.append(dict(title='附加称号', entries=[
-                dict(name=fwti.DATA['titles'][k]['name'], text=fwti.DATA['titles'][k]['description']) for k in d['tags']
-            ]))
-        listing('你的日常', t['traits'])
-        listing('口头禅', t['catchphrases'])
+            view['portrait'].append('你的四维都接近零，在恋爱场上像一面镜子，照见谁就像谁。')
         prose('给你的建议', t['advice'])
         a = d['attachment']
         prose('依恋倾向近似 · ' + a['label'], a['summary'], a['rule'])
-        for key, label in [('best', '最佳搭子'), ('worst', '最糟搭子')]:
-            m = d['matches'][key]
-            prose(label + ' · ' + fwti.TYPES[m['code']]['name'], m['summary'], *m['reasons'])
-        metrics(
-            '四维倾向（−1～1）',
-            [(f"{fwti.DIMS[k][0]} · {fwti.DIMS[k][2]}／{fwti.DIMS[k][1]}", v) for k, v in d['scores'].items()], -1, 1,
-        )
-        listing('你的答题片段', [
-            f"{c['question']}　你选了「{c['answer']}」（{c['score']:+d}）。" for c in d['evidence']
-        ], detail=True)
     elif game == 'kuma':
         t = kuma.TYPES[code]
-        view.update(name=t['name'], caption=code, tagline=t['subtitle'])
-        prose('', t['description'], t['summary'])
+        labels = dict(zip('EISNTFJP', ('外向', '内向', '实感', '直觉', '思考', '情感', '计划', '随性')))
+        view.update(
+            name=t['name'], caption=code, tagline=t['subtitle'],
+            axes=[dict(left=labels[a] + ' ' + a, right=labels[b] + ' ' + b,
+                       left_score=d['scores'][a], right_score=d['scores'][b],
+                       maximum=sum(q['axis'] == a + b for q in kuma.ITEMS) * 2) for a, b in kuma.AXES],
+            partners=[dict(name=kuma.TYPES[c]['name'], code=c) for c in t['compatibility']],
+            partner_note=t['compatibilityNote'],
+        )
+        prose('熊型画像', t['description'], t['summary'])
         prose('恋爱风格', t['loveStyle'], t.get('catchphrase'))
-        listing('你的特征', t['traits'])
-        prose('合拍的类型', '、'.join(kuma.TYPES[c]['name'] + ' ' + c for c in t['compatibility']), t['compatibilityNote'])
-        listing('四轴得分', [f"{a} {d['scores'][a]} ／ {b} {d['scores'][b]}" for a, b in kuma.AXES], detail=True)
+        sections.append(dict(title='你的特征', items=t['traits']))
     else:
         view.update(name='五维原分', caption='IPIP', tagline='每维 10 题 · 原分 10～50', headline='大五人格 · 五维原分')
         view['traits'] = [

@@ -286,6 +286,27 @@ module.exports = async function checkPersonality({page, request, requests, until
         assert.ok(bars.every(bar => !bar.closest("details") && bar.getAttribute("aria-valuemax") === "1"));
         assert.equal(root.querySelector("table, details"), null);
         assert.deepEqual([...root.querySelectorAll(".personality-entries")].slice(-2).map(list => list.children.length), [3, 3]);
+      } else if (game === "fwti" || game === "kuma") {
+        const view = dom.window.eval("activeState.result_data");
+        const axes = [...element("resultStructured").querySelectorAll(".open-axis")];
+        assert.equal(axes.length, 4);
+        axes.forEach((bar, i) => {
+          const a = view.axes[i];
+          const expected = game === "fwti"
+            ? [Math.max(0, -a.value), Math.max(0, a.value)]
+            : [a.left_score / a.maximum, a.right_score / a.maximum];
+          assert.deepEqual([...bar.children].map(fill => parseFloat(fill.style.width)), expected.map(v => v * 50));
+          assert.equal(bar.closest("details"), null);
+        });
+        if (game === "fwti") {
+          assert.ok(!report.includes("你的答题片段"));
+          assert.equal(element("resultStructured").querySelectorAll(".open-level-steps .filled").length, view.waste_level);
+        }
+      } else if (game === "lbti") {
+        const tracks = [...element("resultStructured").querySelectorAll("[role=progressbar]")];
+        assert.equal(tracks.length, 15);
+        assert.ok(tracks.slice(0, 10).every(bar => bar.getAttribute("aria-valuemin") === "2" && bar.getAttribute("aria-valuemax") === "8"));
+        assert.ok(tracks.slice(10).every(bar => bar.getAttribute("aria-valuemax") === "100"));
       } else if (game === "ipip_big_five") {
         const rows = [...element("resultStructured").querySelectorAll(".metric-bar-row")];
         assert.equal(rows.length, 5);
@@ -293,8 +314,11 @@ module.exports = async function checkPersonality({page, request, requests, until
           const track = row.querySelector("[role=progressbar]");
           assert.equal(track.getAttribute("aria-valuemin"), "10");
           assert.equal(track.getAttribute("aria-valuemax"), "50");
-          assert.ok(row.querySelector("p").textContent.length > 10);
+          assert.equal(row.querySelector("p"), null);
         }
+        const notes = [...element("resultStructured").querySelectorAll(".open-trait")];
+        assert.deepEqual(notes.map(n => n.querySelector("h4").textContent), rows.map(r => r.querySelector(".metric-bar-name").textContent));
+        assert.ok(notes.every(n => n.querySelector("p").textContent.length > 10));
       }
       await reload();
       assert.equal(element("resultPanel").hidden, false);

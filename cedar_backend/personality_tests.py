@@ -368,8 +368,15 @@ def execute(game, action, args, *, web=False, account=None, account_connect=None
                 raise JsonRpcError(-32602, '结果已更新，请刷新后重试。')
             if web and action == 'share' and 'code_only' in args and type(args['code_only']) is not bool:
                 raise JsonRpcError(-32602, 'code_only 须为布尔值。')
-            return _sharing(conn, engine, action, player, detail, args, account, account_connect,
-                            code_only=web and args.get('code_only') is True)
+            response = _sharing(conn, engine, action, player, detail, args, account, account_connect,
+                                code_only=web and args.get('code_only') is True)
+            if web and action == 'compare' and game in ('lbti', 'fwti', 'kuma'):
+                types, field = {'lbti': (lbti.TYPES, 'cn'), 'fwti': (fwti.TYPES, 'name'),
+                                'kuma': (kuma.TYPES, 'name')}[game]
+                for side in ('player_a', 'player_b'):
+                    person = response['result_data'][side]
+                    person['name'] = types[person['code']][field]
+            return response
         elif action not in ('status', 'result', 'get_result', 'start'):
             raise JsonRpcError(-32602, '未知测评操作。')
         if run:

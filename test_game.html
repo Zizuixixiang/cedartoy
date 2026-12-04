@@ -415,12 +415,6 @@
     .personality-report .result-list li::marker { color: var(--purple-dark); }
     .personality-report .metric-bar-name, .personality-report .metric-bar-value { color: var(--text); font-family: inherit; font-size: 15px; font-weight: 700; }
     .personality-report .metric-bar-track { height: 10px; border-width: 1px; }
-    .personality-report .metric-bar-track[aria-valuemin="-1"] {
-      position: relative;
-    }
-    .personality-report .metric-bar-track[aria-valuemin="-1"]::after {
-      content: ""; position: absolute; inset: 0 auto 0 50%; border-left: 1px solid var(--purple-darker);
-    }
     .personality-report .metric-bar-value, .personality-value { font-variant-numeric: tabular-nums; }
     .personality-value { white-space: nowrap; color: #815864; font-weight: 700; }
     .personality-roles {
@@ -500,7 +494,80 @@
     .personality-panel button:focus-visible { outline: 2px solid var(--purple-darker); outline-offset: 2px; }
     .personality-panel .actions { margin-top: 14px; }
     .personality-panel #restartButton { color: #453a4f; }
-    .personality-report .metric-bar-row p { margin: 5px 0 0; font-size: 15px; line-height: 1.7; }
+    .open-report { --lilac-paper: #f5f1f8; --rose-paper: #fcf1f3; --ink: #574860; }
+    .open-report > * + * { margin-top: 22px; }
+    .open-report .result-hero {
+      padding: clamp(16px, 3vw, 24px); border: 0; background: var(--lilac-paper);
+      text-align: start; box-shadow: inset 4px 0 var(--purple);
+    }
+    .open-report .result-primary { font-family: inherit; color: var(--ink); white-space: nowrap; }
+    .open-report .personality-caption { font-size: 12px; margin-bottom: 6px; }
+    .open-report .personality-theme { margin-top: 6px; }
+    .open-report h3, .open-report h4 { margin: 0 0 8px; font-family: inherit; line-height: 1.5; color: var(--ink); }
+    .open-report h3 { font-size: 17px; }
+    .open-report h4 { font-size: 15px; }
+    .open-report .result-section { margin: 22px 0 0; }
+    .open-report .result-copy-paragraph, .open-report .result-list { font-size: 15px; line-height: 1.8; }
+    .open-report .result-list { padding-inline-start: 1.2em; }
+    .open-report .result-list li { margin-bottom: 5px; }
+    .open-report p:last-child, .open-report li:last-child { margin-bottom: 0; }
+
+    .open-terms { display: flex; flex-wrap: wrap; gap: 5px 8px; }
+    .open-terms span { display: inline-block; white-space: nowrap; }
+    .open-keywords { margin-top: 12px; }
+    .open-keywords span { padding: 2px 8px; color: #655374; background: #fff; font-size: 13px; }
+    .open-level { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; margin-top: 16px; font-size: 14px; }
+    .open-level strong, .open-report .metric-bar-value, .open-poles { font-variant-numeric: tabular-nums; }
+    .open-level-steps { display: inline-flex; gap: 3px; }
+    .open-level-steps i { width: 12px; height: 8px; background: #fff; border: 1px solid var(--purple); }
+    .open-level-steps .filled { background: #9a7599; border-color: #9a7599; }
+    .open-chart { background: #faf8fb; padding: 14px clamp(12px, 2vw, 20px) 16px; }
+    .open-chart h3 { margin: 0 0 12px; }
+    .open-chart .metric-bars { gap: 7px; }
+    .open-chart.result-hero .metric-bars { margin-top: 14px; }
+    .open-habits { display: grid; gap: 16px 22px; }
+    .open-phrases { margin: 0; padding: 0 0 0 12px; border-left: 3px solid var(--pink); list-style: none; }
+    .open-phrases li { font-size: 14px; line-height: 1.75; margin-bottom: 4px; }
+    .open-chart .metric-bar-row { display: grid; grid-template-columns: 6em minmax(24px, 1fr) 3.1em; align-items: center; gap: 8px; }
+    .open-chart .metric-bar-labels { display: contents; }
+    .open-report .open-chart :is(.metric-bar-name, .metric-bar-value) { font-size: 13px; font-weight: 500; }
+    .open-chart .metric-bar-track { grid-area: 1 / 2; height: 7px; border: 0; background: var(--purple-light); }
+    .open-chart .metric-bar-fill { background: var(--purple-dark); transition: none; }
+    .open-chart .metric-bar-value { text-align: right; }
+    .open-chart .result-section { margin: 0; }
+    .open-charts, .open-cards, .open-notes { display: grid; gap: 10px; align-items: start; }
+    .open-cards > section { min-width: 0; background: var(--lilac-paper); padding: 14px 16px; }
+    .open-cards > section:nth-child(2) { background: var(--rose-paper); }
+    .open-cards .result-copy-paragraph { margin: 4px 0 8px; }
+    .open-cards .personality-caption { margin-bottom: 4px; }
+    .open-notes { gap: 12px 20px; }
+    .open-notes > div { padding-inline-start: 12px; border-inline-start: 3px solid var(--purple-light); }
+    .open-notes h4, .open-notes p { margin: 0; }
+    .open-notes p { font-size: 14px; line-height: 1.75; }
+    .open-poles { display: grid; gap: 10px; }
+    .open-pole-labels { display: grid; grid-template-columns: 1fr auto 1fr; align-items: baseline; gap: 4px; font-size: 13px; }
+    .open-pole-labels > :last-child { text-align: right; }
+    .open-pole-labels strong { font-weight: 600; }
+    .open-axis { position: relative; height: 7px; margin-top: 5px; background: var(--purple-light); }
+    .open-axis-scale { display: flex; justify-content: space-between; margin-top: 5px; font-size: 12px; color: #705e7b; }
+    .open-axis::after { content: ""; position: absolute; left: 50%; top: -2px; bottom: -2px; border-left: 1px solid #7c6c88; }
+    .open-axis span { position: absolute; height: 100%; background: #997ba5; }
+    .open-axis .left { right: 50%; }
+    .open-axis .right { left: 50%; background: #ba889a; }
+    .open-matches { display: flex; flex-wrap: wrap; gap: 10px 24px; margin: 14px 0 0; }
+    .open-matches dt { font-size: 12px; color: #705e7b; }
+    .open-matches dd { margin: 3px 0 0; font-size: 15px; }
+    .open-matches strong { white-space: nowrap; }
+    .open-compare-people { display: flex; flex-wrap: wrap; gap: 10px 24px; margin-top: 12px; }
+    .open-compare-people span { color: #705e7b; font-size: 12px; }
+    .open-compare-people strong { display: block; white-space: nowrap; font-size: 17px; }
+    .open-report .open-trait { margin: 14px 0 0; }
+    .open-trait h4 { margin-bottom: 2px; }
+    .open-trait p { margin: 0; font-size: 15px; line-height: 1.75; }
+    @media (min-width: 680px) {
+      .open-cards, .open-charts, .open-notes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .open-habits { grid-template-columns: 3fr 2fr; }
+    }
     @media (min-width: 760px) {
       .factor-bars { grid-template-columns: repeat(3, minmax(0, 1fr)); }
       .personality-overview { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: center; gap: 16px; }
@@ -2712,35 +2779,218 @@
       }
     }
 
+    function reportSection(root, title, className = "") {
+      const section = makeResultElement("section", className);
+      if (title) section.append(makeResultElement("h3", "", title));
+      root.append(section);
+      return section;
+    }
+
+    function reportTerms(root, terms, className = "") {
+      const group = makeResultElement("div", "open-terms " + className);
+      for (const term of terms) group.append(makeResultElement("span", "", term));
+      root.append(group);
+    }
+
+    function reportNotes(root, title, entries) {
+      if (!entries.length) return;
+      const section = reportSection(root, title);
+      const notes = makeResultElement("div", "open-notes");
+      for (const entry of entries) {
+        const note = makeResultElement("div", "");
+        note.append(makeResultElement("h4", "", entry.name), makeResultElement("p", "", entry.text));
+        notes.append(note);
+      }
+      section.append(notes);
+    }
+
+    function reportCard(root, label, name) {
+      const card = makeResultElement("section", "");
+      if (label) card.append(makeResultElement("p", "personality-caption", label));
+      card.append(makeResultElement("h4", "", name));
+      root.append(card);
+      return card;
+    }
+
+    function reportList(root, items) {
+      const list = makeResultElement("ul", "result-list");
+      for (const item of items) list.append(makeResultElement("li", "", item));
+      root.append(list);
+    }
+
+    // FWTI has one signed mean. Kuma accumulates independent points at both poles.
+    function reportAxes(root, axes, signed) {
+      const section = reportSection(root, signed ? "四维倾向" : "四轴得分", "open-chart");
+      const chart = makeResultElement("div", "open-poles");
+      for (const axis of axes) {
+        const row = makeResultElement("div", "");
+        const labels = makeResultElement("div", "open-pole-labels");
+        const value = axis.value > 0 ? "+" + axis.value : axis.value;
+        labels.append(
+          makeResultElement("span", "", signed ? axis.left : axis.left + " · " + axis.left_score),
+          makeResultElement("strong", "", signed ? axis.label + " " + value : ""),
+          makeResultElement("span", "", signed ? axis.right : axis.right_score + " · " + axis.right)
+        );
+        const bar = makeResultElement("div", "open-axis");
+        bar.setAttribute("aria-hidden", "true");
+        const fractions = signed
+          ? [Math.max(0, -axis.value), Math.max(0, axis.value)]
+          : [axis.left_score / axis.maximum, axis.right_score / axis.maximum];
+        for (const [i, side] of ["left", "right"].entries()) {
+          const fill = makeResultElement("span", side);
+          fill.style.width = (50 * fractions[i]) + "%";
+          bar.append(fill);
+        }
+        row.append(labels, bar);
+        chart.append(row);
+      }
+      const scale = makeResultElement("div", "open-axis-scale");
+      for (const mark of signed ? ["−1", "0", "+1"] : [axes[0].maximum, "0", axes[0].maximum]) {
+        scale.append(makeResultElement("span", "", String(mark)));
+      }
+      section.append(chart, scale);
+    }
+
+    function fwtiReport(root, data) {
+      const hero = personalityHero(root, data.name, data.caption, data.tagline,
+        data.closest && "最接近的主型 · " + data.closest);
+      const level = makeResultElement("div", "open-level", "恋爱废物指数");
+      const steps = makeResultElement("span", "open-level-steps");
+      steps.setAttribute("aria-hidden", "true");
+      for (let i = 1; i <= 5; i++) steps.append(makeResultElement("i", i <= data.waste_level ? "filled" : ""));
+      level.append(steps, makeResultElement("strong", "", data.waste_level + " / 5"));
+      hero.append(level);
+      reportTerms(hero, data.keywords, "open-keywords");
+      reportAxes(root, data.axes, true);
+      reportNotes(root, "附加称号", data.titles);
+      personalitySection(root, {title: "人格画像", paragraphs: data.portrait});
+      const habits = makeResultElement("div", "open-habits");
+      reportList(reportSection(habits, "你的日常"), data.habits);
+      const phraseSection = reportSection(habits, "口头禅");
+      const phrases = makeResultElement("ul", "open-phrases");
+      for (const phrase of data.phrases) phrases.append(makeResultElement("li", "", phrase));
+      phraseSection.append(phrases);
+      root.append(habits);
+      for (const section of data.sections) personalitySection(root, section);
+      const cards = makeResultElement("div", "open-cards");
+      for (const m of data.partners) {
+        const card = reportCard(cards, m.label, m.name);
+        personalityCopy(card, [m.summary]);
+        reportList(card, m.reasons);
+      }
+      root.append(cards);
+    }
+
+    function lbtiReport(root, data) {
+      const hero = personalityHero(root, data.name, data.caption, data.tagline);
+      const matches = makeResultElement("dl", "open-matches");
+      function match(label, name, value) {
+        const group = makeResultElement("div", "");
+        const dd = makeResultElement("dd", "");
+        if (name) dd.append(makeResultElement("strong", "", name), " · ");
+        dd.append(value + "%");
+        group.append(makeResultElement("dt", "", label), dd);
+        matches.append(group);
+      }
+      if (!data.fallback) match("主型相似度", "", data.similarity);
+      const place = data.fallback ? "最接近的标准型" : data.hybrid ? "并列匹配" : "次匹配";
+      match(place, data.runner.name, data.runner.similarity);
+      hero.append(matches);
+      const charts = makeResultElement("div", "open-charts");
+      const dims = reportSection(charts, "十维得分（2～8）", "open-chart");
+      appendMetricBars(dims, data.dimensions.map(d => ({...d, min: 2, max: 8, display: d.value + " · " + d.level})));
+      const ranking = reportSection(charts, "标准型相似度前五", "open-chart");
+      appendMetricBars(ranking, data.ranking.map(r => ({...r, max: 100, display: r.value + "%"})));
+      root.append(charts);
+      for (const section of data.sections) {
+        if (section.entries) reportNotes(root, section.title, section.entries);
+        else personalitySection(root, section);
+      }
+      if (data.partners.length) {
+        const cards = makeResultElement("div", "open-cards");
+        for (const p of data.partners) reportTerms(reportCard(cards, "", p.label), p.names);
+        root.append(cards);
+      }
+    }
+
+    function kumaReport(root, data) {
+      personalityHero(root, data.name, data.caption, data.tagline);
+      reportAxes(root, data.axes, false);
+      for (const section of data.sections) personalitySection(root, section);
+      const section = reportSection(root, "合拍的类型");
+      const cards = makeResultElement("div", "open-cards");
+      for (const p of data.partners) reportCard(cards, p.code, p.name);
+      section.append(cards);
+      personalityCopy(section, [data.partner_note]);
+    }
+
+    function ipipReport(root, data) {
+      const chart = personalityHero(root, data.name, data.caption, data.tagline);
+      chart.classList.add("open-chart");
+      appendMetricBars(chart, data.traits.map(t => ({...t, min: 10, max: 50, display: t.value + " 分"})));
+      const section = reportSection(root, "维度解读");
+      for (const trait of data.traits) {
+        const entry = makeResultElement("section", "open-trait");
+        entry.append(makeResultElement("h4", "", trait.label), makeResultElement("p", "", trait.explanation));
+        section.append(entry);
+      }
+    }
+
+    function openPairReport(root, data) {
+      const {pair: p, player_a: a, player_b: b} = data;
+      if (CONFIG.game === "lbti") {
+        const section = reportSection(root, "双方的匹配视角");
+        const cards = makeResultElement("div", "open-cards");
+        for (const [side, from, to, result] of [["你", a, b, p.a_to_b], ["对方", b, a, p.b_to_a]]) {
+          const card = reportCard(cards, side + "的视角", result);
+          card.append(makeResultElement("p", "result-copy-paragraph", from.name + "看" + to.name));
+        }
+        section.append(cards);
+        return;
+      }
+      const fwti = CONFIG.game === "fwti";
+      const hero = personalityHero(root, (fwti ? p.score.toFixed(2) : p.score) + " 分",
+        fwti ? "原型配对分" : "合拍分", fwti ? "" : p.level);
+      const people = makeResultElement("div", "open-compare-people");
+      for (const [side, person] of [["你", a], ["对方", b]]) {
+        const item = makeResultElement("div", "");
+        item.append(makeResultElement("span", "", side + " · " + person.code), makeResultElement("strong", "", person.name));
+        people.append(item);
+      }
+      hero.append(people);
+      if (fwti) {
+        if (!p.matches.length) return;
+        const cards = makeResultElement("div", "open-cards");
+        for (const m of p.matches) {
+          const [from, to] = m.owner === a.code ? [a, b] : [b, a];
+          const card = reportCard(cards, from.name + (m.side === "best" ? "的最佳搭子" : "的最糟搭子"), to.name);
+          personalityCopy(card, [m.summary]);
+          reportList(card, m.reasons);
+        }
+        root.append(cards);
+      } else {
+        personalityCopy(hero, [p.headline]);
+        for (const [title, items] of [["合拍之处", p.goodPoints], ["相处时留意", p.watchPoints], ["相处建议", p.advice]]) {
+          personalitySection(root, {title, items});
+        }
+      }
+    }
+
     function renderPersonalityResult(root, data) {
       const report = makeResultElement("article", "personality-report");
       $("resultPanel").classList.remove("personality-panel");
       if (data.kind === CONFIG.game + "_compare") {
-        const p = data.pair;
         if (CONFIG.game === "twelve_affection") affectionPair(report, data);
-        else if (CONFIG.game === "lbti") {
-          personalityHero(report, "方向匹配", "双人对测");
-          personalitySection(report, {paragraphs: data.description.split("\n")});
-        } else if (CONFIG.game === "fwti") {
-          personalityHero(report, p.a + " × " + p.b, "双人对测", "原型配对分 " + p.score.toFixed(2));
-          for (const m of p.matches) appendResultListSection(report, m.owner + (m.side === "best" ? "的最佳搭子" : "的最糟搭子"), [m.summary, ...m.reasons]);
-        } else {
-          personalityHero(report, p.level, "双人对测", p.score + " 分", p.headline);
-          appendResultListSection(report, "合拍之处", p.goodPoints);
-          appendResultListSection(report, "相处时留意", p.watchPoints);
-          appendResultListSection(report, "相处建议", p.advice);
+        else {
+          report.classList.add("open-report");
+          openPairReport(report, data);
         }
       } else if (data.kind === CONFIG.game && Array.isArray(data.sections)) {
         if (data.kind === "twelve_affection") affectionReport(report, data);
         else {
-          personalityHero(report, data.name, data.caption, data.tagline, data.meta);
-          if (data.traits) {
-            appendMetricBars(report, data.traits.map(t => ({...t, min: 10, max: 50, display: t.value + " 分"})));
-            report.querySelectorAll(".metric-bar-row").forEach((row, i) => {
-              row.append(makeResultElement("p", "", data.traits[i].explanation));
-            });
-          }
-          for (const section of data.sections) personalitySection(report, section);
+          report.classList.add("open-report");
+          const render = {fwti: fwtiReport, lbti: lbtiReport, kuma: kumaReport, ipip_big_five: ipipReport};
+          render[data.kind](report, data);
         }
       } else return false;
       $("resultPanel").classList.add("personality-panel");
