@@ -1429,7 +1429,7 @@
           ? `${option.value} · ${option.value === 0 ? "圈外" : "内圈"}` : labelFor(option);
         ends.append(label);
       });
-      if (personalityScale) {
+      if (personalityScale && CONFIG.game !== "ipip_big_five") {
         ends.firstElementChild.after(makeResultElement("span", "scale-midpoint", question.options[2].text));
       }
       $("answers").append(ends);

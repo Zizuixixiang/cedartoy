@@ -112,7 +112,7 @@ module.exports = async function checkPersonality({page, request, requests, until
           assert.deepEqual(choices.map(o => o.value), scaleValues[game]);
           assert.deepEqual(buttons.map(b => b.getAttribute("aria-label")), choices.map(o => `${o.value}，${o.text}`));
           assert.deepEqual(Array.from(element("answers").querySelector(".research-scale-ends").children, n => n.textContent),
-            [`${choices[0].value} · ${choices[0].text}`, choices[2].text, `${choices[4].value} · ${choices[4].text}`]);
+            [`${choices[0].value} · ${choices[0].text}`, ...(game === "ipip_big_five" ? [] : [choices[2].text]), `${choices[4].value} · ${choices[4].text}`]);
         } else {
           assert.equal(track, null);
           assert.ok(buttons.every(b => b.classList.contains("answer-button")));
