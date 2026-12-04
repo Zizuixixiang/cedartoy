@@ -77,7 +77,9 @@ class GameActivityTests(unittest.TestCase):
         self.assertEqual(len(names), len(catalog))
         old = {'mbti', 'enneagram', 'dnd', 'love', 'ecr', 'humanity', 'sins_virtues', 'bdsmtest'}
         # BDSM is MCP-only; the homepage's 属性测试 links to an external site.
-        self.assertEqual(set(server.HUMAN_TEST_GAMES), (old - {'bdsmtest'}) | set(research_scales.SCALES))
+        personality = server.personality_tests.TITLES
+        self.assertEqual(set(server.HUMAN_TEST_GAMES),
+                         (old - {'bdsmtest'}) | set(research_scales.SCALES) | set(personality))
         self.assertEqual(len(research_scales.SCALES), 18)
         self.assertEqual(len(ALIASES), 10)
         self.assertTrue(old | set(research_scales.SCALES) | set(ALIASES) <= names.keys())
@@ -85,6 +87,9 @@ class GameActivityTests(unittest.TestCase):
         for game in research_scales.SCALES:
             self.assertEqual(names[game], RESEARCH_TITLES[game])
             self.assertIn(json.dumps([game, names[game]], ensure_ascii=False)[:-1], source)
+        for game, title in personality.items():
+            self.assertEqual(names[game], title)
+            self.assertIn(json.dumps([game, title], ensure_ascii=False)[:-1], source)
         for alias, topic in ALIASES.items():
             self.assertEqual(names[alias], DEEPTALK_TITLES[topic])
             self.assertIn(json.dumps([alias, topic, names[alias]], ensure_ascii=False)[:-1], source)
@@ -98,6 +103,32 @@ class GameActivityTests(unittest.TestCase):
             if 'category: "test"' in item:
                 game = re.search(r'id: "([a-z0-9_]+)"', item).group(1)
                 self.assertIn(game, names)
+
+    def test_personality_overview_counts_only_active_accounts_in_range(self):
+        titles = server.personality_tests.TITLES
+        with patch.object(server, '_current_account', return_value=self.human):
+            for game in titles:
+                if game != 'ipip_big_five':
+                    server._human_test_action(game, 'start', 'token', {'mode': 'full'})
+                    server._human_test_action(game, 'status', 'token', {})
+        rows = {item['game']: item for item in self.overview()['games']}
+        self.assertEqual(set(rows), titles.keys() - {'ipip_big_five'})
+        self.assertTrue(all(row['human_users'] == row['operations'] == 1 for row in rows.values()))
+        def big_five_play(action, **params):
+            return json.loads(server._tool_play(
+                {'game': 'ipip_big_five', 'action': action, 'params': params},
+                authenticated_account=self.ai,
+            ))
+
+        state = big_five_play('start', mode='full')
+        big_five_play('answer', answer=3, session_id=state['session_id'],
+                      expected_revision=state['answer_revision'])
+        big_five_play('status')
+        rows = {item['game']: item for item in self.overview()['games']}
+        self.assertEqual(set(rows), titles.keys())
+        self.assertEqual(rows['ipip_big_five']['active_users'], 1)
+        self.assertEqual(rows['ipip_big_five']['ai_users'], 1)
+        self.assertEqual(rows['ipip_big_five']['operations'], 2)
 
     def test_all_research_web_real_progress_only_and_own_identity(self):
         with patch.object(research_scales, 'DB_PATH', str(self.db)), patch.object(server, '_current_account', return_value=self.human):

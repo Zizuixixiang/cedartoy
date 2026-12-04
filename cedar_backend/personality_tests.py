@@ -70,6 +70,13 @@ def human_configs():
 
 def guide(game):
     engine = ENGINES[game]
+    example = {
+        'session_id': '<session_id>',
+        'answer_revision': 0,
+        'answer': _path(engine, [])[0]['options'][0]['value'],
+    }
+    params = json.dumps(example, separators=(',', ':'))
+    command = json.dumps({'command': params}, separators=(',', ':'))
     text = [
         TITLES[game],
         engine.prompt,
@@ -77,10 +84,12 @@ def guide(game):
         guide_volume(game),
         f'play(game="{game}", action="start", params={{"mode":"full"}})。游客在外层传唯一英数字 player_id。'
         'start(mode="full"逐题或"full_fast"批量)，status 恢复。'
-        '每次提交带回 session_id、expected_revision（用返回的 answer_revision）；'
-        'answer(answer=选项值) 或 answer_batch(answers=本批选项值数组)。'
+        'answer 和 answer_batch 均照填最近返回的 session_id、answer_revision（整数，旧名 expected_revision 也可）。'
+        'answer 选当前题的选项值，answer_batch 用 answers 数组提交本批选项值。'
+        f'\n逐题示例：play(game="{game}", action="answer", params={params})。'
+        f'客户端若过滤动态字段或限制负数，同一调用改用 params={command}。\n'
         'get_result 取完整报告；share 分享摘要。重测用 start(mode, restart=true, confirm=true, session_id)。'
-        '账号用 params.slot=1～5 选择存档槽。客户端若过滤字段或限制负数，业务参数可作为 JSON 对象字符串传 params.command。',
+        '账号用 params.slot=1～5 选择存档槽。',
     ]
     if game == 'ipip_big_five':
         text.append('50 项未验证中译；五维各报 10～50 原分。')
@@ -135,6 +144,12 @@ def _active(engine, player, mode, run, web):
             del q['options']
     if not start:
         state['instructions'] = engine.prompt
+        if not web and (not fast or engine.game == 'fwti'):
+            state['answer_params_example'] = {
+                'session_id': run['sid'],
+                'answer_revision': run['revision'],
+                'answer': questions[0]['options'][0]['value'],
+            }
     return state
 
 
@@ -229,6 +244,7 @@ def _command_params(args):
         'mode',
         'session_id',
         'expected_revision',
+        'answer_revision',
         'restart',
         'confirm',
         'answer',
@@ -236,12 +252,12 @@ def _command_params(args):
         'question_id',
         'player_id_b',
     }
-    if (
-        not isinstance(command, dict)
-        or command.keys() - fields
-        or any(key in args and args[key] != value for key, value in command.items())
-    ):
-        raise JsonRpcError(-32602, 'command 含未知字段或与 params 冲突。')
+    if not isinstance(command, dict) or command.keys() - fields:
+        raise JsonRpcError(-32602, 'command 须为只含业务字段的 JSON 对象。')
+    for key in command.keys() & args.keys():
+        # Python equality treats false and 0 as equal, even inside answer arrays.
+        if json.dumps(command[key], sort_keys=True) != json.dumps(args[key], sort_keys=True):
+            raise JsonRpcError(-32602, f'command 与 params 的 {key} 冲突。')
     return {**args, **command}
 
 
@@ -250,6 +266,15 @@ def execute(game, action, args, *, web=False, account=None, account_connect=None
     player = engine._require_player_id(args, 'player_id')
     if not web and 'command' in args:
         args = _command_params(args)
+    for key in ('answer_revision', 'expected_revision'):
+        if key in args and type(args[key]) is not int:
+            raise JsonRpcError(-32602, f'{key} 须为整数。')
+    if 'answer_revision' in args:
+        args = args.copy()
+        revision = args.pop('answer_revision')
+        if 'expected_revision' in args and args['expected_revision'] != revision:
+            raise JsonRpcError(-32602, 'answer_revision 与 expected_revision 冲突。')
+        args['expected_revision'] = revision
     now = time.time()
     with sqlite3.connect(db_path, isolation_level=None) if db_path else engine._connect() as conn:
         engine._init_db(conn)
@@ -304,12 +329,14 @@ def execute(game, action, args, *, web=False, account=None, account_connect=None
         elif not sid:
             raise JsonRpcError(-32003, '还没有本测评的记录，请先开始作答。')
         elif action in ('answer', 'answer_batch'):
-            receipt = _receipt(action, args)
             if args.get('session_id') != sid:
                 raise JsonRpcError(-32602, '测试已更换，请刷新后重试。')
+            if 'expected_revision' not in args:
+                raise JsonRpcError(-32602, '缺少答案版本，请带回 answer_revision。')
+            receipt = _receipt(action, args)
             if receipt != (run.get('receipt') if run else detail.get('receipt')):
-                rev = args.get('expected_revision')
-                if not run or type(rev) is not int or rev != run['revision']:
+                rev = args['expected_revision']
+                if not run or rev != run['revision']:
                     raise JsonRpcError(-32602, '答案版本已变化，请先恢复进度。')
                 before = run['answers'].copy()
                 result = _update(engine, mode, run, action, args, web)

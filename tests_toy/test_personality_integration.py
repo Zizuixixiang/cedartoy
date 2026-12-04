@@ -97,7 +97,8 @@ class PersonalityIntegrationTests(unittest.TestCase):
         self.assertEqual(status, 200)
         r = json.loads(raw)['result']
         self.assertEqual(bool(r.get('isError')), error, r)
-        return None if error else json.loads(r['content'][0]['text'])
+        message = r['content'][0]['text']
+        return message if error else json.loads(message)
 
     def web(self, game, action, params, *, token=None, status=200):
         code, raw = self.request(
@@ -234,13 +235,65 @@ class PersonalityIntegrationTests(unittest.TestCase):
             call('answer', {**args, 'answer': 2}, 400)
             self.assertEqual(state['saved_answers'], call('result', {})['saved_answers'])
 
+    def test_five_mcp_answer_revision_and_retry(self):
+        for game in tests.TITLES:
+            with self.subTest(game=game):
+                state = self.mcp(game, 'start', {})
+                params = state['answer_params_example']
+                self.assertEqual(params['answer_revision'], 0)
+                next_state = self.mcp(game, 'answer', params)
+                self.assertEqual((next_state['progress'], next_state['answer_revision']), (1, 1))
+                retry = {**self.meta(state), 'answer': params['answer']}
+                self.assertEqual(self.mcp(game, 'answer', {'command': json.dumps(retry)}), next_state)
+
+    def test_fwti_mcp_revision_validation(self):
+        state = self.mcp('fwti', 'start', {'mode': 'full_fast'})
+        base = {'session_id': state['session_id'], 'answer': 0}
+
+        def reject(params, message):
+            error = self.mcp('fwti', 'answer', {**base, **params}, error=True)
+            self.assertIn(message, error)
+
+        reject({}, '缺少答案版本')
+        for key in ('answer_revision', 'expected_revision'):
+            for value in (False, 0.0, '0', None):
+                with self.subTest(key=key, value=value):
+                    reject({key: value}, '整数')
+            for outer, inner in ((False, 0), (0, 0.0), (1, 0)):
+                reject({key: outer, 'command': json.dumps({key: inner})}, '冲突')
+        reject({'answer_revision': 1, 'expected_revision': 0}, '冲突')
+        reject({'answer_revision': 0, 'command': '{"expected_revision":1}'}, '冲突')
+        reject({'command': '{"answer_revision":1,"expected_revision":0}'}, '冲突')
+        reject({'answer_revision': 0, 'session_id': 'other'}, '测试已更换')
+        self.assertEqual(self.mcp('fwti', 'status', {})['answer_revision'], 0)
+
+        params = {**base, 'answer_revision': 0}
+        current = self.mcp('fwti', 'answer', {'command': json.dumps(params)})
+        self.assertEqual((current['progress'], current['answer_revision']), (1, 1))
+        self.assertEqual(self.mcp('fwti', 'answer', {**params, 'expected_revision': 0}), current)
+        self.assertEqual(self.mcp('fwti', 'answer', {**params, 'command': json.dumps(params)}), current)
+        reject({'expected_revision': 0, 'answer': 1}, '答案版本已变化')
+        reject({'answer_revision': 0, 'expected_revision': 1}, '冲突')
+        reject({'answer_revision': False, 'expected_revision': 0}, '整数')
+        other = self.mcp('fwti', 'start', {'slot': 3})
+        reject({'slot': 3, 'answer_revision': 0}, '测试已更换')
+        self.assertEqual(self.mcp('fwti', 'status', {'slot': 3}), other)
+
+        restart = {'restart': True, 'confirm': True, 'session_id': state['session_id']}
+        self.mcp('fwti', 'start', {**restart, 'answer_revision': 0}, error=True)
+        self.assertEqual(self.mcp('fwti', 'status', {}), current)
+
     def test_strict_client_command_and_saved_versions(self):
         state = self.mcp('kuma', 'start', {'command': '{"mode":"full_fast"}'})
         args = {**self.meta(state), 'answers': [-2] * 20}
         self.mcp('kuma', 'answer_batch', {'command': json.dumps({**args, 'player_id': '1'})}, error=True)
         completed = self.mcp('kuma', 'answer_batch', {'command': json.dumps(args)})
         self.assertTrue(completed['complete'])
-        self.assertEqual(completed, self.mcp('kuma', 'answer_batch', {'command': json.dumps(args)}))
+        alias = {**args, 'answer_revision': args['expected_revision']}
+        del alias['expected_revision']
+        self.assertEqual(completed, self.mcp('kuma', 'answer_batch', alias))
+        self.assertEqual(completed, self.mcp('kuma', 'answer_batch', {'command': json.dumps(alias)}))
+        self.mcp('kuma', 'answer_batch', {'session_id': args['session_id'], 'answers': args['answers']}, error=True)
         self.mcp('kuma', 'answer_batch', {'command': json.dumps({**args, 'answers': [0] * 20})}, error=True)
         self.assertEqual(self.mcp('kuma', 'get_result', {})['result'], completed['result'])
 

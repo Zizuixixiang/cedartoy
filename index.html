@@ -5606,12 +5606,16 @@
       sins_virtues_sins: "七宗罪最高项分布",
       sins_virtues_virtues: "七美德最高项分布",
       bdsmtest: "BDSMTest 分布",
+      ...Object.fromEntries(personalityTests.filter(([id]) => id !== "ipip_big_five")
+        .map(([id, name]) => [id, `${name} · ${id === "twelve_affection" ? "主人格" : "类型"}分布`])),
     };
 
     // Share the same scored-test registry as the human-facing game list.
-    const platformResearchLabels = Object.fromEntries(
-      researchScales.map(([id, name]) => [id, `${name} · 分数分布`])
-    );
+    const platformResearchLabels = Object.fromEntries([
+      ...researchScales.map(([id, name]) => [id, `${name} · 分数分布`]),
+      ...personalityTests.filter(([id]) => id === "ipip_big_five")
+        .map(([id, name]) => [id, `${name} · 五维原始分分布`]),
+    ]);
 
     const dndResultLabels = {
       lawful_good: "守序善良",

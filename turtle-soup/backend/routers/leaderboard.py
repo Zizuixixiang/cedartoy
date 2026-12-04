@@ -3,6 +3,7 @@ import math
 import os
 import sqlite3
 import time
+from collections import Counter
 from functools import lru_cache
 from pathlib import Path
 
@@ -20,6 +21,8 @@ VENDOR_SAVES_DIR = ROOT_DIR / "data" / "vendor_saves"
 STATS_CACHE_TTL = 60
 
 _stats_cache: dict[str, object] = {"expires_at": 0.0, "data": None}
+
+CODED_PERSONALITY_GAMES = ("lbti", "fwti", "kuma")
 
 SINS_ORDER = ("lust", "gluttony", "greed", "sloth", "wrath", "envy", "pride")
 VIRTUES_ORDER = (
@@ -101,6 +104,39 @@ def _sins_virtues_winners(result_value: object, detail_json: object):
     return sin, virtue
 
 
+@lru_cache(maxsize=4)
+def _personality_labels(game):
+    # Use the scorer's source data without importing platform engines into soup.
+    if game == "twelve_affection":
+        profiles = (ROOT_DIR / game / "profiles.md").read_text(encoding="utf-8")
+        return {line[2:]: line[2:] for line in profiles.splitlines() if line.startswith("# ")}
+    path = ROOT_DIR / "open_personality_tests" / "data" / f"{game}.json"
+    spec = json.loads(path.read_text(encoding="utf-8"))
+    if game == "lbti":
+        return {t["code"]: t["cn"] for t in spec["standard"] + spec["special"]}
+    return {code: t["name"] for code, t in spec["types"].items()}
+
+
+def _affection_category(result_value, raw, types):
+    try:
+        scores = json.loads(raw)["scores"]
+    except (TypeError, ValueError, KeyError, RecursionError):
+        return None
+    if not types or not isinstance(scores, dict) or scores.keys() != types.keys():
+        return None
+    if any(type(v) not in (int, float) or not 0 <= v <= 100 for v in scores.values()):
+        return None
+    best = max(scores.values())
+    leaders = [name for name, score in scores.items() if score == best]
+    if len(leaders) > 1:
+        if result_value != "首位并列" and result_value not in leaders:
+            return None
+        return "十二系同分" if len(leaders) == len(scores) else "首位并列"
+    if result_value in ("前列接近", leaders[0]):
+        return leaders[0]
+    return None
+
+
 def _test_result_distributions() -> dict[str, list[dict[str, object]]]:
     games = {
         "mbti": [],
@@ -112,6 +148,8 @@ def _test_result_distributions() -> dict[str, list[dict[str, object]]]:
         "sins_virtues_sins": [],
         "sins_virtues_virtues": [],
         "bdsmtest": [],
+        "twelve_affection": [],
+        **{game: [] for game in CODED_PERSONALITY_GAMES},
     }
     category_order = {
         "love": ("A", "B", "C", "D", "E"),
@@ -141,22 +179,24 @@ def _test_result_distributions() -> dict[str, list[dict[str, object]]]:
             ).fetchone()
             if not exists:
                 return games
+            grouped_games = ("mbti", "enneagram", "dnd", "bdsmtest", *CODED_PERSONALITY_GAMES)
+            placeholders = ",".join("?" for _ in grouped_games)
             rows = conn.execute(
-                """
+                f"""
                 SELECT game, result_value, COUNT(*) AS count
                 FROM test_results
-                WHERE game IN ('mbti', 'enneagram', 'dnd', 'bdsmtest')
+                WHERE game IN ({placeholders})
                   AND result_value IS NOT NULL
                   AND TRIM(result_value) != ''
                 GROUP BY game, result_value
                 ORDER BY game ASC, count DESC, result_value ASC
-                """
+                """, grouped_games,
             ).fetchall()
             scale_rows = conn.execute(
                 """
                 SELECT game, result_value, result_detail
                 FROM test_results
-                WHERE game IN ('love', 'ecr', 'humanity', 'sins_virtues')
+                WHERE game IN ('love', 'ecr', 'humanity', 'sins_virtues', 'twelve_affection')
                 """
             ).fetchall()
     except sqlite3.Error:
@@ -164,10 +204,26 @@ def _test_result_distributions() -> dict[str, list[dict[str, object]]]:
             games[game] = [{"result": result, "count": 0} for result in results]
         return games
 
+    labels = {}
+    for game in ("twelve_affection", *CODED_PERSONALITY_GAMES):
+        try:
+            labels[game] = _personality_labels(game)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            # A missing catalogue only affects this distribution; retry after the stats TTL.
+            labels[game] = {}
     for game, result_value, count in rows:
-        games.setdefault(game, []).append({"result": result_value, "count": int(count)})
+        if game in CODED_PERSONALITY_GAMES:
+            result_value = labels[game].get(result_value)
+            if result_value is None:
+                continue
+        games[game].append({"result": result_value, "count": int(count)})
+    affection_counts = Counter()
     for game, result_value, detail_json in scale_rows:
-        if game == "sins_virtues":
+        if game == "twelve_affection":
+            category = _affection_category(result_value, detail_json, labels[game])
+            if category:
+                affection_counts[category] += 1
+        elif game == "sins_virtues":
             sin, virtue = _sins_virtues_winners(result_value, detail_json)
             if sin:
                 category_counts["sins_virtues_sins"][sin] += 1
@@ -183,6 +239,9 @@ def _test_result_distributions() -> dict[str, list[dict[str, object]]]:
                     category_counts["love"][code] += 1
         elif result_value in category_counts.get(game, {}):
             category_counts[game][result_value] += 1
+    games["twelve_affection"] = [
+        {"result": label, "count": count} for label, count in affection_counts.most_common()
+    ]
     for game, results in category_order.items():
         games[game] = [
             {"result": result, "count": category_counts[game][result]}
@@ -227,7 +286,14 @@ def _scored_research_distributions():
     Publish any nonempty valid sample, including AIDep. Count each identity
     once, using its latest valid result across save slots.
     """
-    shapes = _scored_research_specs()
+    research = _scored_research_specs()
+    shapes = dict(research)
+    shapes["ipip_big_five"] = [
+        (key, label, 10, 50) for key, label in (
+            ("E", "外向性"), ("A", "宜人性"), ("C", "尽责性"),
+            ("ES", "情绪稳定性"), ("I", "智力／想象力"),
+        )
+    ]
     empty = lambda: {"status": "empty", "dimensions": []}
     distributions = {game: empty() for game in shapes}
     if not SESSIONS_DB_PATH.exists():
@@ -237,13 +303,14 @@ def _scored_research_distributions():
             found = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='test_results'").fetchone()
             if not found:
                 return distributions
-            placeholders = ",".join("?" for _ in shapes)
+            placeholders = ",".join("?" for _ in research)
             rows = conn.execute(f"""
                 SELECT player_id, game, result_detail, completed_at
                 FROM test_results
-                WHERE game IN ({placeholders}) AND result_value='research'
+                WHERE (game IN ({placeholders}) AND result_value='research')
+                   OR (game='ipip_big_five' AND result_value='五维得分')
                 ORDER BY completed_at DESC
-            """, list(shapes)).fetchall()
+            """, list(research)).fetchall()
     except sqlite3.Error:
         return distributions
     valid = {game: [] for game in shapes}
@@ -264,11 +331,13 @@ def _scored_research_distributions():
                 number = scores[key]
                 if isinstance(number, bool) or not isinstance(number, (float, int)):
                     raise ValueError("invalid score")
+                if game == "ipip_big_five" and type(number) is not int:
+                    raise ValueError("raw score must be an integer")
                 number = float(number)
                 if not math.isfinite(number) or number < lo - 1e-8 or number > hi + 1e-8:
                     raise ValueError("score out of range")
                 measures.append(max(lo, min(hi, number)))
-        except (ValueError, TypeError, KeyError, IndexError, OverflowError):
+        except (ValueError, TypeError, KeyError, IndexError, OverflowError, RecursionError):
             continue
         seen[game].add(identity)
         valid[game].append(measures)
@@ -283,8 +352,14 @@ def _scored_research_distributions():
                 bucket = min(4, max(0, int((value - lo) * 5 / (hi - lo)))) if hi > lo else 0
                 buckets[bucket] += 1
             step = (hi - lo) / 5
+            if game == "ipip_big_five":
+                # Integer raw scores; interior cut points belong to the next bucket.
+                cuts = [int(lo + i * step) for i in range(5)] + [hi + 1]
+                bands = [f"{start}–{stop - 1}" for start, stop in zip(cuts, cuts[1:])]
+            else:
+                bands = [f"{lo + i * step:.1f}–{lo + (i + 1) * step:.1f}" for i in range(5)]
             sections.append({"label": label, "buckets": [
-                {"result": f"{lo + i * step:.1f}–{lo + (i + 1) * step:.1f}", "count": count}
+                {"result": bands[i], "count": count}
                 for i, count in enumerate(buckets)
             ]})
         distributions[game] = {"status": "ready", "sample_size": len(records), "dimensions": sections}

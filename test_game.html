@@ -888,7 +888,7 @@
         fwtiChanges = [];
         state.saved_answers.forEach((v, i) => { answers[i] = v; });
         cursor = Math.min(state.progress, state.total - 1);
-        if (state.mode === "full_fast") {
+        if (state.mode === "full_fast" && (CONFIG.game !== "fwti" || state.progress > 0)) {
           try {
             const saved = JSON.parse(localStorage.getItem(currentDraftKey()));
             if (saved?.answers?.length === state.total && saved.answers.every((v,i) =>
@@ -896,7 +896,9 @@
                 (v === null || state.questions[i].options.some(o => o.value === v)))) {
               answers = saved.answers;
               if (CONFIG.game === "fwti") fwtiChanges = saved.changes || [];
-              cursor = Math.min(state.total - 1, Math.max(0, saved.cursor || 0));
+              const firstUnanswered = answers.indexOf(null);
+              cursor = Math.min(firstUnanswered < 0 ? state.total - 1 : firstUnanswered,
+                Math.max(0, Number.isInteger(saved.cursor) ? saved.cursor : state.progress));
             }
           } catch (_) {}
         }
@@ -1092,7 +1094,6 @@
         scrollToResultPanel();
         return;
       }
-      if (CONFIG.personality) document.querySelector(".question-actions").append($("restartButton"));
       restoreDraft(state, pendingDraft);
       $("statusText").textContent = (CONFIG.research || CONFIG.personality) && state.mode === "full" ? "SYSTEM / SAVED PROGRESS" : "SYSTEM / LOCAL SAVE";
       renderQuestion();
@@ -1267,12 +1268,15 @@
         $("answers").className = "answers";
         question.options.forEach((option) => addAnswer(option.value, `${option.value}. ${option.text}`));
       }
-      $("saveAnswerButton").hidden = !sequential;
-      $("saveAnswerButton").textContent = cursor === activeState.total - 1 ? "查看结果" : "下一题";
+      const lastQuestion = !meta && cursor === activeState.total - 1;
+      $("saveAnswerButton").hidden = !sequential && !CONFIG.personality;
+      $("saveAnswerButton").textContent = lastQuestion
+        ? (CONFIG.personality && activeState.mode === "full_fast" ? $("reviewButton").textContent : "查看结果")
+        : "下一题";
       $("saveAnswerButton").disabled = busy || !Number.isInteger(answers[cursor]);
       $("previousButton").hidden = false;
       $("previousButton").disabled = busy || cursor === 0;
-      $("reviewButton").hidden = sequential || (CONFIG.personality && (meta || activeState.mode === "full")) || !answers.every(Number.isInteger);
+      $("reviewButton").hidden = CONFIG.personality || sequential || !answers.every(Number.isInteger);
     }
     function renderResearchOptions(question) {
       const bareNumber = option => String(option.text).trim() === String(option.value);
@@ -1645,7 +1649,7 @@
     }
 
     function goToQuestion(index) {
-      if (!activeState || (CONFIG.research && busy)) return;
+      if (!activeState || ((CONFIG.personality || CONFIG.research) && busy)) return;
       if (CONFIG.research && activeState.mode === "full" && Number.isInteger(answers[cursor])
           && answers[cursor] !== activeState.saved_answers[cursor]) {
         saveResearchAnswer(index, false);
@@ -2778,8 +2782,9 @@
     $("previousButton").addEventListener("click", () => goToQuestion(cursor - 1));
     $("saveAnswerButton").addEventListener("click", () => {
       if (busy || !activeState || !Number.isInteger(answers[cursor])) return;
-      if (cursor === activeState.total - 1) saveResearchAnswer(cursor, true);
-      else goToQuestion(cursor + 1);
+      if (cursor < activeState.total - 1) goToQuestion(cursor + 1);
+      else if (CONFIG.personality) renderReview();
+      else saveResearchAnswer(cursor, true);
     });
     $("reviewButton").addEventListener("click", renderReview);
     $("modifyButton").addEventListener("click", () => goToQuestion(cursor));

@@ -2,7 +2,7 @@
 const assert = require("node:assert/strict");
 
 // Called by check_research_scale_web.js --personality-tests with its real HTTP-handler bridge.
-module.exports = async function checkPersonality({page, request, until, choose, storage, homeTitles, $}) {
+module.exports = async function checkPersonality({page, request, requests, until, choose, storage, homeTitles, $}) {
   const games = ["twelve_affection", "lbti", "fwti", "kuma", "ipip_big_five"];
   const sourceAuthors = {
     twelve_affection: "@宿醉羊", lbti: "YOU-k", fwti: "Innei",
@@ -45,6 +45,12 @@ module.exports = async function checkPersonality({page, request, until, choose, 
       if (legacyFast) {
         let state = await api(game, player, "start", {mode: "full_fast"});
         if (game === "fwti") {
+          // A local draft alone cannot establish the server's question branch.
+          const key = `cedartoy_fwti_web_draft_${player}_${state.session_id}_${state.answer_revision}`;
+          const pre = await page(game, {...saved, [key]: JSON.stringify({answers: [0], cursor: 1})}, options);
+          assert.equal($(pre, "saveAnswerButton").textContent, "下一题");
+          assert.equal($(pre, "saveAnswerButton").disabled, true);
+          pre.window.close();
           state = await api(game, player, "answer", {session_id: state.session_id, expected_revision: state.answer_revision,
             question_id: state.questions[0].id, answer: state.questions[0].options[0].value});
         }
@@ -55,7 +61,7 @@ module.exports = async function checkPersonality({page, request, until, choose, 
         draft = {game, session_id: legacySession, edition: "full_fast", total: state.total,
           answers, cursor: state.progress + 1, ...(game === "fwti" ? {changes: []} : {})};
         draftKey = `cedartoy_${game}_web_draft_${player}_${legacySession}_${state.answer_revision}`;
-        saved[draftKey] = JSON.stringify(draft);
+        saved[draftKey] = JSON.stringify({...draft, cursor: game === "kuma" ? state.total - 1 : draft.cursor});
       }
       let dom = await page(game, saved, options);
       const element = id => $(dom, id);
@@ -88,7 +94,14 @@ module.exports = async function checkPersonality({page, request, until, choose, 
         assert.equal(element("questionIntro").hidden, dom.window.eval("cursor") !== 0);
         if (!element("questionIntro").hidden) assert.equal(element("questionIntro").textContent, intros[game]);
         assert.ok(element("modeLabel").hidden && element("questionNumber").hidden);
-        assert.ok(element("saveAnswerButton").hidden);
+        assert.deepEqual(Array.from(element("previousButton").parentElement.querySelectorAll("button:not([hidden])"), b => b.id),
+          ["previousButton", "saveAnswerButton"]);
+        assert.equal(element("previousButton").disabled, dom.window.eval("cursor === 0"));
+        assert.equal(element("saveAnswerButton").disabled, !Number.isInteger(selectedValue));
+        if (dom.window.eval("cursor < activeState.total - 1") || game === "fwti" && dom.window.eval("cursor === 0")) {
+          assert.equal(element("saveAnswerButton").textContent, "下一题");
+        }
+        assert.equal(element("restartButton").closest("[hidden]"), element("resultPanel"));
         assert.equal(buttons.length, choices.length);
         const track = element("answers").querySelector(".research-scale-track");
         if (scaleValues[game]) {
@@ -131,13 +144,18 @@ module.exports = async function checkPersonality({page, request, until, choose, 
         assert.deepEqual(Array.from(dom.window.eval("answers")), draft.answers);
         assert.equal(storage(dom)[draftKey], saved[draftKey]);
         assertQuestion(null);
-        if (scaleValues[game]) {
-          await click("previousButton");
-          assertQuestion(draft.answers[draft.cursor - 1]);
-          await choose(dom, 1);
-        }
+        await click("previousButton");
+        assertQuestion(draft.answers[draft.cursor - 1]);
+        const beforeNext = requests.length;
+        await click("saveAnswerButton");
+        assert.equal(dom.window.eval("cursor"), draft.cursor);
+        assert.equal(requests.length, beforeNext);
       } else {
         assertFirstQuestion();
+        const beforeNext = requests.length;
+        await click("saveAnswerButton");
+        assert.equal(dom.window.eval("cursor"), 0);
+        assert.equal(requests.length, beforeNext);
       }
       if (scaleValues[game] && width === 390) {
         // Every displayed step must write its original value, including Kuma's zero.
@@ -162,6 +180,13 @@ module.exports = async function checkPersonality({page, request, until, choose, 
           await choose(dom, 3);
         }
         assert.equal(dom.window.eval("activeState.questions.at(-1).id"), 37);
+        await click("previousButton");
+        assertQuestion(dom.window.eval("activeState.saved_answers[0]"));
+        const beforeNext = requests.length;
+        await click("saveAnswerButton");
+        assert.equal(dom.window.eval("cursor"), 1);
+        assert.equal(dom.window.eval("activeState.questions.at(-1).id"), 37);
+        assert.equal(requests.length, beforeNext);
         await click("previousButton");
         await choose(dom, 0);
         assert.equal(dom.window.eval("activeState.questions.at(-1).id"), 32);
@@ -193,6 +218,38 @@ module.exports = async function checkPersonality({page, request, until, choose, 
         }
         await reload();
       }
+      // Return to the first unanswered question without selecting any option again.
+      const target = game === "twelve_affection" ? 10 : 4;
+      while (dom.window.eval("cursor") < target) {
+        const previous = dom.window.eval("cursor");
+        element("answers").querySelector("button").click();
+        if (!legacyFast) {
+          assert.equal(element("previousButton").disabled, true);
+          assert.equal(element("saveAnswerButton").disabled, true);
+          element("previousButton").click();
+        }
+        await settled();
+        assert.equal(dom.window.eval("cursor"), previous + 1);
+      }
+      const snapshot = () => dom.window.eval("JSON.stringify([answers, activeState.saved_answers, activeState.answer_revision, activeState.progress, fwtiChanges])");
+      const stateBefore = snapshot(), beforeNext = requests.length;
+      const question = element("questionText").textContent, progress = element("progressLabel").textContent;
+      await click("previousButton");
+      await click("previousButton");
+      for (let step = 0; step < 2; step++) {
+        assertQuestion(dom.window.eval("answers[cursor]"));
+        await click("saveAnswerButton");
+      }
+      assertQuestion(null);
+      await click("saveAnswerButton");
+      assert.equal(requests.length, beforeNext);
+      assert.equal(snapshot(), stateBefore);
+      assert.equal(dom.window.eval("cursor"), target);
+      assert.equal(element("questionText").textContent, question);
+      assert.equal(element("progressLabel").textContent, progress);
+      await reload();
+      assert.equal(dom.window.eval("cursor"), target);
+      assert.equal(snapshot(), stateBefore);
       let steps = 0;
       while (!element("questionPanel").hidden) {
         assert.ok(++steps <= 60, game + " stuck on " + element("error").textContent);
@@ -201,6 +258,15 @@ module.exports = async function checkPersonality({page, request, until, choose, 
       }
       if (legacyFast) {
         assert.equal(element("reviewPanel").hidden, false);
+        const beforeReview = requests.length;
+        await click("modifyButton");
+        assertQuestion(dom.window.eval("answers[cursor]"));
+        assert.equal(element("saveAnswerButton").textContent, element("reviewButton").textContent);
+        await click("previousButton");
+        await click("saveAnswerButton");
+        await click("saveAnswerButton");
+        assert.equal(element("reviewPanel").hidden, false);
+        assert.equal(requests.length, beforeReview);
         await click("submitButton");
       }
       assert.equal(element("resultPanel").hidden, false, element("error").textContent);
@@ -263,7 +329,7 @@ module.exports = async function checkPersonality({page, request, until, choose, 
       assert.notEqual(dom.window.eval("activeState.session_id"), sessionId);
       dom.window.close();
     }
-    console.log(width + "px DOM · five tests · entry/resume, results, share, compare and direct retest passed");
+    console.log(width + "px DOM · five tests · navigation without writes, resume, results, share, compare and retest passed");
   }
   const status = await request("/api/ipip_big_five/start",{mode:"full",player_id:"guest:webai"},{Authorization:"Bearer fixture-ai"});
   assert.equal(status.status,403);

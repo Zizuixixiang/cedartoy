@@ -541,7 +541,7 @@ async function checkHumanUiFixes() {
 
 async function main(){
   if (process.argv.includes('--personality-tests')) {
-    return require('./check_personality_web')({page, request, until, choose, storage, homeTitles, $});
+    return require('./check_personality_web')({page, request, requests, until, choose, storage, homeTitles, $});
   }
   if(process.env.HUMAN_UI_FIXES_ONLY==='1') return checkHumanUiFixes();
   if(process.env.RESUME_SAFETY_ONLY==='1') return checkIntegratedResumeSafety();
