@@ -97,16 +97,17 @@
     .research-interpretation .research-actions li { margin: 0 0 10px; padding-left: 2px; }
     .research-help { margin: 12px 0 0; }
     .research-help a { color: inherit; }
-    .research-page #questionIntro { color: var(--text); font-size: 13px; }
+    .research-page #questionIntro, .personality-page #questionIntro { color: var(--text); font-size: 13px; }
     #questionIntro.mesx-intro { white-space: pre-line; }
     /* Keep the programmatic reading position without a heading focus ring. */
     .research-page #questionText:focus { outline: none; }
     .research-page .question-actions { flex-wrap: wrap; }
     .research-page .question-actions button { color: var(--text); font-size: 12px; min-height: 44px; }
     .research-page .answer-button { min-height: 44px; padding: 8px 12px; font-size: 14px; }
-    .research-page .answer-button.selected, .research-page .scale-step.selected { color: var(--text); }
+    .research-page .answer-button.selected, .research-page .scale-step.selected, .personality-page .scale-step.selected { color: var(--text); }
     .mbti-scale-ends.research-scale-ends { gap: 16px; align-items: start; font-family: inherit; font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
     .research-scale-ends span { flex: 1; min-width: 0; }
+    .research-scale-ends .scale-midpoint { flex: 0 1 auto; text-align: center; }
     .research-scale-ends span:last-child { text-align: right; }
     .research-scale-middle { margin: 0 0 7px; text-align: center; font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
     .research-scale-selection { min-height: 1.65em; margin: 12px 0 0; font-size: 12px; line-height: 1.65; overflow-wrap: anywhere; }
@@ -126,7 +127,7 @@
     .research-slider:focus-visible { outline: 2px solid var(--text); outline-offset: 3px; }
     .research-slider:disabled { cursor: wait; opacity: .6; }
     .research-slider + .research-scale-selection { margin-top: 0; text-align: center; }
-    .research-page button:focus-visible, .research-page summary:focus-visible, .research-page a:focus-visible { outline: 2px solid var(--text); outline-offset: 3px; }
+    .personality-page .scale-step:focus-visible, .research-page button:focus-visible, .research-page summary:focus-visible, .research-page a:focus-visible { outline: 2px solid var(--text); outline-offset: 3px; }
     .shell {
       position: relative;
       min-height: 430px;
@@ -167,6 +168,7 @@
     .question-intro[hidden] { display: none; }
     .question-text { margin: 0 0 22px; font-size: clamp(18px, 4vw, 25px); line-height: 1.55; color: var(--text); }
     .mbti-poles { display: grid; grid-template-columns: 1fr; gap: 10px 18px; margin-bottom: 18px; padding: 3px 0 9px; border-bottom: 2px dashed var(--purple-light); }
+    .personality-page .mbti-poles[hidden] { display: none; }
     .pole { display: grid; grid-template-columns: 24px minmax(0, 1fr); align-items: start; gap: 6px; padding: 2px 0; line-height: 1.5; background: transparent; border: 0; cursor: default; }
     .pole b { padding-top: 2px; color: var(--purple-darker); font-family: "Silkscreen", sans-serif; font-size: 11px; line-height: 1.35; }
     .pole:last-child b { color: var(--pink-dark); }
@@ -398,6 +400,67 @@
       .compare-people { grid-template-columns: 1fr; }
       .sins-virtues-legend { gap: 10px; font-size: 10px; }
     }
+    /* Owner reports for the five personality tests share the existing result shell. */
+    #resultPanel.personality-panel > h2 { display: none; }
+    .personality-panel .result-screen { border: 0; box-shadow: none; padding: 0; }
+    .personality-report { max-width: 700px; margin-inline: auto; font-size: 16px; overflow-wrap: anywhere; }
+    .personality-report .result-hero { margin: 0; padding: 12px 0 22px; border-bottom-width: 2px; }
+    .personality-report .result-primary { line-height: 1.2; text-wrap: balance; }
+    .personality-caption { margin: 0 0 8px; color: #756582; font-size: 13px; font-weight: 700; letter-spacing: .06em; }
+    .personality-theme { margin: 10px 0 0; line-height: 1.6; font-size: 16px; }
+    .personality-meta { margin: 10px 0 0; color: #726777; font-size: 13px; line-height: 1.65; }
+    .personality-report .result-section { margin-top: 24px; }
+    .personality-report .result-section h3 { font-family: inherit; font-size: 18px; color: #736186; }
+    .personality-report p.result-copy-paragraph { line-height: 1.85; }
+    .personality-report .result-list { list-style: disc; }
+    .personality-report .result-list li::marker { color: var(--purple-dark); }
+    .personality-report .metric-bar-name, .personality-report .metric-bar-value { color: var(--text); font-family: inherit; font-size: 15px; font-weight: 700; }
+    .personality-report .metric-bar-track { height: 10px; border-width: 1px; }
+    .personality-report .metric-bar-track[aria-valuemin="-1"] {
+      position: relative;
+    }
+    .personality-report .metric-bar-track[aria-valuemin="-1"]::after {
+      content: ""; position: absolute; inset: 0 auto 0 50%; border-left: 1px solid var(--purple-darker);
+    }
+    .personality-report .metric-bar-value, .personality-value { font-variant-numeric: tabular-nums; }
+    .personality-value { white-space: nowrap; color: #815864; font-weight: 700; }
+    .personality-roles { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px 24px; margin: 16px 0 0; }
+    .personality-role { display: grid; gap: 3px; text-align: center; }
+    .personality-role dt { font-size: 13px; color: #726777; }
+    .personality-role dd { margin: 0; font-size: 16px; white-space: nowrap; }
+    .personality-score { margin: 8px 0 0; font-size: 15px; }
+    .personality-score strong { margin-inline: 6px 3px; font-size: 23px; }
+    .personality-overview { padding-bottom: 14px; border-bottom: 2px solid var(--purple-light); }
+    .personality-overview .result-hero { border: 0; padding-bottom: 12px; }
+    .personality-radar { width: min(100%, 350px); margin: 6px auto 0; }
+    .personality-radar figcaption { text-align: center; color: #726777; font-size: 13px; }
+    .personality-radar svg { display: block; width: 100%; }
+    .personality-radar text { fill: var(--text); font-size: 13px; }
+    .personality-radar .radar-value { font-size: 12px; fill: #715b7e; font-variant-numeric: tabular-nums; }
+    .personality-entries { list-style: none; padding: 0; margin: 0; }
+    .personality-entry { padding: 12px 0; border-top: 1px solid var(--purple-light); }
+    .personality-entry h4 { display: flex; align-items: baseline; gap: 10px; margin: 0 0 5px; font-size: 17px; }
+    .personality-entry p:last-child { margin-bottom: 0; }
+    .personality-entry .personality-value { margin-left: auto; font-size: 15px; }
+    .personality-detail { margin-top: 14px; border-top: 1px solid var(--purple-light); }
+    .personality-detail summary { min-height: 44px; padding: 12px 0; font-size: 15px; font-weight: 700; color: #736186; cursor: pointer; }
+    .personality-detail summary:focus-visible { outline: 2px solid var(--purple-darker); outline-offset: 2px; }
+    .personality-detail .result-section { margin: 4px 0 16px; }
+    .personality-values { display: grid; grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); gap: 0 18px; margin: 0 0 14px; }
+    .personality-values div { display: flex; justify-content: space-between; gap: 6px; padding: 7px 0; border-bottom: 1px solid var(--purple-light); }
+    .personality-values dd { margin: 0; font-variant-numeric: tabular-nums; }
+    .personality-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; padding: 16px 0; border-bottom: 1px solid var(--purple-light); }
+    .personality-pair :is(h3, p) { margin: 0 0 6px; font-size: 14px; line-height: 1.6; }
+    .personality-pair strong { font-size: 19px; }
+    .personality-names { display: inline-flex; flex-wrap: wrap; justify-content: center; gap: 0 .4em; }
+    .personality-names span { white-space: nowrap; }
+    .personality-table { width: 100%; border-collapse: collapse; font-size: 14px; text-align: right; font-variant-numeric: tabular-nums; }
+    .personality-table :is(td, th) { padding: 7px 2px; border-bottom: 1px solid var(--purple-light); }
+    .personality-table :is(td, th):first-child { text-align: left; }
+    .personality-report .metric-bar-row p { margin: 5px 0 0; font-size: 15px; line-height: 1.7; }
+    @media (min-width: 760px) {
+      .personality-overview { display: grid; grid-template-columns: 1fr 1fr; align-items: center; gap: 20px; }
+    }
   </style>
 </head>
 <body>
@@ -409,7 +472,7 @@
     <section class="hero">
       <div class="eyebrow" id="subtitle"></div>
       <h1 id="title"></h1>
-      <p>人类网页端 · 进度保留 24 小时</p>
+      <p id="pageMeta">人类网页端 · 进度保留 24 小时</p>
       <p class="question-intro page-disclaimer" id="pageDisclaimer" hidden></p>
       <details class="research-details" id="researchDetails" hidden>
         <summary>来源与许可</summary>
@@ -490,6 +553,14 @@
   <script>
     const CONFIG = __TEST_GAME_CONFIG__;
     // Human-web presentation only; leave shared scale data and MCP instructions intact.
+    const personalityIntro = {
+      twelve_affection: "按实际感受作答。",
+      kuma: "按你在恋爱中的真实想法作答。",
+      ipip_big_five: "请按你现在通常的表现判断描述有多准确，可参照你认识的同性别、年龄相近的人。",
+      lbti: "选择最贴近你反应的一项。",
+      fwti: "后续题目会根据你的感情状态调整。"
+    };
+    const personalityScale = ["twelve_affection", "kuma", "ipip_big_five"].includes(CONFIG.game);
     const MESX_WEB = {
       intro: "请根据你对以下对象的关怀程度选择圈层，没有标准答案。\n0 圈外：不纳入道德关怀范围\n1 边缘：最低程度关怀，不认为有责任\n2 外圈：会关心但责任较低\n3 内圈：高度关怀，愿意承担责任\n关怀包括在意对方的处境，以及愿意为对方承担责任或付出代价。",
       meanings: [
@@ -529,6 +600,10 @@
       $("pageDisclaimer").hidden = !CONFIG.disclaimer;
     }
     if (CONFIG.personality) {
+      document.body.classList.add("personality-page");
+      if (CONFIG.game !== "ipip_big_five") $("pageMeta").textContent = "娱乐测评 · 进度保留 24 小时";
+      $("modeLabel").hidden = true;
+      $("questionNumber").hidden = true;
       setResearchLinkedText($("source"), CONFIG.source);
       if (CONFIG.game === "twelve_affection") {
         const [original, theory] = $("source").querySelectorAll("a");
@@ -1143,16 +1218,15 @@
         : CONFIG.game === "enneagram"
         ? (activeState.edition === "quick" ? "快速型 · 36题 A/B" : "完整型 · 180题")
         : ({dnd: "九阵营 · 36题", love: "爱之语 · 30题", ecr: "依恋类型 · 36题", humanity: "人类浓度 · 20题", sins_virtues: "七宗罪 VS 七美德 · 35题"}[CONFIG.game] || "测试");
-      if (CONFIG.personality) $("modeLabel").textContent = activeState.mode === "full" ? "逐题作答" : "快速答题";
       const meta = CONFIG.game === "fwti" && cursor === 0;
-      $("progressLabel").textContent = meta ? "感情状态" : CONFIG.game === "fwti" ? `${cursor} / 32` : `${cursor + 1} / ${activeState.total}`;
+      $("progressLabel").textContent = meta ? "前置题" : CONFIG.game === "fwti" ? `${cursor} / 32` : `${cursor + 1} / ${activeState.total}`;
       $("progressFill").style.width = `${Math.max(2, answeredCount / activeState.total * 100)}%`;
       $("questionNumber").textContent = meta ? "前置题" : `QUESTION ${CONFIG.game === "fwti" ? cursor : question.number}`;
       $("questionText").textContent = question.text;
       // Human-page copy only; retain the shared instructions in the API/MCP state.
       const instructions = CONFIG.game === "bsr"
         ? "请阅读下面的句子，判断你觉得它们有多深刻。\n这里的「深刻」指含义深远、具有广泛意义。\n按直觉选择 1～5 分，没有标准答案。"
-        : CONFIG.game === "mesx" ? MESX_WEB.intro : activeState.instructions || "";
+        : CONFIG.game === "mesx" ? MESX_WEB.intro : personalityIntro[CONFIG.game] ?? (activeState.instructions || "");
       $("questionIntro").classList.toggle("bsr-intro", CONFIG.game === "bsr");
       $("questionIntro").classList.toggle("mesx-intro", CONFIG.game === "mesx");
       $("questionIntro").textContent = instructions;
@@ -1185,7 +1259,7 @@
           $("answers").className = "answers mbti ecr";
           renderEnneagramScale(question);
         }
-      } else if (CONFIG.research) {
+      } else if (CONFIG.research || personalityScale) {
         $("mbtiPoles").hidden = true;
         renderResearchOptions(question);
       } else {
@@ -1219,6 +1293,9 @@
           ? `${option.value} · ${option.value === 0 ? "圈外" : "内圈"}` : labelFor(option);
         ends.append(label);
       });
+      if (personalityScale) {
+        ends.firstElementChild.after(makeResultElement("span", "scale-midpoint", question.options[2].text));
+      }
       $("answers").append(ends);
       if (question.options.length === 11 && question.options[0].value === 0) {
         renderResearchSlider();
@@ -2356,54 +2433,234 @@
       return true;
     }
 
+    function personalityHero(root, title, caption, tagline, meta) {
+      const hero = makeResultElement("header", "result-hero");
+      if (caption) hero.append(makeResultElement("p", "personality-caption", caption));
+      hero.append(makeResultElement("h2", "result-primary dnd-name", title));
+      if (tagline) hero.append(makeResultElement("p", "personality-theme", tagline));
+      if (meta) hero.append(makeResultElement("p", "personality-meta", meta));
+      root.append(hero);
+      return hero;
+    }
+
+    function personalityDetails(root, title) {
+      const detail = makeResultElement("details", "personality-detail");
+      detail.append(makeResultElement("summary", "", title));
+      root.append(detail);
+      return detail;
+    }
+
+    function personalityValues(root, values) {
+      const list = makeResultElement("dl", "personality-values");
+      for (const [label, value] of Object.entries(values)) {
+        const row = makeResultElement("div", "");
+        row.append(makeResultElement("dt", "", label), makeResultElement("dd", "", String(value)));
+        list.append(row);
+      }
+      root.append(list);
+    }
+
+    function personalityCopy(root, paragraphs) {
+      for (const text of paragraphs) {
+        // LBTI's author marks the shift to a friend's perspective with inline emphasis.
+        const copy = text.replace(/。(?=\*\*)/g, "。\n\n");
+        for (const part of copy.split(/\n\s*\n/).filter(Boolean)) {
+          const p = makeResultElement("p", "result-copy-paragraph");
+          for (const token of part.split(/(\*\*[^*]+\*\*)/g)) {
+            p.append(token.startsWith("**") && token.endsWith("**")
+              ? makeResultElement("strong", "", token.slice(2, -2)) : token);
+          }
+          root.append(p);
+        }
+      }
+    }
+
+    function personalitySection(root, section) {
+      const parent = section.detail ? personalityDetails(root, section.title) : root;
+      if (section.bars) {
+        appendMetricBars(parent, section.bars, section.detail ? "" : section.title);
+        return;
+      }
+      const block = makeResultElement(section.title && !section.detail ? "section" : "div", "result-section");
+      if (section.title && !section.detail) block.append(makeResultElement("h3", "", section.title));
+      parent.append(block);
+      if (section.paragraphs) personalityCopy(block, section.paragraphs);
+      if (section.items) {
+        const list = makeResultElement("ul", "result-list");
+        for (const item of section.items) list.append(makeResultElement("li", "", item));
+        block.append(list);
+      }
+      if (section.entries) {
+        const list = makeResultElement("ul", "personality-entries");
+        for (const entry of section.entries) {
+          const row = makeResultElement("li", "personality-entry");
+          const heading = makeResultElement("h4", "", entry.name);
+          const value = entry.score == null ? entry.value : entry.score + " 分";
+          if (value) heading.append(makeResultElement("span", "personality-value", value));
+          row.append(heading);
+          personalityCopy(row, entry.paragraphs || [entry.text]);
+          list.append(row);
+        }
+        block.append(list);
+      }
+    }
+
+    function affectionRadar(parent, scores) {
+      const figure = makeResultElement("figure", "personality-radar");
+      figure.append(makeResultElement("figcaption", "", "十二系匹配分 · 0～100"));
+      const ns = "http://www.w3.org/2000/svg";
+      const svg = document.createElementNS(ns, "svg");
+      svg.setAttribute("viewBox", "0 0 300 228");
+      svg.setAttribute("role", "img");
+      const axes = Object.entries(scores).map(([name, value], i) => {
+        const angle = Math.PI * (i / 6 - .5);
+        return {name, value, x: Math.cos(angle), y: Math.sin(angle)};
+      });
+      svg.setAttribute("aria-label", axes.map(a => a.name + " " + a.value).join("，"));
+      function draw(tag, attrs) {
+        const node = document.createElementNS(ns, tag);
+        for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
+        svg.append(node);
+        return node;
+      }
+      function points(scale) {
+        return axes.map(a => [150 + a.x * scale(a), 114 + a.y * scale(a)].join(",")).join(" ");
+      }
+      for (const radius of [18, 36, 54, 72]) {
+        draw("polygon", {points: points(() => radius), fill: "none", stroke: "var(--purple-light)"});
+      }
+      for (const axis of axes) {
+        draw("line", {x1: 150, y1: 114, x2: 150 + 72 * axis.x, y2: 114 + 72 * axis.y, stroke: "var(--purple-light)"});
+      }
+      draw("polygon", {points: points(a => .72 * a.value), stroke: "var(--purple-darker)",
+        "stroke-width": 2, fill: "var(--purple)", "fill-opacity": .32});
+      for (const a of axes) {
+        draw("circle", {cx: 150 + a.x * .72 * a.value, cy: 114 + a.y * .72 * a.value, r: 2.3, fill: "var(--purple-darker)"});
+        const x = 150 + a.x * 100;
+        const y = 110 + a.y * 94;
+        const anchor = Math.abs(a.x) < .1 ? "middle" : a.x > 0 ? "start" : "end";
+        draw("text", {x, y, "text-anchor": anchor}).textContent = a.name;
+        draw("text", {x, y: y + 18, "text-anchor": anchor, class: "radar-value"}).textContent = a.value;
+      }
+      figure.append(svg);
+      parent.append(figure);
+    }
+
+    function affectionNames(names) {
+      const group = makeResultElement("span", "personality-names");
+      for (const name of names) group.append(makeResultElement("span", "", name));
+      return group;
+    }
+
+    function affectionReport(root, data) {
+      const {leaders, scores, secondary} = data;
+      const tied = leaders.length > 1;
+      const allTied = leaders.length === Object.keys(scores).length;
+      const overview = makeResultElement("div", "personality-overview");
+      root.append(overview);
+      const title = allTied ? "十二系同分" : tied ? "首位并列" : leaders[0];
+      const hero = personalityHero(overview, title, tied ? "" : "主人格");
+      if (tied && !allTied) hero.append(affectionNames(leaders));
+      const score = makeResultElement("p", "personality-score", "匹配分");
+      score.append(makeResultElement("strong", "personality-value", String(scores[leaders[0]])), "/ 100");
+      hero.append(score);
+      if (allTied) hero.append(makeResultElement("p", "personality-meta", "本次答卷没有分出主次，双人计算中十二系等权。"));
+      else if (!tied && data.low_separation) hero.append(makeResultElement("p", "personality-meta", data.headline));
+      if (secondary.length) {
+        const roles = makeResultElement("dl", "personality-roles");
+        for (const name of secondary) {
+          const row = makeResultElement("div", "personality-role");
+          row.append(makeResultElement("dt", "", "辅人格"));
+          const item = makeResultElement("dd", "", name + " ");
+          item.append(makeResultElement("strong", "personality-value", String(scores[name])));
+          row.append(item);
+          roles.append(row);
+        }
+        hero.append(roles);
+      }
+      affectionRadar(overview, scores);
+      for (const section of data.sections) personalitySection(root, section);
+      personalityValues(personalityDetails(root, "十二系匹配分（0～100）"), scores);
+      personalityValues(personalityDetails(root, "十二维倾向（0～1）"), data.dimensions);
+    }
+
+    function affectionPair(root, data) {
+      personalityHero(root, data.score + " / 100", "双人综合匹配", "按两份答卷各自的类型分布加权。");
+      const people = [["我", data.player_a], ["对方", data.player_b]];
+      const grid = makeResultElement("div", "personality-pair");
+      for (const [side, person] of people) {
+        const card = makeResultElement("section", "");
+        card.append(makeResultElement("h3", "", side));
+        const top = person.all_tied ? "十二系同分" : person.primary || "首位并列";
+        card.append(makeResultElement("strong", "", top));
+        if (person.primary) card.append(makeResultElement("p", "", person.low_separation ? "主人格 · 前列接近" : "主人格"));
+        else if (!person.all_tied) card.append(affectionNames(Object.keys(person.weights).filter(n => !person.secondary.includes(n))));
+        if (person.secondary.length) card.append(makeResultElement("p", "", "辅人格 · " + person.secondary.join("、")));
+        grid.append(card);
+      }
+      root.append(grid);
+      const p = data.pair;
+      const example = people.some(([, person]) => person.low_separation);
+      personalitySection(root, {title: p.types.join(" × ") + (example ? " · 配对示例" : " · 类型配对"), entries: [
+        {name: "类型配对分", score: p.score, text: `相处节奏 ${p.components.pace}/40　表达互读 ${p.components.expression}/30　冲突修复 ${p.components.repair}/30`}
+      ]});
+      for (const [key, title] of [["attraction","互相吸引"], ["friction","磨合点"], ["practice","相处建议"]]) {
+        appendResultTextSection(root, title, p[key]);
+      }
+      for (const note of data.notes) personalitySection(root, {
+        title: note.title, paragraphs: note.paragraphs.map(line => line.replace(/^A　/, "我　").replace(/^B　/, "对方　"))
+      });
+      const detail = personalityDetails(root, "两份答卷的十二维差异");
+      const table = makeResultElement("table", "personality-table");
+      const header = table.createTHead().insertRow();
+      for (const title of ["维度", "我", "对方", "差值"]) header.append(makeResultElement("th", "", title));
+      const body = table.createTBody();
+      for (const diff of data.dimension_differences) {
+        const row = body.insertRow();
+        row.append(makeResultElement("th", "", diff.name));
+        for (const value of [diff.a, diff.b, diff.gap]) row.insertCell().textContent = value;
+      }
+      detail.append(table);
+      const weights = personalityDetails(root, "双方类型权重");
+      for (const [side, person] of people) {
+        weights.append(makeResultElement("h4", "", side));
+        personalityValues(weights, Object.fromEntries(Object.entries(person.weights).map(([n, w]) => [n, (w * 100).toFixed(1) + "%"])));
+      }
+    }
+
     function renderPersonalityResult(root, data) {
+      const report = makeResultElement("article", "personality-report");
+      $("resultPanel").classList.remove("personality-panel");
       if (data.kind === CONFIG.game + "_compare") {
         const p = data.pair;
-        if (CONFIG.game === "twelve_affection") {
-          appendResultTextSection(root, `双人综合匹配 · ${data.score} / 100`, "按两份答卷各自的类型分布加权。");
-          for (const [side, person] of [["我", data.player_a], ["对方", data.player_b]]) {
-            appendResultTextSection(root, side + "的类型权重", Object.entries(person.weights)
-              .map(([n, w]) => `${n} ${(100*w).toFixed(1)}%`).join("　"));
-          }
-          const example = data.player_a.low_separation || data.player_b.low_separation;
-          appendResultTextSection(root, `${p.types.join(" × ")} · ${example ? "配对示例" : "类型配对"} ${p.score} 分`,
-            `相处节奏 ${p.components.pace}/40　表达互读 ${p.components.expression}/30　冲突修复 ${p.components.repair}/30`);
-          for (const [k,title] of [["attraction","互相吸引"],["friction","磨合点"],["practice","相处建议"]])
-            appendResultTextSection(root, title, p[k]);
-          appendResultListSection(root, "两份答卷的十二维差异", data.dimension_differences.map(d =>
-            `${d.name} · 我 ${d.a} ／ 对方 ${d.b}（差 ${d.gap}）`));
-          for (const note of data.notes) appendResultTextSection(root, note.title, note.paragraphs.join("\n\n"));
-        } else if (CONFIG.game === "lbti") {
-          appendResultTextSection(root, "两份答卷的方向匹配", data.description);
+        if (CONFIG.game === "twelve_affection") affectionPair(report, data);
+        else if (CONFIG.game === "lbti") {
+          personalityHero(report, "方向匹配", "双人对测");
+          personalitySection(report, {paragraphs: data.description.split("\n")});
         } else if (CONFIG.game === "fwti") {
-          appendResultTextSection(root, `${p.a} × ${p.b}`, `原型配对分 ${p.score.toFixed(2)}`);
-          for (const m of p.matches) appendResultListSection(root, m.owner + (m.side === "best" ? "的最佳搭子" : "的最糟搭子"), [m.summary, ...m.reasons]);
+          personalityHero(report, p.a + " × " + p.b, "双人对测", "原型配对分 " + p.score.toFixed(2));
+          for (const m of p.matches) appendResultListSection(report, m.owner + (m.side === "best" ? "的最佳搭子" : "的最糟搭子"), [m.summary, ...m.reasons]);
         } else {
-          appendResultTextSection(root, `${p.level} · ${p.score} 分`, p.headline);
-          appendResultListSection(root, "合拍之处", p.goodPoints);
-          appendResultListSection(root, "相处时留意", p.watchPoints);
-          appendResultListSection(root, "相处建议", p.advice);
+          personalityHero(report, p.level, "双人对测", p.score + " 分", p.headline);
+          appendResultListSection(report, "合拍之处", p.goodPoints);
+          appendResultListSection(report, "相处时留意", p.watchPoints);
+          appendResultListSection(report, "相处建议", p.advice);
         }
-        return true;
-      }
-      if (data.kind !== CONFIG.game || !Array.isArray(data.sections)) return false;
-      const hero = makeResultElement("div", "result-hero");
-      hero.appendChild(makeResultElement("h2", "", data.headline));
-      root.appendChild(hero);
-      for (const section of data.sections) {
-        if (section.radar) {
-          const shell = makeResultElement("div", "sins-virtues-radar-shell");
-          const canvas = makeResultElement("canvas", "sins-virtues-radar");
-          canvas.setAttribute("aria-label", "十二系匹配分雷达图，逐项分数见下表");
-          canvas.setAttribute("role", "img");
-          shell.append(canvas);
-          root.append(shell);
-          resultRadarCleanup = mountResultRadar(canvas, section.bars.map(b => ({label: b.label, score: b.value})));
+      } else if (data.kind === CONFIG.game && Array.isArray(data.sections)) {
+        if (data.kind === "twelve_affection") affectionReport(report, data);
+        else {
+          personalityHero(report, data.name, data.caption, data.tagline, data.meta);
+          if (data.traits) {
+            appendMetricBars(report, data.traits.map(t => ({...t, min: 10, max: 50, display: t.value + " 分"})));
+            report.querySelectorAll(".metric-bar-row").forEach((row, i) => {
+              row.append(makeResultElement("p", "", data.traits[i].explanation));
+            });
+          }
+          for (const section of data.sections) personalitySection(report, section);
         }
-        if (section.bars) appendMetricBars(root, section.bars, section.title);
-        if (section.items) appendResultListSection(root, section.title, section.items);
-        if (section.paragraphs) appendResultTextSection(root, section.title, section.paragraphs.join("\n\n"));
-      }
+      } else return false;
+      $("resultPanel").classList.add("personality-panel");
+      root.append(report);
       return true;
     }
 

@@ -8,6 +8,14 @@ module.exports = async function checkPersonality({page, request, until, choose, 
     twelve_affection: "@宿醉羊", lbti: "YOU-k", fwti: "Innei",
     kuma: "Kuma Type Shindan", ipip_big_five: "International Personality Item Pool"
   };
+  const intros = {
+    twelve_affection: "按实际感受作答。",
+    kuma: "按你在恋爱中的真实想法作答。",
+    ipip_big_five: "请按你现在通常的表现判断描述有多准确，可参照你认识的同性别、年龄相近的人。",
+    lbti: "选择最贴近你反应的一项。",
+    fwti: "后续题目会根据你的感情状态调整。"
+  };
+  const scaleValues = {twelve_affection: [1, 2, 3, 4, 5], kuma: [-2, -1, 0, 1, 2], ipip_big_five: [1, 2, 3, 4, 5]};
   const grants = {};
   async function api(game, player_id, action, args) {
     const response = await request("/api/" + game + "/" + action, {player_id, ...args});
@@ -25,7 +33,7 @@ module.exports = async function checkPersonality({page, request, until, choose, 
     }
     grants[game] = (await api(game, player, "share", {session_id: state.session_id})).pair_code;
   }
-  for (const width of [360, 430, 1280]) {
+  for (const width of [360, 390, 430, 1280]) {
     await homeTitles(width, "?tab=test", true);
     for (const game of games) {
       const player = "guest:web" + game.replace(/_/g, "") + width;
@@ -74,6 +82,35 @@ module.exports = async function checkPersonality({page, request, until, choose, 
         element(id).click();
         await settled();
       }
+      function assertQuestion(selectedValue) {
+        const choices = Array.from(dom.window.eval("activeState.questions[cursor].options"));
+        const buttons = Array.from(element("answers").querySelectorAll("button"));
+        assert.equal(element("questionIntro").hidden, dom.window.eval("cursor") !== 0);
+        if (!element("questionIntro").hidden) assert.equal(element("questionIntro").textContent, intros[game]);
+        assert.ok(element("modeLabel").hidden && element("questionNumber").hidden);
+        assert.ok(element("saveAnswerButton").hidden);
+        assert.equal(buttons.length, choices.length);
+        const track = element("answers").querySelector(".research-scale-track");
+        if (scaleValues[game]) {
+          assert.ok(track);
+          assert.equal(dom.window.getComputedStyle(track).gridTemplateColumns, "repeat(5, minmax(0, 1fr))");
+          assert.deepEqual(Array.from(track.children), buttons);
+          assert.deepEqual(buttons.map(b => b.textContent), scaleValues[game].map(String));
+          assert.deepEqual(choices.map(o => o.value), scaleValues[game]);
+          assert.deepEqual(buttons.map(b => b.getAttribute("aria-label")), choices.map(o => `${o.value}，${o.text}`));
+          assert.deepEqual(Array.from(element("answers").querySelector(".research-scale-ends").children, n => n.textContent),
+            [`${choices[0].value} · ${choices[0].text}`, choices[2].text, `${choices[4].value} · ${choices[4].text}`]);
+        } else {
+          assert.equal(track, null);
+          assert.ok(buttons.every(b => b.classList.contains("answer-button")));
+          assert.deepEqual(buttons.map(b => b.textContent), choices.map(o => `${o.value}. ${o.text}`));
+        }
+        buttons.forEach((b, i) => {
+          const selected = choices[i].value === selectedValue;
+          assert.equal(b.classList.contains("selected"), selected);
+          assert.equal(b.getAttribute("aria-pressed"), String(selected));
+        });
+      }
       function assertFirstQuestion() {
         assert.equal(element("modePanel").hidden, true);
         assert.equal(element("resumeDialog").open, false);
@@ -81,7 +118,8 @@ module.exports = async function checkPersonality({page, request, until, choose, 
         assert.equal(dom.window.eval("activeState.mode"), "full");
         assert.equal(dom.window.eval("activeState.progress"), 0);
         assert.equal(dom.window.eval("cursor"), 0);
-        assert.equal(element("questionNumber").textContent, game === "fwti" ? "前置题" : "QUESTION 1");
+        assert.equal(element("progressLabel").textContent, game === "fwti" ? "前置题" : "1 / " + dom.window.eval("activeState.total"));
+        assertQuestion(null);
       }
       if (legacyFast) {
         assert.equal(element("questionPanel").hidden, false);
@@ -92,8 +130,25 @@ module.exports = async function checkPersonality({page, request, until, choose, 
         assert.equal(dom.window.eval("cursor"), draft.cursor);
         assert.deepEqual(Array.from(dom.window.eval("answers")), draft.answers);
         assert.equal(storage(dom)[draftKey], saved[draftKey]);
+        assertQuestion(null);
+        if (scaleValues[game]) {
+          await click("previousButton");
+          assertQuestion(draft.answers[draft.cursor - 1]);
+          await choose(dom, 1);
+        }
       } else {
         assertFirstQuestion();
+      }
+      if (scaleValues[game] && width === 390) {
+        // Every displayed step must write its original value, including Kuma's zero.
+        for (const [i, value] of scaleValues[game].entries()) {
+          await choose(dom, i);
+          assert.equal(dom.window.eval("cursor"), 1);
+          await reload();
+          assert.equal(dom.window.eval("activeState.saved_answers[0]"), value);
+          await click("previousButton");
+          assertQuestion(value);
+        }
       }
       if (game === "fwti") {
         if (legacyFast) {
@@ -112,6 +167,7 @@ module.exports = async function checkPersonality({page, request, until, choose, 
         assert.equal(dom.window.eval("activeState.questions.at(-1).id"), 32);
       }
       const index = dom.window.eval("cursor");
+      assertQuestion(dom.window.eval("answers[cursor]"));
       const sessionId = dom.window.eval("activeState.session_id");
       await choose(dom);
       const before = element("questionText").textContent;
@@ -120,6 +176,7 @@ module.exports = async function checkPersonality({page, request, until, choose, 
       assert.equal(dom.window.eval("activeState.session_id"), sessionId);
       if (!legacyFast) {
         await click("previousButton");
+        assertQuestion(dom.window.eval("activeState.saved_answers[cursor]"));
         const changed = dom.window.eval("activeState.questions[cursor].options[1].value");
         await choose(dom, 1);
         // Recover the edit from the server with only the guest identity on the device.
@@ -139,6 +196,7 @@ module.exports = async function checkPersonality({page, request, until, choose, 
       let steps = 0;
       while (!element("questionPanel").hidden) {
         assert.ok(++steps <= 60, game + " stuck on " + element("error").textContent);
+        assertQuestion(dom.window.eval("answers[cursor]"));
         await choose(dom, game === "twelve_affection" ? 2 : 0);
       }
       if (legacyFast) {
@@ -152,9 +210,23 @@ module.exports = async function checkPersonality({page, request, until, choose, 
       if (game === "twelve_affection") {
         assert.ok(element("modePanel").hidden);
         assert.ok(!report.includes("@宿醉羊"));
-        assert.ok(element("resultStructured").querySelector("canvas"));
-        assert.equal(element("resultStructured").querySelectorAll(".metric-bar-row").length,24);
-        assert.equal(element("resultStructured").querySelectorAll("section:last-child li").length,3);
+        const root = element("resultStructured");
+        const radar = root.querySelector("figure svg");
+        assert.equal(radar.querySelectorAll("text").length, 24);
+        assert.match(root.querySelector("h2").textContent, /十二系同分|首位并列|系$/);
+        const details = [...root.querySelectorAll("details")];
+        assert.deepEqual(details.map(d => d.querySelectorAll("dd").length), [12, 12]);
+        assert.ok(details.every(d => !d.open));
+        assert.deepEqual([...root.querySelectorAll(".personality-entries")].slice(-2).map(list => list.children.length), [3, 3]);
+      } else if (game === "ipip_big_five") {
+        const rows = [...element("resultStructured").querySelectorAll(".metric-bar-row")];
+        assert.equal(rows.length, 5);
+        for (const row of rows) {
+          const track = row.querySelector("[role=progressbar]");
+          assert.equal(track.getAttribute("aria-valuemin"), "10");
+          assert.equal(track.getAttribute("aria-valuemax"), "50");
+          assert.ok(row.querySelector("p").textContent.length > 10);
+        }
       }
       await reload();
       assert.equal(element("resultPanel").hidden, false);
@@ -170,6 +242,12 @@ module.exports = async function checkPersonality({page, request, until, choose, 
         await click("compareButton");
         assert.equal(element("compareButton").dataset.view,"pair",element("error").textContent);
         assert.notEqual(element("resultStructured").textContent,report);
+        if (game === "twelve_affection") {
+          const table = element("resultStructured").querySelector("details table");
+          assert.equal(table.tBodies[0].rows.length, 12);
+          assert.equal(table.closest("details").open, false);
+          assert.ok(element("shareButton").hidden);
+        }
         await click("compareButton");
         assert.equal(element("resultStructured").textContent,report);
         await click("unshareButton");
