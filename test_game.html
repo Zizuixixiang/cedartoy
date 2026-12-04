@@ -460,36 +460,40 @@
     .personality-detail summary { min-height: 44px; padding: 12px 0; font-size: 15px; font-weight: 700; color: #736186; cursor: pointer; }
     .personality-detail summary:focus-visible { outline: 2px solid var(--purple-darker); outline-offset: 2px; }
     .personality-detail .result-section { margin: 4px 0 16px; }
-    .personality-values { display: grid; grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); gap: 0 18px; margin: 0 0 14px; }
-    .personality-values div { display: flex; justify-content: space-between; gap: 6px; padding: 7px 0; border-bottom: 1px solid var(--purple-light); }
-    .personality-values dd { margin: 0; font-variant-numeric: tabular-nums; }
     .personality-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; padding: 16px 0; border-bottom: 1px solid var(--purple-light); }
     .personality-report .pair-score-hero .result-primary { font-size: clamp(30px, 7vw, 38px); }
     .personality-pair > section { text-align: center; min-width: 0; }
     .personality-pair > section + section { border-left: 1px solid var(--purple-light); padding-left: 12px; }
     .personality-pair :is(h3, p) { margin: 0 0 5px; font-size: 13px; line-height: 1.5; }
     .personality-pair strong { display: block; font-size: 20px; margin: 5px 0 8px; white-space: nowrap; }
-    .personality-pair .personality-names { font-size: 14px; }
-    .personality-pair .pair-role-label { color: #726777; font-size: 12px; }
+    .personality-pair .personality-names { display: flex; flex-wrap: wrap; justify-content: center; gap: 0 .4em; }
+    .personality-pair > section > .personality-names { font-size: 14px; }
+    .personality-names span { white-space: nowrap; }
     .personality-report .factor-bars :is(.metric-bar-name, .metric-bar-value) { white-space: nowrap; font-size: 14px; }
     .personality-report .factor-bars .metric-bar-labels { margin-bottom: 5px; }
-    .personality-names { display: inline-flex; flex-wrap: wrap; justify-content: center; gap: 0 .4em; }
-    .personality-names span { white-space: nowrap; }
-    .dimension-bars, .dimension-pairs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 16px; }
+    .dimension-bars { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 16px; }
     .dimension-bars .metric-bar-labels { margin-bottom: 4px; }
     .personality-report .dimension-bars :is(.metric-bar-name, .metric-bar-value) { font-size: 14px; }
-    .paired-bars h4 { display: flex; justify-content: space-between; align-items: baseline; gap: 3px; font-size: 14px; margin: 0 0 4px; }
-    .paired-bars small { white-space: nowrap; font-size: 12px; font-weight: 400; }
+    .paired-bars { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; align-items: start; }
+    .paired-bars > section { min-width: 0; padding: 10px; background: #f5f1f8; }
+    .paired-bars h4 {
+      display: flex; justify-content: space-between; align-items: baseline; gap: 4px; margin: 0 0 8px;
+      font-size: 14px; line-height: 1.5; white-space: nowrap;
+    }
+    .paired-bars small { font-size: 12px; font-weight: 400; font-variant-numeric: tabular-nums; }
     .paired-bars .result-section { margin: 0; }
-    .paired-bars .metric-bars { gap: 3px; }
-    .paired-bars .metric-bar-row { display: grid; grid-template-columns: 2em 1fr 4ch; gap: 4px; align-items: center; }
-    .paired-bars .metric-bar-labels { display: contents; }
-    .paired-bars .metric-bar-track { grid-area: 1 / 2; height: 7px; }
-    .paired-bars .metric-bar-row :is(.metric-bar-name, .metric-bar-value) { font-size: 12px; font-weight: 500; }
-    .paired-bars .metric-bar-value { text-align: right; }
+    .paired-bars .metric-bars { gap: 6px; }
+    .paired-bars .metric-bar-row :is(.metric-bar-name, .metric-bar-value) { font-size: 12px; font-weight: 500; line-height: 1.5; white-space: nowrap; }
+    .paired-bars .metric-bar-track { height: 6px; border: 0; background: var(--purple-light); }
     .paired-bars .metric-bar-fill { background: var(--purple-dark); }
-    .paired-bars .metric-bar-fill.peer { background: var(--pink-dark); }
-    .paired-bars .metric-bar-fill.capacity { background: var(--purple-light); border: 1px solid var(--purple-dark); }
+    .paired-bars .metric-bar-fill.peer, .pair-weights > section + section .metric-bar-fill { background: var(--pink-dark); }
+    .dimension-pairs .metric-bar-row { display: grid; grid-template-columns: 2em minmax(0, 1fr) 4ch; gap: 4px; align-items: center; font-size: 12px; }
+    .dimension-pairs .metric-bar-labels { display: contents; }
+    .dimension-pairs .metric-bar-track { grid-area: 1 / 2; }
+    .dimension-pairs .metric-bar-value { text-align: right; }
+    .pair-weights > section + section { background: #fcf1f3; }
+    .pair-weights .metric-bars { gap: 8px; }
+    .pair-weights .metric-bar-labels { margin-bottom: 4px; }
     .factor-bars { display: grid; gap: 10px 16px; }
     .personality-panel :is(.compare-box, .actions, .pair-return) { max-width: 700px; margin-inline: auto; }
     .personality-panel .compare-box { padding: 12px; }
@@ -2586,16 +2590,6 @@
       return detail;
     }
 
-    function personalityValues(root, values) {
-      const list = makeResultElement("dl", "personality-values");
-      for (const [label, value] of Object.entries(values)) {
-        const row = makeResultElement("div", "");
-        row.append(makeResultElement("dt", "", label), makeResultElement("dd", "", String(value)));
-        list.append(row);
-      }
-      root.append(list);
-    }
-
     function personalityCopy(root, paragraphs) {
       for (const text of paragraphs) {
         // LBTI's author marks the shift to a friend's perspective with inline emphasis.
@@ -2730,25 +2724,6 @@
       root.append(reading);
     }
 
-    function appendPairedBars(root, title, rows, labels, max, modifier) {
-      const section = makeResultElement("section", "result-section");
-      section.append(makeResultElement("h3", "", title));
-      const pairs = makeResultElement("div", "paired-bars " + modifier);
-      for (const {name, values, gap} of rows) {
-        const group = makeResultElement("div", "");
-        const heading = makeResultElement("h4", "", name);
-        if (gap != null) heading.append(makeResultElement("small", "", "差 " + gap.toFixed(2)));
-        group.append(heading);
-        appendMetricBars(group, values.map((value, i) => ({
-          label: labels[i], value, max, display: max === 1 ? value.toFixed(2) : String(value),
-          fillClass: i === 0 ? "" : max === 1 ? "peer" : "capacity"
-        })));
-        pairs.append(group);
-      }
-      section.append(pairs);
-      root.append(section);
-    }
-
     function affectionPair(root, data) {
       personalityHero(root, data.score + " / 100", "双人综合匹配", "", "按双方人格权重计算").classList.add("pair-score-hero");
       const people = [["我", data.player_a], ["对方", data.player_b]];
@@ -2756,11 +2731,15 @@
       for (const [side, person] of people) {
         const card = makeResultElement("section", "");
         card.append(makeResultElement("h3", "", side));
-        const top = person.all_tied ? "十二系同分" : person.primary || "首位并列";
-        if (person.primary) card.append(makeResultElement("p", "pair-role-label", "主人格"));
-        card.append(makeResultElement("strong", "", top));
-        if (!person.primary && !person.all_tied) card.append(affectionNames(Object.keys(person.weights).filter(n => !person.secondary.includes(n))));
-        if (person.secondary.length) card.append(makeResultElement("p", "pair-role-label", "辅人格"), affectionNames(person.secondary));
+        if (person.primary || person.all_tied) {
+          card.append(makeResultElement("strong", "", person.all_tied ? "十二系同分" : person.primary));
+        } else {
+          card.append(makeResultElement("p", "", "首位并列"));
+          const leaders = makeResultElement("strong", "");
+          leaders.append(affectionNames(Object.keys(person.weights).filter(name => !person.secondary.includes(name))));
+          card.append(leaders);
+        }
+        if (person.secondary.length) card.append(affectionNames(person.secondary));
         grid.append(card);
       }
       root.append(grid);
@@ -2771,19 +2750,34 @@
         {label: "表达互读", value: p.components.expression, max: 30, display: p.components.expression + " / 30"},
         {label: "冲突修复", value: p.components.repair, max: 30, display: p.components.repair + " / 30"}
       ], p.types.join(" × ") + (example ? " · 配对参考 " : " · 类型配对 ") + p.score + "/100", "factor-bars");
-      appendPairedBars(root, "十二维差异（0～1）", data.dimension_differences.map(diff => ({
-        name: diff.name, values: [diff.a, diff.b], gap: diff.gap
-      })), ["我", "对方"], 1, "dimension-pairs");
+      const dimensions = makeResultElement("div", "paired-bars dimension-pairs");
+      reportSection(root, "十二维差异（0～1）", "result-section").append(dimensions);
+      for (const {name, a, b, gap} of data.dimension_differences) {
+        const card = makeResultElement("section", "");
+        const heading = makeResultElement("h4", "", name);
+        heading.append(makeResultElement("small", "", "差 " + gap.toFixed(2)));
+        card.append(heading);
+        appendMetricBars(card, [
+          {label: "我", value: a, max: 1, display: a.toFixed(2)},
+          {label: "对方", value: b, max: 1, display: b.toFixed(2), fillClass: "peer"}
+        ]);
+        dimensions.append(card);
+      }
       for (const [key, title] of [["attraction","互相吸引"], ["friction","磨合点"], ["practice","相处建议"]]) {
         appendResultTextSection(root, title, p[key]);
       }
       for (const note of data.notes) personalitySection(root, {
         title: note.title, paragraphs: note.paragraphs.map(line => line.replace(/^A　/, "我　").replace(/^B　/, "对方　"))
       });
-      const weights = personalityDetails(root, "双方类型权重");
+      const weights = makeResultElement("div", "paired-bars pair-weights");
+      reportSection(root, "双方类型权重", "result-section").append(weights);
       for (const [side, person] of people) {
-        weights.append(makeResultElement("h4", "", side));
-        personalityValues(weights, Object.fromEntries(Object.entries(person.weights).map(([n, w]) => [n, (w * 100).toFixed(1) + "%"])));
+        const group = makeResultElement("section", "");
+        group.append(makeResultElement("h4", "", side));
+        appendMetricBars(group, Object.entries(person.weights).map(([label, fraction]) => ({
+          label, value: fraction * 100, max: 100, display: (fraction * 100).toFixed(1) + "%"
+        })));
+        weights.append(group);
       }
     }
 
@@ -2937,9 +2931,10 @@
       chart.classList.add("open-chart");
       appendMetricBars(chart, data.traits.map(t => ({...t, min: 10, max: 50, display: t.value + " 分"})));
       const section = reportSection(root, "维度解读");
+      section.append(makeResultElement("p", "personality-meta", "按本次答卷原分解读。"));
       for (const trait of data.traits) {
         const entry = makeResultElement("section", "open-trait");
-        entry.append(makeResultElement("h4", "", trait.label), makeResultElement("p", "", trait.explanation));
+        entry.append(makeResultElement("h4", "", `${trait.label} ${trait.value}/50`), makeResultElement("p", "", trait.explanation));
         section.append(entry);
       }
     }
@@ -2948,6 +2943,11 @@
       const {pair: p, player_a: a, player_b: b} = data;
       if (CONFIG.game === "lbti") {
         const section = reportSection(root, "双方的匹配视角");
+        if (p.a_to_b === p.b_to_a) {
+          section.classList.add("result-hero");
+          personalityCopy(section, [data.description]);
+          return;
+        }
         const cards = makeResultElement("div", "open-cards");
         for (const [side, from, to, result] of [["你", a, b, p.a_to_b], ["对方", b, a, p.b_to_a]]) {
           const card = reportCard(cards, side + "的视角", result);
@@ -2967,13 +2967,17 @@
       }
       hero.append(people);
       if (fwti) {
-        if (!p.matches.length) return;
+        hero.append(makeResultElement("p", "personality-meta", p.analysis.credit));
         const cards = makeResultElement("div", "open-cards");
-        for (const m of p.matches) {
-          const [from, to] = m.owner === a.code ? [a, b] : [b, a];
-          const card = reportCard(cards, from.name + (m.side === "best" ? "的最佳搭子" : "的最糟搭子"), to.name);
-          personalityCopy(card, [m.summary]);
-          reportList(card, m.reasons);
+        for (const section of p.analysis.sections) {
+          const card = reportSection(cards, section.title);
+          if (section.match_side) {
+            const match = p.matches.find(m => m.side === section.match_side);
+            card.append(makeResultElement("h4", "", section.label));
+            personalityCopy(card, [match.summary]);
+            reportList(card, match.reasons);
+          }
+          if (section.text) personalityCopy(card, [section.text]);
         }
         root.append(cards);
       } else {

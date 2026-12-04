@@ -6,6 +6,7 @@ from tempfile import TemporaryDirectory
 import hashlib
 import unittest
 
+from cedar_backend.personality_reports import report_view
 from open_personality_tests import GAMES, build_engine, format_result, get_intro, get_questions, score_answers
 from open_personality_tests import fwti, ipip_big_five, kuma, lbti
 from scale_test_engine import JsonRpcError
@@ -56,6 +57,19 @@ class LbtiTest(unittest.TestCase):
             for src, dst, key in [(a, b, 'a_to_b'), (b, a, 'b_to_a')]:
                 expected = '天菜' if dst in lbti.TYPES[src]['match_high'] else '毒药' if dst in lbti.TYPES[src]['match_low'] else '原表未列出'
                 self.assertEqual(m[key], expected)
+            report = lbti.pair_report(m)
+            first, second = m['a_to_b'], m['b_to_a']
+            name_a, name_b = lbti.TYPES[a]['cn'], lbti.TYPES[b]['cn']
+            self.assertNotIn('score', m)
+            if first == second:
+                self.assertEqual(len(report.splitlines()), 1)
+                self.assertEqual(report.count(first), 1)
+                self.assertEqual(report.count(name_a), 1)
+                self.assertIn(name_b, report)
+                if first == '原表未列出':
+                    self.assertTrue(report.endswith('原表未列出这组配对。'))
+            else:
+                self.assertEqual(report.splitlines(), [f'{name_a}看{name_b} · {first}', f'{name_b}看{name_a} · {second}'])
         p = lbti.pair('SEAKING', 'WHITEMOON')
         self.assertEqual((p['a_to_b'], p['b_to_a']), ('天菜', '原表未列出'))
 
@@ -157,9 +171,25 @@ class KumaTest(unittest.TestCase):
         for a, b in product(kuma.TYPES, repeat=2):
             p = kuma.pair(a, b)
             self.assertEqual(p['score'], kuma.pair(b, a)['score'])
-            self.assertEqual(p['mutual'], b in kuma.TYPES[a]['compatibility'] and a in kuma.TYPES[b]['compatibility'])
             self.assertTrue(62 <= p['score'] <= 96)
             self.assertEqual(len(p['advice']), 3)
+            me, you = kuma.TYPES[a], kuma.TYPES[b]
+            hits = int(b in me['compatibility']) + int(a in you['compatibility'])
+            g1, g2 = (kuma.GROUPS.index(t['group']) for t in (me, you))
+            expected = min(96, 62 + (0, 16, 22)[hits] + (8 if g1 == g2 else kuma.AFFINITY[g1][g2]))
+            self.assertEqual((p['score'], p['direct'], p['mutual']), (expected, hits > 0, hits == 2))
+            self.assertEqual(p['level'], '格外合拍' if expected >= 88 else '相处相当舒服' if expected >= 78 else '慢慢培养默契')
+            lines = kuma.pair_report(p).splitlines()
+            self.assertEqual(len(lines), len(set(lines)))
+            for t in (me, you):
+                self.assertEqual(sum(t['loveStyle'] in line for line in lines), 1)
+            if a == b:
+                self.assertIn(f"两只{me['name']}", p['headline'])
+                self.assertEqual(len(p['watchPoints']), 1)
+            else:
+                self.assertEqual(len(p['watchPoints']), 2)
+                for t, note in zip((me, you), p['watchPoints']):
+                    self.assertIn(t['subtitle'], note)
             levels.add(p['level'])
         self.assertEqual(levels, {'格外合拍', '相处相当舒服', '慢慢培养默契'})
 
@@ -179,6 +209,37 @@ class BigFiveTest(unittest.TestCase):
             expected = dict.fromkeys(ipip_big_five.DIMENSIONS, 30)
             expected[q['dimension']] += -2 if i in self.REVERSED else 2
             self.assertEqual(score_answers('ipip_big_five', answers)['scores'], expected)
+
+    def test_raw_score_bands_in_web_and_mcp_reports(self):
+        game = 'ipip_big_five'
+        boundaries = (10, 17, 18, 25, 26, 33, 34, 41, 42, 50)
+        texts = {key: {} for key in ipip_big_five.DIMENSIONS}
+        for offset in range(len(boundaries)):
+            targets = {key: boundaries[(offset + i) % len(boundaries)] for i, key in enumerate(texts)}
+            answers = []
+            for i, question in enumerate(ipip_big_five.ITEMS):
+                base, extra = divmod(targets[question['dimension']], 10)
+                points = base + (i // 5 < extra)
+                answers.append(6 - points if question['id'] in self.REVERSED else points)
+            result = score_answers(game, answers)
+            self.assertEqual(result['scores'], targets)
+            traits = report_view(game, result)['traits']
+            mcp = format_result(game, result)
+            self.assertEqual(len(traits), 5)
+            for key, trait in zip(targets, traits):
+                name, definition = ipip_big_five.DIMENSIONS[key]
+                value, text = trait['value'], trait['explanation']
+                with self.subTest(key=key, value=value):
+                    self.assertEqual((trait['label'], value), (name, targets[key]))
+                    self.assertNotEqual(text, definition)
+                    self.assertIn(f'{name} · {value} 分。{text}', mcp)
+                    texts[key][value] = text
+
+        for key, by_score in texts.items():
+            with self.subTest(key=key):
+                for low, high in zip(boundaries[::2], boundaries[1::2]):
+                    self.assertEqual(by_score[low], by_score[high])
+        self.assertEqual(len({text for by_score in texts.values() for text in by_score.values()}), 25)
 
     def test_extremes_and_order_fingerprint(self):
         for pos, neg, score in ((1, 5, 10), (5, 1, 50), (3, 3, 30)):

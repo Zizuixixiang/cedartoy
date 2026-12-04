@@ -116,21 +116,26 @@ def score(questions, answers, retreat_count=0):
 
 
 def pair(a, b):
-    # Upstream gives narrative reasons only to the selected best and worst partners.
-    result = {'a': a, 'b': b, 'score': fwti_pair.evaluate(a, b, DATA)['score'], 'matches': []}
+    evaluation = fwti_pair.evaluate(a, b, DATA)
+    result = {'a': a, 'b': b, 'score': evaluation['score'], 'matches': []}
     for owner, other in ((a, b), (b, a)):
         for side, choice in fwti_pair.matches(owner, DATA).items():
             if choice['code'] == other:
                 result['matches'].append({'owner': owner, 'side': side, **choice})
+    result['analysis'] = fwti_pair.analysis(evaluation, result['matches'], DATA)
     return result
 
 
 def pair_report(p):
     lines = [f"{TYPES[p['a']]['name']} × {TYPES[p['b']]['name']} · 原型配对分 {p['score']:.2f}"]
-    for choice in p['matches']:
-        label = '最佳搭子' if choice['side'] == 'best' else '最糟搭子'
-        lines.extend([f"{TYPES[choice['owner']]['name']}的{label} · {TYPES[choice['code']]['name']}",
-                      choice['summary'], *choice['reasons']])
+    lines.append(p['analysis']['credit'])
+    for section in p['analysis']['sections']:
+        lines.append(section['title'])
+        if 'match_side' in section:
+            match = next(m for m in p['matches'] if m['side'] == section['match_side'])
+            lines.extend([section['label'], match['summary'], *match['reasons']])
+        if 'text' in section:
+            lines.append(section['text'])
     return '\n'.join(lines)
 
 

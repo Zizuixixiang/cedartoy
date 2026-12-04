@@ -212,6 +212,34 @@ class TwelveAffectionTests(unittest.TestCase):
         self.assertEqual(changed["primary"], a["primary"])
         self.assertNotEqual(compare(changed, b)["score"], d["score"])
 
+    def test_shared_and_directional_dimension_notes(self):
+        def answer_sheet(values):
+            values = iter(values)
+            answers = []
+            for q in BANK:
+                raw = next(values) if q["dimension"] == "E" else 3
+                answers.append(6 - raw if q["reverse"] else raw)
+            return score(answers)
+
+        middle = "在这一项靠近中间，可结合当时的情境来商量。"
+        low, high, practice = content.DIMENSION_COPY["E"]
+        # Same comment with different actual scores, including both inclusive boundaries.
+        for left, right, a, b, comments in [
+            ([4]*5, [4, 4, 4, 3, 3], .75, .65, ["双方　" + high]),
+            ([2]*5, [2, 2, 2, 3, 3], .25, .35, ["双方　" + low]),
+            ([3]*5, [3, 3, 3, 4, 4], .50, .60, ["双方　" + middle]),
+            ([2]*5, [4]*5, .25, .75, ["A　" + low, "B　" + high]),
+            ([4]*5, [3]*5, .75, .50, ["A　" + high, "B　" + middle]),
+        ]:
+            with self.subTest(a=a, b=b):
+                data = compare(answer_sheet(left), answer_sheet(right))
+                diff = data["dimension_differences"][0]
+                self.assertEqual((diff["code"], diff["a"], diff["b"]), ("E", a, b))
+                self.assertEqual(data["notes"][0]["paragraphs"], [*comments, practice])
+                report = scoring.format_compare(data)
+                self.assertIn(f"A {a:.2f} / B {b:.2f}", report)
+                self.assertIn("\n".join([*comments, practice]), report)
+
     def test_invalid_inputs(self):
         for bad in ([], [3]*59, [3]*61, "3"*60, None, {i: 3 for i in range(60)}):
             with self.assertRaises(ValueError):

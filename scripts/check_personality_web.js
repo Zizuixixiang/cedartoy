@@ -317,8 +317,9 @@ module.exports = async function checkPersonality({page, request, requests, until
           assert.equal(row.querySelector("p"), null);
         }
         const notes = [...element("resultStructured").querySelectorAll(".open-trait")];
-        assert.deepEqual(notes.map(n => n.querySelector("h4").textContent), rows.map(r => r.querySelector(".metric-bar-name").textContent));
-        assert.ok(notes.every(n => n.querySelector("p").textContent.length > 10));
+        const traits = Array.from(dom.window.eval("activeState.result_data.traits"));
+        assert.deepEqual(notes.map(n => n.querySelector("h4").textContent), traits.map(t => `${t.label} ${t.value}/50`));
+        assert.deepEqual(notes.map(n => n.querySelector("p").textContent), traits.map(t => t.explanation));
       }
       const completedCode = dom.window.eval("activeState.pair_code");
       if (completedCode && width === 430) {

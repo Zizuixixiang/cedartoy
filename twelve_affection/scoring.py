@@ -184,18 +184,18 @@ def _compare_dimensions(a, b):
 
 
 def _comparison_notes(diffs):
+    def comment(d, value):
+        if value >= .65 or value <= .35:
+            return DIMENSION_COPY[d][int(value >= .65)]
+        return "在这一项靠近中间，可结合当时的情境来商量。"
+
     if all(x["a"] == x["b"] == .5 for x in diffs):
         return [{"title": "从中点开始", "paragraphs": ["两份答卷十二项都落在中点。可以各举一个最近想被陪伴的时刻，先听听对方当时希望收到怎样的回应。"]}]
     notes = []
     for row in diffs[:2]:
         d = row["code"]
-        paragraphs = []
-        for side in ("a", "b"):
-            value = row[side]
-            if value >= .65 or value <= .35:
-                paragraphs.append(f"{side.upper()}　{DIMENSION_COPY[d][int(value >= .65)]}")
-            else:
-                paragraphs.append(f"{side.upper()}　在这一项靠近中间，可结合当时的情境来商量。")
+        a, b = comment(d, row["a"]), comment(d, row["b"])
+        paragraphs = [f"双方　{a}"] if a == b else [f"A　{a}", f"B　{b}"]
         paragraphs.append(row["practice"])
         notes.append({"title": f"怎样照顾两边的{row['name']}", "paragraphs": paragraphs})
     return notes

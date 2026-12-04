@@ -96,8 +96,5 @@ def report_view(game, d):
         sections.append(dict(title='你的特征', items=t['traits']))
     else:
         view.update(name='五维原分', caption='IPIP', tagline='每维 10 题 · 原分 10～50', headline='大五人格 · 五维原分')
-        view['traits'] = [
-            dict(label=name, value=d['scores'][k], explanation=explanation)
-            for k, (name, explanation) in ipip_big_five.DIMENSIONS.items()
-        ]
+        view['traits'] = ipip_big_five.interpret_traits(d['scores'])
     return view
