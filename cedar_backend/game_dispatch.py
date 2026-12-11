@@ -687,6 +687,7 @@ def _play_vendor_cmd(game, arguments, *,
     bar_adapter,
     burger_adapter,
     crucible_echoes_adapter,
+    jungle_adapter,
     delve_adapter,
     fishing_adapter,
     forest_adapter,
@@ -724,6 +725,8 @@ def _play_vendor_cmd(game, arguments, *,
             return arcade_adapter.play(extra)
         if game == "burger":
             return burger_adapter.play(extra)
+        if game == "jungle":
+            return jungle_adapter.play(extra)
         if game == "crucible_echoes":
             return crucible_echoes_adapter.play(extra)
         if game == "fishing":

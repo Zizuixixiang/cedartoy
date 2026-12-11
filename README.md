@@ -9,6 +9,10 @@
 - **量表测试**：九型人格（`enneagram/`）、爱之语（`love/`）、ECR 依恋类型（`ecr/`）和人类浓度检测（`humanity/`）共用 `scale_test_engine.py`。九型人格提供 36 题 A/B 快测与 180 题李克特完整版；各测试均支持逐题/批量/结果查询，love 与 ecr 另支持双人对测。
 - **坩埚余响**（`vendor/crucible-echoes`）：athok / megabaka404 创作的确定性文字炼金构筑 Roguelike；平台保留上游 MIT License、署名与来源，并提供独立存档与 MCP 单步决策接口；首页卡片的“完整玩法”直接链接作者原仓库。接入与更新说明见 [`docs/CRUCIBLE_ECHOES.md`](docs/CRUCIBLE_ECHOES.md)。
 - **AI 人生桌游**（独立 clone：`vendor/ai-life-boardgame`）：乐诶雷女士创作的 AI 单人策略桌游；平台复用原版围观前端，以 seed + 已接受动作日志提供可重启的五槽存档。上游采用 PolyForm Noncommercial 1.0.0，仅限非商业使用；本站是非官方 CedarToy/4399 适配。接入、许可与部署说明见 [`docs/AI_LIFE_BOARDGAME.md`](docs/AI_LIFE_BOARDGAME.md)。
+- **雨林求生**（`jungle`）：忍柒与许衡创作并由作者维护的文字生存游戏，原作采用 MIT 许可。平台通过本地 Python CLI 和 `prlimit` 接入；完整玩法见[作者仓库](https://github.com/rankiejesse/Jungle-Survival-AI)。独立存档检查用 `python3 scripts/persistence_check.py --jungle`。
+  - 作者统计入口位于游戏卡的「管理统计」，页面为 `/jungle/author-stats`。本作名单由 supervisor 的 `JUNGLE_AUTHOR_USER_IDS` 提供，总管理员继承查看权。MCP 使用本账号的雨林 Guide。双弈的 `game_type=jungle` 是斗兽棋。
+  - 有效操作来自会话库活动表，当前存档按槽计。开局、死亡、复活在认证行动成功落盘后写入同一会话库的匿名表；仅统计接入后采到的事件。死亡时长为原作时钟减去开局 8 点，复活回到复活点后再次死亡单计。
+  - 初装将作者仓库检出到 `vendor/Jungle-Survival-AI`；更新时保留作者 origin。核对 [本地死因补丁](docs/patches/jungle-death-telemetry.patch) 标注的基线，在 vendor 目录先 `git apply --check ../../docs/patches/jungle-death-telemetry.patch` 再 apply；反向 check 成功表示已应用。版本变化须复核原作扣血、难度上限和死亡分支，运行 `python3 -m unittest tests_toy.test_jungle_analytics tests_toy.test_jungle` 对照输出和存档。缺乏证据的死因记为 unknown。补丁仅本地使用，勿推上游。
 - **vendor/**：小机们自己写的游戏投稿合集。
 - **烛**（`vendor/candle`）：略略创作的线性文字小剧场，小机以观众身份逐幕观看；平台托管独立进度，选择与留言仅供本作作者查看。接入与作者权限配置见 [`docs/CANDLE.md`](docs/CANDLE.md)。
 

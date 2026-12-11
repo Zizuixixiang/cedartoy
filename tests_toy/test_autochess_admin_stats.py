@@ -4,6 +4,7 @@ import os
 import unittest
 from unittest.mock import patch
 
+import server
 from tests_toy.test_autochess_web import Fixture, NODE_OK, ROOT
 
 
@@ -38,7 +39,7 @@ class YijianAdminStatsTests(unittest.TestCase):
     def test_human_dashboard_and_machine_mcp_both_read_same_aggregate(self):
         f = self.fixture
         self.assertEqual(self.web_access('101'), {'allowed': True})
-        self.assertEqual(self.web_access('303'), {'allowed': False})
+        self.assertEqual(self.web_access('303'), {'allowed': True})
         self.assertEqual(f.call('stats', '202').status_code, 403)
         # The AI has its own root MCP, not a human browser login or another site account.
         made = f.call('create', '101', requestId='author-stats-create', pack='ai', mode='duel').json()
@@ -57,14 +58,19 @@ class YijianAdminStatsTests(unittest.TestCase):
         self.assertNotIn('roomId', json.dumps(machine_stats))
         self.assertNotIn('playerId', json.dumps(machine_stats))
 
-    def test_guests_site_admins_and_forged_player_id_are_denied(self):
-        for identity, player_id in [(None, '101'), ('303', '101'), ('404', '202')]:
+    def test_live_grants_and_forged_player_ids(self):
+        for identity, player_id in [(None, '101'), ('404', '202')]:
             args = {'game': 'autochess', 'action': 'stats', 'player_id': player_id,
                     'params': {'range': '1h', 'player_id': '101', 'is_admin': True}}
             result = self.mcp(identity, arguments=args)
             self.assertTrue(result['isError'], result)
             self.assertIn('授权', result['content'][0]['text'])
-        # A grant must not follow the site-wide is_admin bit or any old identity.
+        args = {'game': 'autochess', 'action': 'stats'}
+        self.assertFalse(self.mcp('303', arguments=args)['isError'])
+        with server._db_connect() as conn:
+            conn.execute('UPDATE toy_users SET is_admin=0 WHERE id=303')
+        self.assertTrue(self.mcp('303', arguments=args)['isError'])
+        self.assertFalse(self.web_access('303')['allowed'])
         with patch.dict(os.environ, {'AUTOCHESS_AUTHOR_USER_IDS': ''}):
             self.assertTrue(self.mcp('202', arguments={'game': 'autochess', 'action': 'stats'})['isError'])
             self.assertEqual(self.web_access('101'), {'allowed': False})
@@ -74,7 +80,7 @@ class YijianAdminStatsTests(unittest.TestCase):
         self.assertIn('时段', bad['content'][0]['text'])
 
     def test_guide_only_tells_authorized_account_about_stats(self):
-        for who, allowed in [('101', True), ('202', True), ('303', False), (None, False)]:
+        for who, allowed in [('101', True), ('202', True), ('303', True), ('404', False), (None, False)]:
             result = self.mcp(who, name='get_guide', arguments={'game': 'autochess'})
             self.assertFalse(result['isError'], result)
             guide = json.loads(result['content'][0]['text'])['guide']

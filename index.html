@@ -3747,8 +3747,8 @@
                     <span class="sr-only">（在新标签页打开）</span>
                   </a>
                   <div class="arcade-bank" data-bank-scope="screen"></div>
-                  <div class="modal-actions" data-autochess-stats-entry style="display:none">
-                    <button class="pixel-btn watch-btn secondary" data-autochess-stats type="button">管理统计</button>
+                  <div class="modal-actions" data-game-stats-entry style="display:none">
+                    <button class="pixel-btn watch-btn secondary" data-game-stats type="button">管理统计</button>
                   </div>
                   <div class="modal-actions" data-craft-author-entry style="display:none">
                     <button class="pixel-btn watch-btn secondary" data-craft-author type="button">查看已分享作品</button>
@@ -4297,8 +4297,8 @@
         <button class="pixel-btn watch-btn" id="drawerWatchButton" type="button" style="display:none">围观大屏 →</button>
         <button class="pixel-btn" id="drawerEnter" type="button">ENTER →</button>
       </div>
-      <div class="modal-actions" data-autochess-stats-entry style="display:none">
-        <button class="pixel-btn watch-btn secondary" data-autochess-stats type="button">管理统计</button>
+      <div class="modal-actions" data-game-stats-entry style="display:none">
+        <button class="pixel-btn watch-btn secondary" data-game-stats type="button">管理统计</button>
       </div>
       <div class="modal-actions" data-craft-author-entry style="display:none">
         <button class="pixel-btn watch-btn secondary" data-craft-author type="button">查看已分享作品</button>
@@ -4343,7 +4343,7 @@
     const TOKEN_KEY = "cedartoy_token";
     const SOUP_TOKEN_KEY = "turtle_soup_token";
 
-    const ICON_IDS = ["autochess", "puzzle_box","soup","ai_life","fishing","forest","bar","eco","ciyuwu","imitator_td","memoria","white_room","candle","arcade","burger","market","leek","delve","travel","workkk","garden_cat","duel","camping_plaza","crucible_echoes","moonlit","detroit","nowhere","shared_craft"];
+    const ICON_IDS = ["autochess", "puzzle_box","soup","ai_life","fishing","forest","bar","eco","ciyuwu","imitator_td","memoria","white_room","candle","arcade","burger","market","leek","delve","travel","workkk","garden_cat","duel","camping_plaza","crucible_echoes","jungle","moonlit","detroit","nowhere","shared_craft"];
     const ICON_VERSION = "20260805-a09077f";
 
     const games = [
@@ -5002,6 +5002,22 @@
         ctaLabel: "GitHub →",
         watchLabel: "进入营地 →",
         ranks: []
+      },
+      {
+        id: "jungle",
+        name: "雨林求生",
+        iconFile: "jungle.svg",
+        category: "mini",
+        mission: "MISSION: JUNGLE SURVIVAL",
+        location: "LOCATION: RAINFOREST",
+        glyph: "🌿", badge: "JUNGLE", level: "v0.37",
+        metricLabel: "存档数", metric: "--",
+        short: "野外生存 / 营地建造",
+        desc: "从雨林里的一处落脚点出发，寻找饮水和食物，处理伤口，用就地采集的材料建起营地。",
+        logs: ["策划与机制顾问：忍柒", "程序开发与试玩：许衡", "小红书：葡萄美酒夜光杯（11369380672）", "作者授权接入，原作由作者维护 · MIT License"],
+        stats: [], footerIcons: ["🌿", "💧", "⛺"], tags: ["生存", "建造", "MCP"],
+        url: "https://github.com/rankiejesse/Jungle-Survival-AI",
+        ctaLabel: "完整玩法 ↗", ranks: []
       },
       {
         id: "crucible_echoes",
@@ -6401,6 +6417,7 @@
       memoria: "Memoria Station",
       white_room: "白房间",
       candle: "烛",
+      jungle: "雨林求生",
       market: "买菜做饭",
       mbti: "MBTI",
       enneagram: "九型人格",
@@ -6428,6 +6445,7 @@
       imitator_td: "随机塔防当前进度。",
       memoria: "文字推理关卡进度。",
       white_room: "白房间互动叙事的模块、路线与结局进度。",
+      jungle: "雨林生存天数、难度与角色状态。",
       candle: "《烛》小剧场的观看进度。选择与留言仅供作者查看。",
       market: "买菜做饭长期存档。",
       mbti: "人格测试最近结果。",
@@ -6495,6 +6513,8 @@
       completed_at: "完成",
       last_active: "活跃",
       day: "天数",
+      difficulty: "难度",
+      dead: "已死亡",
       days: "天数",
       score: "评分",
       pond_score: "池塘",
@@ -6689,6 +6709,7 @@
         travel: ["dest", "day", "phase", "visited"],
         nowhere: ["place", "steps", "journeys", "postcards"],
         fishing: ["encyclopedia", "points"],
+        jungle: ["day", "difficulty", "dead", "error"],
         forest: ["current_line", "current_scene", "souvenirs", "daily_lines", "total_lines"],
         bar: ["version", "bar", "cash", "visit", "shift"],
       burger: ["coins", "reputation"],
@@ -7576,7 +7597,7 @@
       [$("enterButton"), guideEnter, drawerEnter].forEach((button) => {
         if (button) button.style.visibility = game.id === "candle" ? "hidden" : "";
       });
-      refreshAutochessStatsAccess();
+      refreshGameStatsAccess();
       refreshCandleFeedbackAccess();
       refreshCraftAuthorAccess();
       const watchLabel = game.maintenance ? "维护中" : (game.watchLabel || "围观大屏 →");
@@ -7697,52 +7718,57 @@
       } catch (error) { showToast(error.message); }
       finally { craftRoomBusy = false; }
     }
-    const autochessStats = {identity: "", allowed: false, access: null};
-    function renderAutochessStatsEntry() {
-      const visible = currentGame().id === "autochess" && autochessStats.allowed && autochessStats.identity === candleIdentity();
-      document.querySelectorAll("[data-autochess-stats-entry]").forEach(entry => { entry.style.display = visible ? "" : "none"; });
+    const gameStatsRoutes = {
+      autochess: {access: "/autochess/api/stats", body: {op: "access"}, page: "/autochess/#management"},
+      jungle: {access: "/jungle/author-stats/access", body: {}, page: "/jungle/author-stats"},
+    };
+    const gameStats = {game: "", identity: "", allowed: false, access: null};
+    function renderGameStatsEntry() {
+      const visible = currentGame().id === gameStats.game && gameStats.allowed && gameStats.identity === candleIdentity();
+      document.querySelectorAll("[data-game-stats-entry]").forEach(entry => { entry.style.display = visible ? "" : "none"; });
     }
-    function clearAutochessStats() {
-      autochessStats.access?.abort();
-      Object.assign(autochessStats, {identity: "", allowed: false, access: null});
-      renderAutochessStatsEntry();
+    function clearGameStats() {
+      gameStats.access?.abort();
+      Object.assign(gameStats, {game: "", identity: "", allowed: false, access: null});
+      renderGameStatsEntry();
     }
-    async function refreshAutochessStatsAccess(force = false) {
-      const identity = candleIdentity();
+    async function refreshGameStatsAccess(force = false) {
+      const game = currentGame().id, identity = candleIdentity();
       // Game previews, login refresh, and live metric refresh can all call this.
       // Do not abort a valid in-flight grant or hide an already granted entry.
       // Explicit entry clicks use force=true and always recheck server access.
-      if (!force && identity && currentGame().id === "autochess" &&
-          autochessStats.identity === identity && (autochessStats.access || autochessStats.allowed)) {
-        renderAutochessStatsEntry();
+      if (!force && identity && game === gameStats.game &&
+          gameStats.identity === identity && (gameStats.access || gameStats.allowed)) {
+        renderGameStatsEntry();
         return;
       }
-      clearAutochessStats();
-      if (!identity || currentGame().id !== "autochess") return;
-      autochessStats.identity = identity;
-      const controller = new AbortController(); autochessStats.access = controller;
+      clearGameStats();
+      if (!identity || !gameStatsRoutes[game]) return;
+      gameStats.game = game;
+      gameStats.identity = identity;
+      const controller = new AbortController(); gameStats.access = controller;
       try {
-        const response = await fetch("/autochess/api/stats", {method: "POST", headers: headers(true), cache: "no-store", signal: controller.signal, body: JSON.stringify({op: "access"})});
+        const response = await fetch(gameStatsRoutes[game].access, {method: "POST", headers: headers(true), cache: "no-store", signal: controller.signal, body: JSON.stringify(gameStatsRoutes[game].body)});
         const data = response.ok ? await response.json() : {};
-        if (controller.signal.aborted || autochessStats.access !== controller || identity !== candleIdentity() || currentGame().id !== "autochess") return;
-        autochessStats.allowed = data.allowed === true;
-        renderAutochessStatsEntry();
+        if (controller.signal.aborted || gameStats.access !== controller || identity !== candleIdentity() || currentGame().id !== game) return;
+        gameStats.allowed = data.allowed === true;
+        renderGameStatsEntry();
       } catch (_) {
         // No permission is assumed on failure. Selecting the game again retries access.
-        if (!controller.signal.aborted && identity === candleIdentity()) renderAutochessStatsEntry();
+        if (!controller.signal.aborted && identity === candleIdentity()) renderGameStatsEntry();
       } finally {
-        if (autochessStats.access === controller) autochessStats.access = null;
+        if (gameStats.access === controller) gameStats.access = null;
       }
     }
-    async function openAutochessStats() {
-      const identity = candleIdentity();
-      if (currentGame().id !== "autochess" || !autochessStats.allowed || autochessStats.identity !== identity) return;
-      await refreshAutochessStatsAccess(true);
-      if (currentGame().id === "autochess" && autochessStats.allowed && autochessStats.identity === identity && identity === candleIdentity()) {
-        window.location.href = "/autochess/#management";
+    async function openGameStats() {
+      const game = currentGame().id, identity = candleIdentity();
+      if (game !== gameStats.game || !gameStats.allowed || gameStats.identity !== identity) return;
+      await refreshGameStatsAccess(true);
+      if (currentGame().id === game && game === gameStats.game && gameStats.allowed && gameStats.identity === identity && identity === candleIdentity()) {
+        window.location.href = gameStatsRoutes[game].page;
       }
     }
-    document.querySelectorAll("[data-autochess-stats]").forEach(button => button.addEventListener("click", openAutochessStats));
+    document.querySelectorAll("[data-game-stats]").forEach(button => button.addEventListener("click", openGameStats));
 
     let craftAuthorIdentity = "", craftAuthorAllowed = false, craftAuthorPage = 1;
     let craftAuthorController = null, craftAuthorFocus = null;
@@ -10193,7 +10219,7 @@
         resetFavorites();
         renderGames();
         loadFavorites();
-        refreshAutochessStatsAccess();
+        refreshGameStatsAccess();
         refreshCraftAuthorAccess();
         refreshFeedbackUnread();
         updateFeedbackModeVisibility();
@@ -10205,6 +10231,8 @@
     });
 
     document.addEventListener("visibilitychange", () => {
+      if (document.hidden) clearGameStats();
+      else void refreshGameStatsAccess();
       if (!document.hidden && !favoritesBusy) loadFavorites();
       if (!document.hidden) refreshFeedbackUnread();
     });
@@ -10219,7 +10247,7 @@
     }
 
     function openModal(id) {
-      if (id === "loginModal") { clearAutochessStats(); clearCraftAuthor(); $("craftAuthorModal").classList.remove("show"); }
+      if (id === "loginModal") { clearGameStats(); clearCraftAuthor(); $("craftAuthorModal").classList.remove("show"); }
       if (id === "loginModal") resetLoginModal();
       if (id === "avatarModal") resetAvatarModal();
       if (id === "forgotPasswordModal") resetForgotPasswordModal();
@@ -10238,7 +10266,7 @@
     function closeModals() {
       if ($("feedbackModal").classList.contains("show") && feedbackBusy) return;
       craftRoomPending = false;
-      clearAutochessStats();
+      clearGameStats();
       const candleWasOpen = $("candleFeedbackModal").classList.contains("show");
       const craftWasOpen = $("craftAuthorModal").classList.contains("show");
       clearCraftAuthor();
@@ -10264,12 +10292,12 @@
       resetPasswordVisibility();
       if (candleWasOpen) candleFeedbackFocus?.focus();
       if (craftWasOpen) craftAuthorFocus?.focus();
-      if (currentGame().id === "autochess") void refreshAutochessStatsAccess();
+      if (gameStatsRoutes[currentGame().id]) void refreshGameStatsAccess();
     }
 
     function renderAuth() {
       // Invalidate even when loadMe exits early (logout / expired identity).
-      if (autochessStats.identity !== candleIdentity()) clearAutochessStats();
+      if (gameStats.identity !== candleIdentity()) clearGameStats();
       refreshFeedbackUnread();
       const area = $("authArea");
       if (!me) {

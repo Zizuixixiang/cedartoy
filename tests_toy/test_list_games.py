@@ -46,7 +46,7 @@ class ListGamesTests(unittest.TestCase):
                     + list(server.personality_tests.TITLES) + sorted(server.research_scales.MCP_GAMES),
             "游戏": (
                 "turtle_soup duel tarot ai_life detroit fishing bar forest moonlit eco "
-                "ciyuwu leek delve nowhere travel arcade burger crucible_echoes imitator_td "
+                "ciyuwu leek delve nowhere travel arcade burger crucible_echoes jungle imitator_td "
                 "puzzle_box memoria white_room candle shared_craft market workkk garden_cat camping_plaza autochess"
             ).split(),
         }
@@ -58,13 +58,13 @@ class ListGamesTests(unittest.TestCase):
                       for i in range(1, len(sections), 2)}
         self.assertEqual(list(categories), list(expected))
         self.assertEqual(categories, expected)
-        self.assertEqual(sum(map(len, categories.values())), 69)
+        self.assertEqual(sum(map(len, categories.values())), 70)
         with patch.object(server.autochess_adapter, "enabled", return_value=False):
             self.assertNotIn("autochess·", server._tool_list_games())
 
     def test_all_names_match_homepage_favorites_and_delivered_guides(self):
         names = self.homepage_names()
-        self.assertEqual(len(names), 70)
+        self.assertEqual(len(names), 71)
         with patch.object(server.autochess_adapter, "enabled", return_value=True):
             entries = self.entries(server._tool_list_games())
         ids = {game for game, _, _ in entries}
@@ -101,7 +101,7 @@ class ListGamesTests(unittest.TestCase):
         authors_before = copy.deepcopy(server.AUTHORS)
         catalog = server._tool_list_games()
         self.assertEqual(server.AUTHORS, authors_before)
-        self.assertLess(len(catalog), 1900)  # 69 entries; exact homepage titles take priority.
+        self.assertLess(len(catalog), 1900)  # 70 entries; exact homepage titles take priority.
         self.assertNotRegex(catalog, r"小红书|\d{8,}|racy1501|_Sssonnet0220|同作者")
         self.assertNotRegex(catalog, r"同档|围观|原版|3D UI|完整版|轻量版|\d+题|逐题|批量")
         for author in server.AUTHORS.values():

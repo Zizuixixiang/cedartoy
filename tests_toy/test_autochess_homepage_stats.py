@@ -114,6 +114,7 @@ class AutochessHomepageGrantTests(unittest.TestCase):
         self.addCleanup(self.stack.close)
         root = Path(self.stack.enter_context(tempfile.TemporaryDirectory()))
         self.stack.enter_context(patch.object(server, "TURTLE_DB_PATH", root / "accounts.db"))
+        self.stack.enter_context(patch.object(server, "SESSIONS_DB_PATH", root / "sessions.db"))
         self.stack.enter_context(patch.object(server, "TOY_SECRET", "homepage-grant-fixture"))
         self.stack.enter_context(patch.object(server, "_check_duel_web_request_rate_limit", return_value=True))
         self.stack.enter_context(patch.dict(os.environ, {"AUTOCHESS_AUTHOR_USER_IDS": "101,202"}))
@@ -134,8 +135,11 @@ class AutochessHomepageGrantTests(unittest.TestCase):
         handler.headers = {"Authorization": "Bearer " + self.tokens[who]} if who else {}
         return server.autochess_web.api(handler, server, body, "/autochess/api/stats")
 
-    def test_server_grant_does_not_follow_admin_binding_or_claimed_id(self):
+    def test_server_grant_uses_live_role_or_game_list(self):
         self.assertEqual(self.call("101", op="access"), {"allowed": True})
+        self.assertEqual(self.call("303", op="access"), {"allowed": True})
+        with server._db_connect() as conn:
+            conn.execute("UPDATE toy_users SET is_admin=0 WHERE id=303")
         for who in ("303", "404"):
             self.assertEqual(self.call(who, op="access", player_id="101", ai_id="202", is_admin=True), {"allowed": False})
             with self.assertRaises(server._McpError):
@@ -147,3 +151,29 @@ class AutochessHomepageGrantTests(unittest.TestCase):
             self.assertEqual(self.call("101", op="access"), {"allowed": False})
             with self.assertRaises(server._McpError):
                 self.call("101", range="1h")
+
+    def test_bootstrap_and_mcp_stats_recheck_role_before_satellite_read(self):
+        handler = object.__new__(server.CedarToyHandler)
+        handler.headers = {"Authorization": "Bearer " + self.tokens["303"]}
+        with patch.dict(os.environ, {"AUTOCHESS_ENABLED": "1", "CHESS_PLATFORM_SECRET": "a" * 64,
+                                    "AUTOCHESS_ORIGIN": "http://127.0.0.1:8791"}), \
+                patch.object(server.autochess_web, "request", return_value={}) as web, \
+                patch.object(server.autochess_adapter, "request", return_value={"range": "1h"}) as mcp, \
+                patch.object(server, "_auto_migrate_legacy_account_saves", side_effect=AssertionError):
+            args = {"game": "autochess", "action": "stats", "params": {"player_id": "101"}}
+            for allowed in (True, False):
+                result = server.autochess_web.api(handler, server, {}, "/autochess/api/bootstrap")
+                self.assertEqual(result["author_stats"], allowed)
+                if allowed:
+                    self.assertEqual(self.call("303", range="1h"), {})
+                    data = json.loads(server._tool_play(args, path_token=self.tokens["303"]))
+                    self.assertEqual(data, {"range": "1h"})
+                    with server._db_connect() as conn:
+                        conn.execute("UPDATE toy_users SET is_admin=0 WHERE id=303")
+                else:
+                    with self.assertRaises(server._McpError):
+                        self.call("303", range="1h")
+                    with self.assertRaises(server._McpError):
+                        server._tool_play(args, path_token=self.tokens["303"])
+            self.assertEqual(web.call_count, 3)
+            mcp.assert_called_once()

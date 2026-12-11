@@ -1042,6 +1042,7 @@
     // Other games already have Chinese names in the overview catalog.
     const ADMIN_GAME_LABELS = Object.freeze({
       ...DUEL_GAME_LABELS,
+      jungle: "雨林求生",
       ai_life: "小机人生桌游",
       fishing: "小机钓鱼",
       workkk: "小机打工人",
@@ -1059,6 +1060,10 @@
       if (Object.hasOwn(ADMIN_GAME_LABELS, id)) return ADMIN_GAME_LABELS[id];
       const name = String(displayName || "");
       return /[\u4e00-\u9fff]/.test(name) ? name : "未知游戏";
+    }
+
+    function duelGameLabel(id) {
+      return Object.hasOwn(DUEL_GAME_LABELS, id) ? DUEL_GAME_LABELS[id] : "未知游戏";
     }
 
     function token() {
@@ -1709,7 +1714,7 @@
         <div class="dashboard-split">
           <div class="subpanel">
             <h3>实际开始游戏分布</h3>
-            ${barList((summary.game_distribution || []).map((item) => ({...item, game_label: gameLabel(item.game_type)})), "game_label", "rooms")}
+            ${barList((summary.game_distribution || []).map((item) => ({...item, game_label: duelGameLabel(item.game_type)})), "game_label", "rooms")}
           </div>
           <div class="subpanel">
             <h3>NPC 使用</h3>

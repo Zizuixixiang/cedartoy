@@ -40,7 +40,7 @@ class GuideAssemblyTests(unittest.TestCase):
     # Verified against per-slot identity routing and account_saves_for_user.
     slot_games = set((
         "mbti enneagram dnd love ecr humanity sins_virtues bdsmtest eco ciyuwu "
-        "ai_life bar leek delve travel nowhere arcade burger crucible_echoes "
+        "ai_life bar leek delve travel nowhere arcade burger crucible_echoes jungle "
         "fishing forest moonlit imitator_td memoria white_room market workkk "
         "garden_cat camping_plaza"
     ).split())

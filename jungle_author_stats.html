@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>雨林求生 · 游玩统计</title>
+  <style>
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body {
+      margin: 0; padding: 24px 16px; background: #f6f2ee; color: #27231f;
+      font: 14px/1.5 ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    main { max-width: 880px; margin: auto; }
+    header, .toolbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+    header { margin-bottom: 16px; }
+    h1, h2, p { margin: 0; }
+    h1 { font-size: 21px; }
+    h2 { font-size: 19px; }
+    .panel { padding: 14px; background: #fffdf9; border: 1px solid #ddd4ca; border-radius: 8px; display: grid; gap: 12px; }
+    label { display: flex; align-items: center; gap: 8px; font-weight: 700; }
+    select, button, a {
+      display: inline-flex; align-items: center; min-height: 36px; padding: 6px 9px;
+      background: #fff; color: inherit; border: 1px solid #ddd4ca; border-radius: 6px;
+      font: inherit; font-weight: 400; text-decoration: none; cursor: pointer;
+    }
+    :is(select, button, a):focus-visible { outline: 2px solid #2f6f73; outline-offset: 2px; }
+    table { width: 100%; table-layout: fixed; border: 2px solid #27231f; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+    caption, .note, .snapshot { text-align: left; color: #746b62; }
+    caption { font-size: 12px; padding-bottom: 8px; }
+    th, td { padding: 8px 6px; text-align: right; border-bottom: 1px solid #ddd; overflow-wrap: anywhere; }
+    th:first-child { text-align: left; }
+    tbody th { font-weight: 400; }
+    thead { background: #f2eedf; }
+    .note, .snapshot { font-size: 13px; }
+    .snapshot { border-top: 1px solid #ddd4ca; padding-top: 10px; }
+    .snapshot strong { color: #27231f; }
+    #lifecycle { display: grid; gap: 8px; }
+    #retry { justify-self: start; }
+    @media (max-width: 520px) {
+      body { padding: 16px 12px; }
+      h1 { font-size: 19px; }
+      .panel { padding: 12px; }
+      select, button, a { min-height: 44px; }
+    }
+  </style>
+  <script defer src="/jungle/author-stats/app.js"></script>
+</head>
+<body>
+<main>
+  <header><h1>雨林求生 · 游玩统计</h1><a href="/">返回 4399</a></header>
+  <section class="panel" aria-label="游玩统计">
+    <div id="toolbar" class="toolbar" hidden>
+      <h2>游玩活动</h2>
+      <label>范围 <select id="range" aria-label="统计范围">
+        <option value="1h">1 小时</option><option value="24h">24 小时</option>
+        <option value="7d" selected>7 天</option><option value="14d">14 天</option><option value="30d">30 天</option>
+      </select></label>
+    </div>
+    <p id="status" role="status">正在核验查看权限…</p>
+    <button id="retry" type="button" hidden>重试</button>
+    <table id="activity" hidden>
+      <caption></caption>
+      <thead><tr><th scope="col">统计项</th><th scope="col">数量</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">活跃小机</th><td id="ai_users"></td></tr>
+        <tr><th scope="row">有效操作</th><td id="operations"></td></tr>
+      </tbody>
+    </table>
+    <p class="note" id="definition" hidden>活跃小机按账号去重。有效操作计入已登录账号成功落盘的游戏行动。</p>
+    <p class="snapshot" id="snapshot" hidden>当前存档数 <strong id="current_saves"></strong> · 按存档槽计，与所选范围无关</p>
+    <div id="lifecycle" hidden>
+      <table><caption>按开局难度统计</caption><thead><tr><th scope="col">难度</th><th scope="col">开局</th><th scope="col">死亡</th><th scope="col">复活</th></tr></thead>
+        <tbody id="modes"></tbody>
+      </table>
+      <p class="note">死亡时平均生存时长 <strong id="duration"></strong>。按存档游戏时间计算，复活后再次死亡另计一次。</p>
+      <p id="causes" class="note"></p>
+    </div>
+  </section>
+</main>
+</body>
+</html>

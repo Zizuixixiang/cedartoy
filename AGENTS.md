@@ -17,6 +17,7 @@
 - supervisor 必须指定配置：`supervisorctl -c /etc/supervisor/supervisord.conf status cedartoy`；主服务代码或其已导入 adapter 修改后，部署用同命令的 `restart cedartoy`。独立服务改动重启对应进程；cron 脚本修改无需重启主服务。进程归属见 [运维手册](docs/OPERATIONS.md#服务与日志)，双弈链路/回滚见 [网关文档](docs/DUEL_ASYNC_GATEWAY.md)。
 - 主服务日志：`/var/log/cedartoy.out.log`、`/var/log/cedartoy.err.log`；根 `server.log` 是历史文件，不能用于当前排障。
 - 备份/恢复必须使用 SQLite 一致性快照；入口 `scripts/backup_cedartoy.sh`，说明见 [备份手册](docs/BACKUP.md)。仓库 `deploy/cron.d/cedartoy-backup` 是旧直接 tar 模板，不可当作现行部署入口。
+- 独立游戏管理统计的 Web 权限探测、页面数据、MCP 读取和专属 Guide 均须调用服务端共享鉴权 `server._can_view_game_stats`。只传本次凭据认证得到的账号 ID；账号库当前 `is_admin=1` 继承各游戏聚合统计，其余账号仅凭本游戏独立数字 ID 名单查看。网页限人类，AI 经本账号 MCP 读取。此权限不用于私密内容、存档读取、代玩或全站管理。
 - 管理员看板只返回聚合，不提供逐房明细或私密内容；口径、范围与只读 smoke 见 [看板文档](docs/ADMIN_DASHBOARD.md)。
 
 ## 新游戏与 Git 边界

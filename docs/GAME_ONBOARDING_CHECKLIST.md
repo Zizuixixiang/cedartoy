@@ -34,6 +34,10 @@
 - [ ] **9. 合入前把新游戏加进 `scripts/persistence_check.py` 的 GAMES 配置表，并实际跑通 `python3 scripts/persistence_check.py` 全绿。**
   为什么：以上每一条昨晚都在"看起来能玩"的游戏里实际出过问题——单进程手测发现不了跨进程丢失。回归脚本用三步双进程测试（new → 独立进程改状态 → 独立进程验证保留）+ 存档文件 JSON 可解析检查，把这类问题挡在合入前。配置表只需声明改状态指令、查询指令和断言关键词。
 
+## 游戏作者统计
+
+独立统计入口统一使用 `server._can_view_game_stats(game, authenticated_id)`。登记本作的数字账号 ID 名单环境变量，由服务端读取当前账号角色。总管理员继承所有已接入游戏的只读聚合权限。网页限认证人类，MCP 只向本作获授权的账号在 Guide 中提示统计动作。验收应包括撤销角色或名单后用原凭据再次访问，以及作者跨游戏拒绝。
+
 ## 测试纪律
 
 - 生产库就是线上真实玩家数据（`data/sessions.db`、`turtle_soup.db`、`data/vendor_saves/`）。手工测试一律用一次性 `guest:<用途>` 身份，测完删干净并核实残留为 0；`persistence_check.py` 固定使用 `guest:regcheck` 并自动清理。

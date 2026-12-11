@@ -224,6 +224,8 @@ def _directory_vendor_save_exists(game, save_dir, *,
 ):
     if not save_dir.is_dir():
         return False
+    if game == "jungle":
+        return (save_dir / "save.json").is_file()
     if game == "nowhere":
         return (save_dir / nowhere_storage.SAVE_NAME).is_file()
     if game == "ai_life":
@@ -622,7 +624,7 @@ def _migrate_player_saves(old_player_id, user_id, slot, *,
                         old_dir.rename(target_dir)
                     moved_directories.append((old_dir, target_dir))
                 if f"vendor:{game}" in plan["found"]:
-                    migrated.append(f"vendor_saves/{game}")
+                    migrated.append(game if game == "jungle" else f"vendor_saves/{game}")
             if SESSIONS_DB_PATH.exists():
                 sessions_conn = _sessions_db_connect()
                 stack.callback(sessions_conn.close)
@@ -819,6 +821,8 @@ def _auto_migrate_legacy_username_saves(user, username, *,
             )
 
     for game in DIRECTORY_VENDOR_GAMES:
+        if game == "jungle":
+            continue  # This game has never used usernames as save identities.
         old_dir = VENDOR_SAVE_ROOT / game / username
         target_dir = VENDOR_SAVE_ROOT / game / target_player_id
         with save_directory_locks(old_dir, target_dir):
@@ -1028,7 +1032,8 @@ def _delete_vendor_save_dir(game, player_id, *,
         if not save_dir.is_dir():
             return None
         shutil.rmtree(save_dir)
-    return {"target": f"vendor_saves/{game}/{player_id}", "rows": 1}
+    target = game if game == "jungle" else f"vendor_saves/{game}/{player_id}"
+    return {"target": target, "rows": 1}
 
 
 def _workkk_save_summary(player_id, *,
@@ -1182,6 +1187,7 @@ def _account_saves_for_user(user, *, migrate_legacy,
     bar_adapter,
     burger_adapter,
     crucible_echoes_adapter,
+    jungle_adapter,
     delve_adapter,
     detroit_adapter,
     fishing_adapter,
@@ -1281,6 +1287,7 @@ def _account_saves_for_user(user, *, migrate_legacy,
         "arcade": arcade_adapter.save_summary,
         "burger": burger_adapter.save_summary,
         "crucible_echoes": crucible_echoes_adapter.save_summary,
+        "jungle": jungle_adapter.save_summary,
         "fishing": fishing_adapter.save_summary,
         "forest": forest_adapter.save_summary,
         "moonlit": moonlit_adapter.save_summary,
@@ -1297,6 +1304,8 @@ def _account_saves_for_user(user, *, migrate_legacy,
     for game, summarize in vendor_summaries.items():
         game_candidates = _account_slot_player_ids(user, game=game) if game == "detroit" else candidate_pairs
         for candidate, slot in game_candidates:
+            if game == "jungle" and candidate.partition(":")[0] != str(uid):
+                continue  # A numeric legacy username could name another account.
             try:
                 summary = summarize(candidate)
             except VendorCmdError:

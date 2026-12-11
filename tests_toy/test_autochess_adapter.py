@@ -2,6 +2,8 @@
 import io
 import json
 import os
+from pathlib import Path
+import tempfile
 import unittest
 from contextlib import ExitStack
 from unittest.mock import Mock, patch
@@ -65,6 +67,8 @@ class AutochessBoundaryTests(unittest.TestCase):
 
     def test_root_canonical_account_slots_and_guest_namespaces(self):
         with ExitStack() as stack:
+            root = Path(stack.enter_context(tempfile.TemporaryDirectory()))
+            stack.enter_context(patch.object(server, "VENDOR_SAVE_ROOT", root))
             stack.enter_context(patch.object(server.sqlite3, 'connect', side_effect=AssertionError('unexpected database access')))
             stack.enter_context(patch.object(server.autochess_web.economy, 'context', return_value=None))
             stack.enter_context(patch.object(server, '_current_account', return_value={'id':42,'username':'machine','is_ai':1}))

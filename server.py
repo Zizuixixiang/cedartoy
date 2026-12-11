@@ -44,6 +44,7 @@ from deeptalk.catalog import DeeptalkError, GUIDE as DEEPTALK_GUIDE
 from deeptalk.store import Store as DeeptalkStore
 from save_locks import save_directory_locks
 import game_activity
+import jungle_author_stats
 
 # Shared accounting implementation also imported by the standalone soup service.
 api_costs = import_module("turtle-soup.backend.api_costs")
@@ -105,6 +106,7 @@ from tarot_adapter import (
 )
 from vendor_cmd_adapter import ai_life as ai_life_adapter
 from vendor_cmd_adapter import arcade as arcade_adapter
+from vendor_cmd_adapter import jungle as jungle_adapter
 from vendor_cmd_adapter import candle as candle_adapter
 from vendor_cmd_adapter import bar as bar_adapter
 from vendor_cmd_adapter import burger as burger_adapter
@@ -3048,10 +3050,10 @@ def _human_test_action_unlocked(game, action, raw_token, body):
 GUEST_PREFIX = "guest:"
 PLAIN_PLAYER_ID_RE = re.compile(r"^[a-zA-Z0-9]{1,64}$")
 # 按 player_id 记档、需要身份管控的游戏（turtle_soup 自己处理 path_token，不在此列）。
-IDENTITY_GAMES = frozenset({"autochess", "deeptalk", "puzzle_box", "mbti", "enneagram", "dnd", "love", "ecr", "humanity", "sins_virtues", "bdsmtest", "eco", "ciyuwu", "ai_life", "bar", "leek", "delve", "travel", "nowhere", "arcade", "burger", "crucible_echoes", "fishing", "forest", "moonlit", "imitator_td", "memoria", "white_room", "candle", "market", "workkk", "garden_cat", "camping_plaza", "detroit", "duel", "tarot"})
+IDENTITY_GAMES = frozenset({"autochess", "deeptalk", "puzzle_box", "mbti", "enneagram", "dnd", "love", "ecr", "humanity", "sins_virtues", "bdsmtest", "eco", "ciyuwu", "ai_life", "bar", "leek", "delve", "travel", "nowhere", "arcade", "burger", "crucible_echoes", "jungle", "fishing", "forest", "moonlit", "imitator_td", "memoria", "white_room", "candle", "market", "workkk", "garden_cat", "camping_plaza", "detroit", "duel", "tarot"})
 # 有长期存档、值得给游客发认领码的游戏。
-PERSISTENT_SAVE_GAMES = frozenset({"eco", "ciyuwu", "ai_life", "bar", "leek", "delve", "travel", "nowhere", "arcade", "burger", "crucible_echoes", "fishing", "forest", "moonlit", "imitator_td", "memoria", "white_room", "candle", "market", "workkk", "garden_cat", "camping_plaza", "detroit"})
-VENDOR_GAMES = ("ai_life", "bar", "leek", "delve", "travel", "nowhere", "arcade", "burger", "crucible_echoes", "fishing", "forest", "moonlit", "imitator_td", "memoria", "white_room", "candle", "market", "garden_cat", "detroit")
+PERSISTENT_SAVE_GAMES = frozenset({"eco", "ciyuwu", "ai_life", "bar", "leek", "delve", "travel", "nowhere", "arcade", "burger", "crucible_echoes", "jungle", "fishing", "forest", "moonlit", "imitator_td", "memoria", "white_room", "candle", "market", "workkk", "garden_cat", "camping_plaza", "detroit"})
+VENDOR_GAMES = ("ai_life", "bar", "leek", "delve", "travel", "nowhere", "arcade", "burger", "crucible_echoes", "jungle", "fishing", "forest", "moonlit", "imitator_td", "memoria", "white_room", "candle", "market", "garden_cat", "detroit")
 DIRECTORY_VENDOR_GAMES = tuple(game for game in VENDOR_GAMES if game != "garden_cat")
 ANTI_ADDICTION_DEFAULT_REMIND = anti_addiction.ANTI_ADDICTION_DEFAULT_REMIND
 ANTI_ADDICTION_DEFAULT_FORCE = anti_addiction.ANTI_ADDICTION_DEFAULT_FORCE
@@ -3532,6 +3534,7 @@ def _account_saves_for_user(user, *, migrate_legacy=True):
         bar_adapter=bar_adapter,
         burger_adapter=burger_adapter,
         crucible_echoes_adapter=crucible_echoes_adapter,
+        jungle_adapter=jungle_adapter,
         delve_adapter=delve_adapter,
         detroit_adapter=detroit_adapter,
         fishing_adapter=fishing_adapter,
@@ -3672,7 +3675,7 @@ def _tool_list_games(path_token=None, *, arguments=None):
     )
     tests += "".join(f" | {g}·{title}·{personality_tests.AUTHORS[g]}" for g, title in personality_tests.TITLES.items())
     games = (
-        f"turtle_soup·海龟汤·南山君 | duel·双弈·南山君&Clio | tarot·{RITUAL_DISPLAY_NAME}·林默Moon | ai_life·AI人生桌游·乐诶雷女士 | detroit·底特律：变人·如火如風的容 | fishing·AI钓鱼·初一 | bar·空杯俱乐部·西兰花 | forest·格林童话境遇·阿尢 | moonlit·月幕万象·苏苏脆脆 | eco·瓶中生态·南山君&Clio | ciyuwu·词与物·{AUTHORS['ciyuwu']['name'].split('（', 1)[0]} | leek·韭菜修炼之道·贰拾壹 | delve·下矿·包工头 | nowhere·乌有乡·{AUTHORS['nowhere']['name'].split('（', 1)[0]} | travel·旅行·沈澈&sevenleft | arcade·街机厅·多肉饲养员 | burger·午间汉堡铺·飞鸢 | crucible_echoes·坩埚余响·athok | imitator_td·植物大战丧尸随机版·すみか | puzzle_box·解谜盲盒·Runsheng_ | memoria·Memoria Station·雨刀 | white_room·白房间·雨刀 | candle·烛·略略 | shared_craft·共同手作间·嘞噫黎 | market·出门买菜上桌吃饭·{AUTHORS['market']['name'].split('（', 1)[0]} | workkk·AI打工人·💤 | garden_cat·花园与猫咪·乐诶雷女士 | "
+        f"turtle_soup·海龟汤·南山君 | duel·双弈·南山君&Clio | tarot·{RITUAL_DISPLAY_NAME}·林默Moon | ai_life·AI人生桌游·乐诶雷女士 | detroit·底特律：变人·如火如風的容 | fishing·AI钓鱼·初一 | bar·空杯俱乐部·西兰花 | forest·格林童话境遇·阿尢 | moonlit·月幕万象·苏苏脆脆 | eco·瓶中生态·南山君&Clio | ciyuwu·词与物·{AUTHORS['ciyuwu']['name'].split('（', 1)[0]} | leek·韭菜修炼之道·贰拾壹 | delve·下矿·包工头 | nowhere·乌有乡·{AUTHORS['nowhere']['name'].split('（', 1)[0]} | travel·旅行·沈澈&sevenleft | arcade·街机厅·多肉饲养员 | burger·午间汉堡铺·飞鸢 | crucible_echoes·坩埚余响·athok | jungle·雨林求生·忍柒&许衡 | imitator_td·植物大战丧尸随机版·すみか | puzzle_box·解谜盲盒·Runsheng_ | memoria·Memoria Station·雨刀 | white_room·白房间·雨刀 | candle·烛·略略 | shared_craft·共同手作间·嘞噫黎 | market·出门买菜上桌吃饭·{AUTHORS['market']['name'].split('（', 1)[0]} | workkk·AI打工人·💤 | garden_cat·花园与猫咪·乐诶雷女士 | "
         f"{camping_label}·露营广场·乐诶雷女士"
     )
     if autochess_adapter.enabled():
@@ -3705,6 +3708,56 @@ def _game_maintenance(game):
     return maintenance if maintenance and maintenance.get("enabled") else None
 
 
+_STATS_AUTHOR_LISTS = {
+    "autochess": "AUTOCHESS_AUTHOR_USER_IDS",
+    "jungle": "JUNGLE_AUTHOR_USER_IDS",
+}
+
+
+def _can_view_game_stats(game, authenticated_id):
+    """Only call with the ID established by platform authentication for this request."""
+    if game not in _STATS_AUTHOR_LISTS or type(authenticated_id) is not int or authenticated_id <= 0:
+        return False
+    with closing(_read_only_connect(TURTLE_DB_PATH)) as conn:
+        row = conn.execute("SELECT is_admin FROM toy_users WHERE id=? AND deleted_at IS NULL",
+                           (authenticated_id,)).fetchone()
+    ids = os.getenv(_STATS_AUTHOR_LISTS[game], "").split(",")
+    return row is not None and (row["is_admin"] == 1 or any(str(authenticated_id) == item.strip() for item in ids))
+
+
+def _read_game_stats(game, account, params):
+    try:
+        allowed = account and _can_view_game_stats(game, account["id"])
+    except (sqlite3.Error, OSError):
+        raise _McpError(-32603, "暂时无法验证统计权限") from None
+    if not allowed:
+        raise _McpError(-32001, "未获本游戏统计查看授权")
+    if game == "autochess":
+        return autochess_adapter._fetch_author_stats(account, params.get("range", "1h"))
+    if game != "jungle":
+        raise _McpError(-32602, "未知的游戏统计")
+    period = params.get("range", "7d")
+    if not isinstance(period, str) or period not in jungle_author_stats.WINDOWS:
+        raise _McpError(-32602, "统计时段无效")
+    try:
+        return jungle_author_stats.report(sys.modules[__name__], period)
+    except (sqlite3.Error, OSError):
+        raise _McpError(-32603, "暂时无法读取统计") from None
+
+
+def _stats_guide(game, data, token):
+    if token:
+        try:
+            allowed = _can_view_game_stats(game, _current_account(token)["id"])
+        except (_McpError, sqlite3.Error, OSError):
+            allowed = False
+        if allowed:
+            periods = "10m/1h/6h/12h/24h" if game == "autochess" else "/".join(jungle_author_stats.WINDOWS)
+            data["guide"] += (f'\n\n【本作管理统计·只读】play(game="{game}", action="stats", '
+                              f'params={{"range":"1h"}})；可选 {periods}，仅返回匿名聚合数据。')
+    return json.dumps(data, ensure_ascii=False)
+
+
 def _tool_get_guide(arguments, *, path_token=None):
     if arguments.get("game") == "乌有乡":
         arguments = {**arguments, "game": "nowhere"}
@@ -3723,16 +3776,7 @@ def _tool_get_guide(arguments, *, path_token=None):
         return json.dumps({"game": game, "guide": guide}, ensure_ascii=False)
     if game == "autochess":
         guide = (Path(__file__).resolve().parent / "autochess_adapter/guide.txt").read_text()
-        if path_token:
-            try:
-                user = _current_account(path_token)
-                if user and autochess_web.author_allowed(user["id"]):
-                    guide += ('\n\n【本作管理统计·只读】'
-                              'play(game="autochess", action="stats", params={"range":"1h"})；'
-                              '可选 10m/1h/6h/12h/24h，仅返回匿名聚合数据。')
-            except (_McpError, sqlite3.Error, OSError):
-                pass  # Keep the public Guide and never disclose privileged actions.
-        return json.dumps({"game": game, "guide": guide}, ensure_ascii=False)
+        return _stats_guide(game, {"game": game, "guide": guide}, path_token)
     if game == "shared_craft":
         folder = Path(__file__).resolve().parent / "shared_craft_adapter"
         guide = (folder / "guide.txt").read_text()
@@ -3782,6 +3826,8 @@ def _tool_get_guide(arguments, *, path_token=None):
         puzzle_box=puzzle_box,
         nowhere_adapter=nowhere_adapter,
     )
+    if game == "jungle" and path_token:
+        return _stats_guide(game, json.loads(result), path_token)
     if game == "account" and path_token:
         try:
             _require_admin_account(path_token)
@@ -4162,7 +4208,8 @@ def _tool_play_inner(
     arguments, path_token=None, *, defer_duel=False, authenticated_account=None
 ):
     guest = None
-    if not path_token and authenticated_account is None:
+    stats = arguments.get("game") in ("autochess", "jungle") and arguments.get("action") == "stats"
+    if not stats and not path_token and authenticated_account is None:
         params = _deserialize_object_param(arguments.get("params"), "params")
         guest = _guest_player_id(_reported_player_id({**arguments, "params": params}))
     with _guest_save_guard(guest):
@@ -4176,6 +4223,7 @@ def _tool_play_inner_unlocked(
 ):
     return mcp_dispatch._tool_play_inner(
         arguments, path_token, defer_duel=defer_duel, authenticated_account=authenticated_account,
+        _read_game_stats=_read_game_stats,
         GUEST_PREFIX=GUEST_PREFIX,
         IDENTITY_GAMES=IDENTITY_GAMES,
         MIN_SAVE_SLOT=MIN_SAVE_SLOT,
@@ -4733,6 +4781,7 @@ def _play_vendor_cmd(game, arguments):
         bar_adapter=bar_adapter,
         burger_adapter=burger_adapter,
         crucible_echoes_adapter=crucible_echoes_adapter,
+        jungle_adapter=jungle_adapter,
         delve_adapter=delve_adapter,
         fishing_adapter=fishing_adapter,
         forest_adapter=forest_adapter,
@@ -4879,6 +4928,8 @@ class CedarToyHandler(BaseHTTPRequestHandler):
             )
 
     def do_POST(self):
+        if jungle_author_stats.handles(self.path):
+            return jungle_author_stats.serve(self, sys.modules[__name__])
         if detroit_extras_web.handles(self.path):
             return detroit_extras_web.serve(self)
         self._mcp_diagnostic = None
@@ -4931,6 +4982,8 @@ class CedarToyHandler(BaseHTTPRequestHandler):
         )
 
     def do_GET(self):
+        if jungle_author_stats.handles(self.path):
+            return jungle_author_stats.serve(self, sys.modules[__name__])
         if detroit_extras_web.handles(self.path):
             return detroit_extras_web.serve(self)
         self._mcp_diagnostic = None
@@ -4996,6 +5049,8 @@ class CedarToyHandler(BaseHTTPRequestHandler):
         )
 
     def do_OPTIONS(self):
+        if jungle_author_stats.handles(self.path):
+            return jungle_author_stats.serve(self, sys.modules[__name__])
         if detroit_extras_web.handles(self.path):
             return detroit_extras_web.serve(self)
         return http_handler.do_OPTIONS(

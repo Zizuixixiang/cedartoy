@@ -38,6 +38,7 @@ class Fixture:
             raise RuntimeError("Set AUTOCHESS_TEST_NODE to Node >=22.13")
         self.temp=self.stack.enter_context(tempfile.TemporaryDirectory(prefix='cedar-autochess-test-'))
         self.base=Path(self.temp)
+        self.stack.enter_context(patch.object(server,'VENDOR_SAVE_ROOT',self.base/'saves'))
         self.stack.enter_context(patch.object(server,'TOY_SECRET',secrets.token_hex(32)))
         self.stack.enter_context(patch.object(server,'TURTLE_DB_PATH',self.base/'accounts.db'))
         self.stack.enter_context(patch.object(server,'SESSIONS_DB_PATH',self.base/'sessions.db'))
@@ -118,7 +119,7 @@ class WebIntegration(unittest.TestCase):
         self.assertEqual(f.call('state',slot=2,ai_id='202',roomId=made['roomId']).status_code,403)
         stats=f.call('stats').json();self.assertEqual(set(stats),{'range','generated_at','active_humans','active_machines','created','started','finished'})
         self.assertEqual(stats['created'],1);self.assertEqual(stats['started'],1)
-        self.assertEqual(f.call('stats','303').status_code,403) # site admin is not author
+        self.assertEqual(f.call('stats','303').status_code,200)
         with patch.dict(os.environ,{'AUTOCHESS_AUTHOR_USER_IDS':''}):
             self.assertEqual(f.call('stats').status_code,403)
         for path in ['/autochess/room','/autochess/account','/autochess/mcp','/autochess/api/account','/autochess/static/%2e%2e/package.json']:
@@ -207,7 +208,7 @@ class WebIntegration(unittest.TestCase):
         self.assertEqual(denied.status_code,403)
         with server._db_connect() as conn:self.assertEqual(conn.execute('SELECT is_admin FROM toy_users WHERE id=101').fetchone()[0],0)
         self.assertEqual(f.call('stats',view='breakdown',range='10m').status_code,400)
-        self.assertEqual(f.call('stats','303',view='breakdown',range='all').status_code,403)
+        self.assertEqual(f.call('stats','303',view='breakdown',range='all').status_code,200)
         self.assertEqual(f.call('stats','202',view='breakdown',range='all').status_code,403)
         self.assertEqual(f.http.post(f.origin+'/autochess/api/stats',json={'view':'breakdown','range':'all'}).status_code,403)
         # Legacy short-form summary for authorized machine clients remains stable.
@@ -228,7 +229,7 @@ class WebIntegration(unittest.TestCase):
             response = access('101')
             self.assertEqual(response.json(), {'allowed': True})
             self.assertEqual(response.headers['cache-control'], 'no-store')
-            self.assertEqual(access('303').json(), {'allowed': False})  # even site admin
+            self.assertEqual(access('303').json(), {'allowed': True})
         for period in ('10m', '1h', '6h', '12h', '24h'):
             data = f.call('stats', range=period).json()
             self.assertEqual(data['range'], period)
@@ -238,7 +239,7 @@ class WebIntegration(unittest.TestCase):
         with patch.dict(os.environ, {'AUTOCHESS_AUTHOR_USER_IDS': ''}):
             self.assertEqual(access('101').json(), {'allowed': False})
             self.assertEqual(f.call('stats').status_code, 403)
-            self.assertEqual(f.call('stats', '303').status_code, 403)
+            self.assertEqual(f.call('stats', '303').status_code, 200)
         self.assertEqual(f.http.get(f.origin + '/autochess/api/stats?op=access').status_code, 404)
 
     def test_economy_identity_slots_binding_and_root_mcp(self):

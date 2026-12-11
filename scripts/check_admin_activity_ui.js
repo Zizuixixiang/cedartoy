@@ -109,6 +109,7 @@ const dom = new JSDOM(html, {
   assert.equal(JSON.stringify(games), gamesSnapshot, "overview input must remain unchanged");
   const translatedGames = [
     ["uno", "UNO", "优诺牌"],
+    ["jungle", "雨林求生", "雨林求生"],
     ["memoria", "Memoria 车站", "记忆车站"],
     ["deeptalk", "DeepTalk（旧记录未细分）", "深聊问答（旧记录未细分）"],
     ["ai_life", "AI人生桌游", "小机人生桌游"],
@@ -139,7 +140,8 @@ const dom = new JSDOM(html, {
     const source = fs.readFileSync(path.join(duelDir, `${module}.py`), "utf8");
     const id = source.match(/^    game_type = ["']([^"']+)["']/m)?.[1];
     assert.ok(id, `missing game_type in ${module}`);
-    const label = window.gameLabel(id);
+    const label = window.duelGameLabel(id);
+    if (id === "jungle") assert.equal(label, "斗兽棋");
     assert.match(label, /[\u4e00-\u9fff]/);
     assert.doesNotMatch(label, /[a-zA-Z]|未知游戏/, `${id} needs a Chinese label`);
     return {game_type: id, rooms: 2};

@@ -39,15 +39,15 @@ const output=process.env.AUTOCHESS_BROWSER_OUTPUT||'artifacts/autochess-stage2';
  await home.locator('.game-card[data-game="autochess"]').hover();
  await home.waitForFunction(()=>document.getElementById('detailMetric').textContent==='16');
  assert.equal(await home.locator('#detailMetricLabel').textContent(),'存档数');
- assert.equal(await home.locator('[data-autochess-stats]:visible').count(),0,'No grant means no stats entry');
+ assert.equal(await home.locator('[data-game-stats]:visible').count(),0,'No grant means no stats entry');
  homeStatsAllowed=true;
- await home.evaluate(()=>refreshAutochessStatsAccess());
+ await home.evaluate(()=>refreshGameStatsAccess());
  for(const width of [360,430,1440]){
    await home.setViewportSize({width,height:900});
    await home.goto(origin+'/');
    await home.waitForFunction(()=>!!document.getElementById('authArea').querySelector('.user-name'));
    await home.evaluate(()=>{closeDrawers();selectGame('autochess',true);});
-   const entry=home.locator('[data-autochess-stats]:visible');await entry.waitFor();
+   const entry=home.locator('[data-game-stats]:visible');await entry.waitFor();
    assert.equal(await entry.count(),1,'One game-only stats entry in the active layout');
    await home.screenshot({path:`${output}/home-entry-${width}.png`});
    assert.equal(await entry.textContent(),'管理统计');
@@ -73,7 +73,7 @@ const output=process.env.AUTOCHESS_BROWSER_OUTPUT||'artifacts/autochess-stage2';
  }
  await home.goto(origin+'/');
  await home.evaluate(()=>{closeDrawers();selectGame('soup',false);});
- assert.equal(await home.locator('[data-autochess-stats]:visible').count(),0,'Other games cannot expose this grant');
+ assert.equal(await home.locator('[data-game-stats]:visible').count(),0,'Other games cannot expose this grant');
  await home.evaluate(()=>selectGame('autochess',false));
  assert.equal(await home.locator('#enterButton').textContent(),'作者原版 ↗');
  assert.equal(await home.locator('#detailDesc a').getAttribute('href'),'https://github.com/Cecilia-coding/AutoChess-MCP');

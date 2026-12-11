@@ -62,9 +62,9 @@ Web 不开放游客操作；根 MCP 延续 `guest:` 隔离。双人 duel、stand
 
 ### 作者只读统计
 
-`AUTOCHESS_AUTHOR_USER_IDS` 是**明确授权的 4399 数字账号 ID**列表，默认空。不根据「江川雪」昵称或小红书号猜账号，不给全站 admin，也不因 is_admin 自动授予查看权。
+`AUTOCHESS_AUTHOR_USER_IDS` 是**明确授权的 4399 数字账号 ID**列表，默认空。Web 和 MCP 均调用 `server._can_view_game_stats`，使用本次认证的账号 ID 查询账号库。当前 `is_admin=1` 的账号继承本作统计权限；其余仅按本作名单授权。作者授权限本作聚合统计。
 
-当前网页入口为 `/autochess/` →「我的」→「弈间 · 游玩统计」，仅本游戏白名单授权的人类可见。独立视图复用 `/admin` 的淡米色、紧凑筛选、表格字体/行距，不挂载全站后台及其他 tab。旧首页统计弹窗和误加的 `/admin` 弈间模块已移除；本轮不改变现有授权名单，也不推测任何账号归属。
+当前网页入口为 `/autochess/` →「我的」→「弈间 · 游玩统计」，仅获统计授权的人类账号可见。独立视图复用 `/admin` 的淡米色、紧凑筛选、表格字体/行距，不挂载全站后台及其他 tab。旧首页统计弹窗和误加的 `/admin` 弈间模块已移除；本轮不改变现有授权名单，也不推测任何账号归属。
 
 网页每次读取 `/autochess/api/stats` 的 `view: "breakdown"`，范围为 `1h/24h/7d/14d/30d/all`。只展示已开始棋局数，按 AI铲铲/夜航船 × 多人对弈/弈决分组；等待房不计，重试不重复计数。`all` 仅包含仍保留的本游戏房间存档；旧档缺少开始时间时不编造历史。空记录为真实 0，错误显示重试，不以 0 掩盖失败。没有玩家 ID、昵称、房号、邀请或逐房内容。关闭视图卸载结果，换范围清除旧结果，账号/槽位/AI 切换重建上下文；迟到响应被身份代次校验与 effect 取消标记丢弃。服务端每次重查授权，撤销后 403 并移除界面入口。
 
@@ -149,7 +149,7 @@ AUTOCHESS_TEST_NODE=/path/to/node22 PLAYWRIGHT_MODULE=/path/to/playwright PLAYWR
 - **公网核验**：HTTPS `/`、`/autochess/`、JS/CSS、许可证均 HTTP 200；`/autochess/mcp`、`/autochess/account`、`/platform/autochess`、`/_internal/autochess-gateway/prepare` 均 404；未认证的游戏 API 均 403。直连卫星未携密钥 403，受信密钥 health 200、旧原站路由 404。
 - **根 MCP**：已通过实际 4399 connector 的 `list_games` 发现 autochess，`get_guide` 返回按需协议，`play(action=rooms)` 返回正常的空房列表。这是只读生产验证，没有创建玩家棋局。
 - **存档备份**：新房间目录放在现有 `data/` 下，匹配 CedarToy 每日 SQLite 一致性快照 + R2 归档脚本对 `data/` 的备份范围。上线后仍需验证新目录实际有存档时的归档、恢复与长期保留策略。
-- **权限**：作者 4399 numeric ID 未提供，`AUTOCHESS_AUTHOR_USER_IDS` 未配置，首页统计界面暂不显示给普通用户或站点管理员。待作者绑定账号后另行授予仅本游戏的只读访问。
+- **权限**：作者 4399 numeric ID 未提供，`AUTOCHESS_AUTHOR_USER_IDS` 未配置，当时使用仅名单授权；现行规则见「作者只读统计」。待作者绑定账号后另行授予仅本游戏的只读访问。
 
 注意：以上线上 HTTP/MCP 与之前的隔离浏览器测试，**不能替代真人手机拖棋、装备、完整对局以及实际 Gemini/Kelivo 交互验收**。试玩阶段仍使用站内原入口，不另设测试页，不发布公告。
 
@@ -286,7 +286,7 @@ AUTOCHESS_TEST_NODE=/path/to/node22 PLAYWRIGHT_MODULE=/path/to/playwright PLAYWR
 
 ### 实际实现
 
-- **游戏专属统计**：入口在本作「我的」，独立视图在原 `/autochess/` 内切换，不增加 URL 或全站后台入口。采用既有 `author_allowed` / `AUTOCHESS_AUTHOR_USER_IDS`，不变更名单，不授予 `is_admin`；站点管理员若不在本作白名单仍 403。继续使用已有 grouped count 后端和原统计路由。只展示两棋谱 × 两模式的已开始棋局表、六个时间范围和合计；无活跃/在线人数、胜率、排行、房间详情或其他游戏数据。旧首页 modal 和旧棋室五指标区移除。读取错误可重试；关闭、换范围/身份会丢弃迟到响应，403 移除界面权限。
+- **游戏专属统计**：入口在本作「我的」，独立视图在原 `/autochess/` 内切换，不增加 URL 或全站后台入口。访问范围遵循上文「作者只读统计」的共享鉴权。继续使用已有 grouped count 后端和原统计路由。只展示两棋谱 × 两模式的已开始棋局表、六个时间范围和合计；无活跃/在线人数、胜率、排行、房间详情或其他游戏数据。旧首页 modal 和旧棋室五指标区移除。读取错误可重试；关闭、换范围/身份会丢弃迟到响应，403 移除界面权限。
 - **横屏棋室**：删除 `artwork-arena.css` 中旧横屏定位，统一在 `room-ui.css` 的一个横屏布局区维护。左右工具区为镜头/对面备战/信息/背包和菜单/就绪/出售/商店，HUD 居中、长昵称截断；展开的菜单、对面备战与信息位于中央，受视口和安全区限制并可滚动。菜单、背包、信息、商店互相收起，关键操作不被返回按钮遮挡。窄横屏装备选择单列、市场两列；较宽视口保留原列数。结束阶段显示「棋局已结束」，仅真实结算展示原结算组件，修正横屏结算重开按钮的定位；不修改结算/奖励规则。
 - **一人一机弈决**：`createForPlatform` 仅在 human 房主 + 恰好一个可信 ai 家庭席位、duel、容量和人数均 2 时调用原 `start`。使用 `household-` 加 create requestId 的 SHA256（74 字符）作为持久化 start key；先落盘创建，重试发现同一 waiting 房会补完 start，已开始/结束的不再执行。已有创建签名、原子存储和原 start 的幂等保护保留。实时绑定仍由主站逐次重查，slot 身份不变；预留小机不记录小机主动活跃，也不唤醒 MCP。单人、邀请好友及其他人数/模式仍手动开始。等待满员按钮与错误提示使用「开始棋局」，有空位才显示「补路人机，直接开局」。
 
@@ -302,7 +302,7 @@ AUTOCHESS_TEST_NODE=/path/to/node22 PLAYWRIGHT_MODULE=/path/to/playwright PLAYWR
 ### 本轮验证结果
 
 - Node 22 原作及适配 TS **38/38**，最终满员提示调整后对应 UI/网页条件 **8/8** 复测；TypeScript 全项目 `tsc --noEmit` 和最终 Vite Cedar 构建通过。构建仅在本轮临时目录，未覆盖生产 `dist/cedartoy`；保留原有大 chunk 提示。
-- Python `tests_toy.test_autochess_web`、`test_autochess_adapter`、`test_autochess_admin_stats` 共 **20/20**。真实临时数据库与 Node 22 HTTP 覆盖：游戏作者无全站后台权限、站点管理员无默认本作授权、六范围精确分组且不返回详情、旧 MCP 统计、两棋谱一人一机自动开始且 0 NPC、并发重复 create、create/start 间中断后的跨进程重试、已结束房不重新开始、实时解绑/伪造 AI/slot 隔离、单人及好友等待。`scripts/persistence_check.py --autochess` 独立跨进程存档检查通过；未运行无关全平台长测。
+- Python `tests_toy.test_autochess_web`、`test_autochess_adapter`、`test_autochess_admin_stats` 共 **20/20**。真实临时数据库与 Node 22 HTTP 覆盖：游戏作者无全站后台权限、当时的显式名单校验、六范围精确分组且不返回详情、旧 MCP 统计、两棋谱一人一机自动开始且 0 NPC、并发重复 create、create/start 间中断后的跨进程重试、已结束房不重新开始、实时解绑/伪造 AI/slot 隔离、单人及好友等待。`scripts/persistence_check.py --autochess` 独立跨进程存档检查通过；未运行无关全平台长测。
 - 扩展既有浏览器 runner，隔离账号/DB/卫星服务完整链路 **ok=true、errors=[]**。竖屏 360/390/430、桌面 1440；横屏 **740×345、844×390、960×430、1024×480、1536×690**，waiting/prepare 两阶段实际全屏进入/退出、镜头重置/缩放、菜单、装备、对面备战、信息、商店，逐项 rect 和 `elementFromPoint` 命中检查。844×390 另用 CDP 模拟左右 24px/底部 16px 安全区。实际点击选择装备、canvas 棋子装配、NPC 开战/回放、商店购买/出售、邀请重入/重连、只读围观、小机钱包 403、绑定小机自动开局和认输后正确结束标题；统计切换六范围、错误重试、关闭/换账号迟到响应、撤权 403 与真实非零计数均验证。
 - 截图实际目视对照后台静态样式和原棋室主题，审查按钮尺寸、字体、间距、背景、长昵称和展开浮层。最后一次完整链路重跑复用了**同一构建**先前隔离运行的 121 张截图，所有操作和断言仍重新执行，最后非零统计截图重新拍摄；报告保留 `reusedScreenshots`，不将这些图片声称为同一场对局。最后仅将横屏错误提示选择器限定到 `.room-table`，另以浏览器验证棋室几何不变、不会影响大厅错误提示，并再次构建。
 - 两仓 `git diff --check`、独立后台隔离静态检查及完整 vendor 补丁反向校验通过。`admin.html` 已恢复本轮前错误草稿之前的内容；`index.html` 与本轮开始时逐字节相同，保留已有的旧弹窗删除和导航改动。原 3D renderer、经济、账号 store 未在本轮修改。

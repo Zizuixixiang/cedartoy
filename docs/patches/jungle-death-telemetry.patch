@@ -1,0 +1,81 @@
+Upstream: rankiejesse/Jungle-Survival-AI a66bac0d259a1dd91f06138addb06e0bccc4590e
+CedarToy local telemetry only; do not push upstream. Enable CEDARTOY_JUNGLE_TELEMETRY=1 only in the adapter's
+fresh, private working directory. On update review every player health write,
+then run tests_toy.test_jungle_analytics against the new CLI.
+
+--- a/jungle.py
++++ b/jungle.py
+@@ -765,7 +765,10 @@
+  if not has(i,n):die('缺少 '+i)
+  del source(i)[i][:n]
+ def weight():return sum(W.get(i,.2)*len(v) for i,v in s['bag'].items())+sum(W.get(v['item'],.2) for v in s.get('equipped_armor',{}).values())+sum(W.get(v['item'],.4)+v['volume']*.01 for v in s.get('containers',{}).values() if v['where']=='bag')
++# Process-local evidence. Old saves have no species on a lingering venom wound.
++death_cause='unknown'
+ def armor_hit(limb,kind,damage):
++ global death_cause
+  piece=s.setdefault('equipped_armor',{}).get(limb)
+  if piece and kind in ('bleed','rash'):
+   protection=ARMORS[piece['item']];piece['durability']-=max(1,math.ceil(damage*protection*2))
+@@ -774,7 +777,9 @@
+   if piece['durability']<=0:del s['equipped_armor'][limb];print('护甲损坏')
+   if blocked:return
+   damage*=1-protection
++ hp=s['stats']['health']
+  s['wounds'].append({'limb':limb,'type':kind});s['stats']['health']-=damage
++ if hp>0>=s['stats']['health']:death_cause='direct_damage'
+ 
+ # v0.14: persistent individual liquid containers and local venom hazards.
+ CAPACITY={'shell':10,'bowl':10,'coconut_bidon':40}
+@@ -822,7 +827,11 @@
+      if v['quality']!='water':v['quality']='water';v['progress']=0.;print('一份水已煮沸')
+      elif v['ingredient']:v['ready']=True;print('汤已煮好',v['ingredient'])
+ def poison_bite(kind):
++ global death_cause
++ hp=s['stats']['health']
+  limb=rng().choice(LIMBS[2:]);s['wounds'].append({'limb':limb,'type':'venom','venom_left':3 if kind=='snake' else 1.5});s['fever']+=3 if kind=='snake' else 1.5;s['stats']['health']-=8 if kind=='snake' else 3;print(('蛇' if kind=='snake' else {'spider':'蜘蛛','scorpion':'蝎子'}.get(kind,kind))+'咬伤/蜇伤 '+limb+'；护甲无法阻挡毒伤')
++ if hp>0>=s['stats']['health']:
++  death_cause={'snake':'snake_venom','spider':'spider_venom','scorpion':'scorpion_venom'}.get(kind,'unknown')
+ def local_poison():
+  q=s.get('poison_threat');return q if q and q['coord']==key() else None
+ # v0.16: seeded seasons and smoke exposure, measured in game hours.
+@@ -1117,6 +1126,7 @@
+ def action_hours(h):
+  return h if a.action in ('sleep','wait','dry','cook_slot','move') else h*ACTION_TIME_FACTOR
+ def tick(h,effort=1):
++ global death_cause
+  h=action_hours(h)
+  start=s['time']
+  q=local_poison()
+@@ -1157,10 +1167,16 @@
+   if t['water']==0:damage+=3
+   rate=-damage if damage else (0 if a.action=='sleep' else 2)
+   t['health']+=h*rate
++  if t['health']<=0:
++   # Use the same pre-mutation wounds and water value that contributed to damage.
++   factors={name for wound,name in (('bleed','bleeding'),('infection','infection'),('venom','venom')) if wound in wounds}
++   if t['water']==0:factors.add('dehydration')
++   death_cause='multiple' if len(factors)>1 else next(iter(factors),'unknown')
+  for w in s['wounds'][:]:
+   if w['type']=='venom':
+    w['venom_left']=w.get('venom_left',3)-h*.5
+    if w['venom_left']<=0:s['wounds'].remove(w);print('毒素自然代谢完成。')
++ if t['health']>0 and cap==0:death_cause='nutrition_depletion'
+  t['health']=max(0,min(cap,t['health']))
+  if t['energy']<=0 and a.action!='sleep' and t['health']>0:t['energy']=25;s['time']+=3;s['awake_hours']=0;s['dirt']=min(5,s['dirt']+2);s['wounds'].append({'limb':rng().choice(LIMBS),'type':'worm'});print('昏倒，醒来发现异常。')
+  end=s['time'];pos=start;fire_hours=0
+@@ -1185,7 +1201,14 @@
+  reveal_raid()
+  decay_stock(s['bag'])
+  if s.get('enemy')=='native':native_state()
+- if t['health']<=0:s['dead']=True;print('死亡，存档终结。')
++ if t['health']<=0:
++  s['dead']=True;print('死亡，存档终结。')
++  if os.environ.get('CEDARTOY_JUNGLE_TELEMETRY')=='1':
++   try:
++    with Path('.jungle-death-cause').open('x',encoding='ascii') as evidence:evidence.write(death_cause)
++   except OSError:
++    # The parent logs missing/invalid evidence and records unknown on commit.
++    pass
+ def stop_fire(c,burned_out=False):
+  burned=c.pop('fire_burned_hours',0)
+  c['fire_until']=0

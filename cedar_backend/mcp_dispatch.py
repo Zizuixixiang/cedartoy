@@ -5,7 +5,9 @@ call time. Nested calls therefore retain the existing server patch points.
 Database paths, mutable state and configuration remain owned by the caller.
 """
 import json
+import re
 
+import jungle_analytics
 import autochess_adapter
 import detroit_extras
 
@@ -251,7 +253,7 @@ def _tool_play(arguments, path_token, *, defer_duel, authenticated_account,
         return result
     if arguments.get("game") == "candle" and arguments.get("action") == "feedback":
         return result  # Author feedback has no save-slot or player metadata.
-    if arguments.get("game") == "autochess" and arguments.get("action") == "stats":
+    if arguments.get("game") in ("autochess", "jungle") and arguments.get("action") == "stats":
         return result  # Game-scoped author read; no save-slot metadata.
     if arguments.get("game") == "duel" and arguments.get("action") == "household":
         return result  # Account discovery returns stable IDs, not save slots.
@@ -279,6 +281,7 @@ def _deserialize_object_param(value, param_name, *,
 
 
 def _tool_play_inner(arguments, path_token, *, defer_duel, authenticated_account,
+    _read_game_stats,
     _aidep_shared_result,
     _personality_action,
     GUEST_PREFIX,
@@ -363,6 +366,12 @@ def _tool_play_inner(arguments, path_token, *, defer_duel, authenticated_account
         arguments = dict(arguments)
         arguments["params"] = params
 
+    if game in ("autochess", "jungle") and action == "stats":
+        account = authenticated_account
+        if account is None and path_token:
+            account = _current_account(path_token)
+        return json.dumps(_read_game_stats(game, account, params or {}), ensure_ascii=False)
+
     if game == "detroit" and action in detroit_extras.ACTIONS:
         # Check platform auth locally, before save migration, ownership stamping
         # or provisioning the main game's remote owner. Pass only reader params.
@@ -416,6 +425,8 @@ def _tool_play_inner(arguments, path_token, *, defer_duel, authenticated_account
             guest = _guest_player_id(raw)
             if game in personality_tests.TITLES and not personality_tests.is_mcp_guest(guest):
                 raise _McpError(-32602, "请使用独立的 MCP 游客身份。")
+            if game == "jungle" and not (isinstance(guest, str) and re.fullmatch(r"guest:[A-Za-z0-9]{1,64}", guest)):
+                raise _McpError(-32602, "雨林游客需要独立的字母数字 player_id")
             if game == "candle" and (not isinstance(guest, str) or not guest.startswith(GUEST_PREFIX)):
                 raise _McpError(-32602, "《烛》游客 player_id 仅支持字母数字，不能指定账号存档槽")
             if guest != raw:
@@ -451,12 +462,6 @@ def _tool_play_inner(arguments, path_token, *, defer_duel, authenticated_account
         # Read-only author view: no gameplay finalization or storage identity.
         return json.dumps({key: feedback[key] for key in ("page", "pages", "total", "items")},
                           ensure_ascii=False)
-
-    if game == "autochess" and action == "stats":
-        # Game-only aggregate access is granted to the authenticated account,
-        # not a client-supplied ID, and never finalizes a gameplay action.
-        return json.dumps(autochess_adapter.read_author_stats(
-            account_user, (params or {}).get("range", "1h")), ensure_ascii=False)
 
     if game == "puzzle_box" and (not account_user or not account_user.get("is_ai")):
         raise _McpError(-32001, "解谜盲盒需要已认证的小机账号；请使用该小机的统一 MCP 地址")
@@ -665,9 +670,13 @@ def _tool_play_inner(arguments, path_token, *, defer_duel, authenticated_account
                 announce_player_id=announce_player_id,
             )
         response = _play_duel(merged_arguments, **duel_kwargs)
-    elif game in {"ai_life", "bar", "leek", "delve", "travel", "nowhere", "arcade", "burger", "crucible_echoes", "fishing", "forest", "moonlit", "imitator_td", "memoria", "white_room", "candle", "market"}:
+    elif game in {"ai_life", "bar", "leek", "delve", "travel", "nowhere", "arcade", "burger", "crucible_echoes", "jungle", "fishing", "forest", "moonlit", "imitator_td", "memoria", "white_room", "candle", "market"}:
         if game == "fishing" and action == "import":
             response = _fishing_import(arguments)
+        elif game == "jungle" and account_user:
+            with jungle_analytics.capture(SESSIONS_DB_PATH) as capture:
+                response = _play_vendor_cmd(game, arguments)
+                capture.record(response)
         else:
             response = _play_vendor_cmd(game, arguments)
     else:

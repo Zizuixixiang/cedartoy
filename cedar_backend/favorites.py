@@ -34,6 +34,7 @@ GAME_NAMES = {
     "workkk": "AI打工人",
     "garden_cat": "花园与猫咪",
     "camping_plaza": "露营广场",
+    "jungle": "雨林求生",
     "crucible_echoes": "坩埚余响",
     "moonlit": "月幕万象",
     "mbti": "MBTI 人格",

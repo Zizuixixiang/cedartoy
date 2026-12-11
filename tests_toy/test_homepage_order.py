@@ -62,6 +62,7 @@ class HomepageGameOrderingTests(unittest.TestCase):
                 "travel",
                 "burger",
                 "delve",
+                "jungle",
                 "imitator_td",
                 "memoria",
             ],

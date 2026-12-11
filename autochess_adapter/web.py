@@ -1,7 +1,6 @@
 """Only Cedar-authenticated private Web operations; no general upstream proxy."""
 import json
 import mimetypes
-import os
 import time
 from pathlib import Path
 from urllib.parse import urlsplit, unquote
@@ -28,11 +27,6 @@ _OPS = {
 }
 
 
-def author_allowed(user_id):
-    # Explicit grant only. Even a site admin receives no implicit access.
-    return str(user_id) in {x.strip() for x in os.getenv('AUTOCHESS_AUTHOR_USER_IDS', '').split(',') if x.strip().isdigit()}
-
-
 def api(handler, server, body, path):
     if not isinstance(body, dict):
         raise _McpError(-32602, '需要 JSON 对象')
@@ -43,7 +37,7 @@ def api(handler, server, body, path):
     if not rate_allowed(server, owner):
         raise _McpError(-32000, '请求过于频繁，请稍后重试')
     if path.endswith('/stats'):
-        allowed = author_allowed(owner)
+        allowed = server._can_view_game_stats('autochess', int(owner))
         if body.get('op') == 'access':
             return {'allowed': allowed}
         if not allowed:
@@ -66,7 +60,7 @@ def api(handler, server, body, path):
         return request(identity, '/platform/economy', params)
     if path.endswith('/bootstrap'):
         result = request(identity, '/platform/web', {'op': 'config', 'params': {}})
-        return {**result, 'arcade': 'arcade' in economy.FIELDS, 'name': context['human_name'], 'machines': context['machines'], 'author_stats': author_allowed(owner)}
+        return {**result, 'arcade': 'arcade' in economy.FIELDS, 'name': context['human_name'], 'machines': context['machines'], 'author_stats': server._can_view_game_stats('autochess', int(owner))}
     if path.endswith('/stats'):
         view = body.get('view')
         if view not in (None, 'breakdown'):
