@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import hashlib
+import html
+import importlib.util
 import io
 import json
 import sqlite3
@@ -143,10 +145,9 @@ class MoonlitAdapterTests(unittest.TestCase):
 
         self.assertNotIn('http-equiv="refresh"', page)
         self.assertEqual(page.count(f'id="{moonlit.SNAPSHOT_PATCH_ID}"'), 1)
-        self.assertIn(".tablegrid > *{min-width:0!important}", page)
-        self.assertIn("grid-template-columns:repeat(5,minmax(0,1fr))", page)
         self.assertIn('class="cedartoy-joker-row"', page)
-        self.assertIn("width:100%!important", page)
+        self.assertIn('<a class="logo" href="/" aria-label="返回游戏厅首页">', page)
+        self.assertEqual(page.count('class="tabpage"'), 5)
         self.assertIn("/moonlit/freshness?player=", page)
         self.assertIn("if(response.status===204)window.location.reload()", page)
         self.assertIn("window.setInterval(checkFreshness,5000)", page)
@@ -157,26 +158,61 @@ class MoonlitAdapterTests(unittest.TestCase):
         )
         self.assertEqual(processed_again, snapshot["body"])
 
-    def test_existing_unpatched_snapshot_is_upgraded_without_rerendering(self):
+    def test_old_snapshot_regenerates_once_even_when_save_is_unchanged(self):
         moonlit.play({"action": "new", "player_id": "42"})
-        view_path = self.view_path("42")
-        view_path.parent.mkdir()
-        view_path.write_text(
-            """<!doctype html><html><head><meta http-equiv="refresh" content="5"></head>
-<body><div class="tabpage" data-page="牌桌"><div class="tablegrid"><div>
-<div class="panel"><div class="ptitle">饰物 0/5</div><div style="display:flex;gap:9px">
-<div class="joker empty"></div></div></div></div></div></div></body></html>""",
-            encoding="utf-8",
-        )
-
-        with patch.object(moonlit, "_render_snapshot_in_sandbox") as renderer:
+        current = moonlit.ensure_table("42")["body"]
+        for old in (
+            b"<html><head></head><body>old table</body></html>",
+            current.replace(moonlit.SNAPSHOT_PATCH_ID.encode(), b"cedartoy-moonlit-patch-v1"),
+        ):
+            self.view_path("42").write_bytes(old)
             snapshot = moonlit.ensure_table("42")
+            self.assertTrue(snapshot["refreshed"])
+            self.assertEqual(snapshot["body"], current)
+            self.assertFalse(moonlit.ensure_table("42")["refreshed"])
 
-        renderer.assert_not_called()
-        self.assertFalse(snapshot["refreshed"])
-        self.assertNotIn(b'http-equiv="refresh"', snapshot["body"])
-        self.assertIn(b'grid-template-columns:repeat(5,minmax(0,1fr))', snapshot["body"])
-        self.assertEqual(view_path.read_bytes(), snapshot["body"])
+    def test_real_play_remains_the_latest_command_and_settlement_after_refresh(self):
+        player = "guest:moonlitwatch"
+        moonlit.play({"action": "new", "player_id": player})
+        first = moonlit.ensure_table(player)
+        output = moonlit.play({"action": "cmd", "command": "出牌 1", "player_id": player})["text"]
+        settlement = next(line for line in output.splitlines() if line.startswith("结算"))
+        save_dir = self.view_path(player).parent.parent
+        saves = [save_dir / name for name in moonlit.SAVE_FILES]
+        before = [(path.read_bytes(), path.stat().st_mtime_ns) for path in saves]
+        result = moonlit.play({"action": "table", "player_id": player})
+        self.assertIn("[STATE]", result["text"])
+        second = moonlit.ensure_table(player)
+        self.assertFalse(second["refreshed"])
+        self.assertNotEqual(first["freshness_etag"], second["freshness_etag"])
+        page = second["body"].decode()
+        self.assertIn('<span class="stext"><code>出牌 1</code>', page)
+        self.assertIn(f'<div class="lg play">{html.escape(settlement)}</div>', page)
+        self.assertEqual([(path.read_bytes(), path.stat().st_mtime_ns) for path in saves], before)
+
+    def test_author_exports_escape_player_text_in_all_five_pages(self):
+        spec = importlib.util.spec_from_file_location("moonlit_table_ui", moonlit.GAME.vendor_dir / "牌桌.py")
+        ui = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(ui)
+        label = '月光 <纸牌> & "留信"'
+        state = {
+            "build_name": label, "seed": label,
+            "cards": [{"uid": 1, "suit": label, "rank": label, "enhancement": label}],
+            "hand": [1], "jokers": [{"id": "moon", "edition": label}] * 7,
+            "shop": {"offers": [{"kind": label, "id": label}]},
+            "profile": {"seen_combos": [label], "hall_of_fame": [{"seed": label, "letter": label}]},
+        }
+        ctx = {"cmd_log": [{"c": label}], "log": label, "jokers": {"moon": {"name": label, "lore": label}}}
+        out = Path(self.temp_dir.name)
+        paths = ui.dump_all(state, out, **ctx)
+        combined = ui.dump_one(state, out / "combined.html", **ctx)
+        self.assertEqual([Path(path).stem for path in paths], ["主界面", "牌桌", "商店", "收藏", "往事"])
+        for path in [*paths, combined]:
+            with self.subTest(path=Path(path).stem):
+                page = Path(path).read_text(encoding="utf-8")
+                self.assertNotIn("<纸牌>", page)
+                self.assertIn(html.escape(label), page)
+        self.assertIn("饰物 7 件", Path(combined).read_text(encoding="utf-8"))
 
     def test_old_empty_command_log_auto_renders_without_touching_real_saves(self):
         moonlit.play({"action": "new", "player_id": "42"})
@@ -185,6 +221,7 @@ class MoonlitAdapterTests(unittest.TestCase):
         backup_save = save_dir / f"{moonlit.SAVE_NAME}.bak"
         old_save = json.loads(main_save.read_text(encoding="utf-8"))
         old_save["_cmd_log"] = []
+        old_save["_last_output"] = "旧档仅存的结算 <7> & 月币"
         main_save.write_text(
             json.dumps(old_save, ensure_ascii=False),
             encoding="utf-8",
@@ -203,6 +240,9 @@ class MoonlitAdapterTests(unittest.TestCase):
 
         self.assertEqual(handler.response_statuses, [200])
         self.assertNotIn(b'http-equiv="refresh"', handler.wfile.getvalue())
+        page = handler.wfile.getvalue().decode()
+        self.assertIn('<code>暂无命令记录</code>', page)
+        self.assertIn("旧档仅存的结算 &lt;7&gt; &amp; 月币", page)
         self.assertTrue(self.view_path("42").is_file())
         for path, expected in before.items():
             actual = (hashlib.sha256(path.read_bytes()).hexdigest(), path.stat().st_mtime_ns)
@@ -292,6 +332,7 @@ class MoonlitAdapterTests(unittest.TestCase):
         user = {"id": 42, "username": "小机", "is_ai": True}
         with (
             patch.object(server, "_current_account", return_value=user),
+            patch.object(server, "_public_user", return_value=user),
             patch.object(server, "_auto_migrate_legacy_account_saves"),
             patch.object(moonlit, "delete_save", return_value=True) as delete,
         ):

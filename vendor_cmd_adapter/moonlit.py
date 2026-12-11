@@ -29,7 +29,7 @@ SAVE_FILES = {
     f"{SAVE_NAME}.bak": f"{SAVE_NAME}.bak",
 }
 VIEW_RELATIVE_PATH = ".view/月幕万象.html"
-SNAPSHOT_PATCH_ID = "cedartoy-moonlit-patch-v1"
+SNAPSHOT_PATCH_ID = "cedartoy-moonlit-patch-v2"
 
 
 _META_REFRESH_RE = re.compile(
@@ -49,21 +49,11 @@ _JOKER_ROW_RE = re.compile(
 
 
 _MOBILE_PATCH_CSS = """
-@media (max-width:420px){
-  .tablegrid > *{min-width:0!important}
-  .cedartoy-joker-row,
-  .tabpage[data-page="牌桌"] .tablegrid > div:first-child > .panel:first-child > div:nth-child(2){
-    display:grid!important;
-    grid-template-columns:repeat(5,minmax(0,1fr));
-    gap:clamp(3px,2vw,9px)!important;
-    max-width:100%
-  }
-  .cedartoy-joker-row > .joker,
-  .tabpage[data-page="牌桌"] .tablegrid > div:first-child > .panel:first-child > div:nth-child(2) > .joker{
-    box-sizing:border-box;
-    min-width:0!important;
-    width:100%!important
-  }
+.cedartoy-joker-row{flex-wrap:wrap}
+@media (max-width:820px){
+  .cedartoy-joker-row{display:grid!important;grid-template-columns:repeat(5,minmax(0,1fr))}
+  .cedartoy-joker-row:has(.jname){grid-template-columns:repeat(auto-fit,minmax(92px,1fr))}
+  .cedartoy-joker-row > .joker{width:100%;min-width:0}
 }
 """.strip()
 
@@ -150,9 +140,7 @@ if not (save_dir / "moonlit_v3_save.json").is_file():
 
 import moonlit_cards
 moonlit_cards.SAVE_PATH = save_dir / "moonlit_v3_save.json"
-# 旧存档可能没有前端所需的命令日志；仅在临时副本中通过作者公开
-# 命令补齐，再让牌桌渲染器读取。真实主档和备份不会暴露给这个进程。
-moonlit_cards.cmd("状态")
+# 牌桌直接读取上一条命令及其输出；作者渲染器已为旧档缺失的日志提供空态。
 result = moonlit_cards.cmd("牌桌 " + str(output_path))
 if not output_path.is_file():
     raise RuntimeError("月幕牌桌没有生成 HTML")
@@ -320,6 +308,11 @@ def _postprocess_table_html(body, source_version):
     if "</head>" not in document or "</body>" not in document:
         raise VendorCmdError("月幕牌桌生成了不完整的 HTML")
 
+    document = re.sub(
+        r'<div class="logo">(.*?)</div>(?=<div class="tabs">)',
+        r'<a class="logo" href="/" aria-label="返回游戏厅首页">\1</a>',
+        document, count=1, flags=re.DOTALL,
+    )
     document, replacements = _JOKER_ROW_RE.subn(
         r'\1<div class="cedartoy-joker-row" style="display:flex;gap:9px">',
         document,
@@ -372,12 +365,11 @@ def ensure_table(player_id, *, force=False):
                 )
                 if not refresh:
                     existing_body = view_path.read_bytes()
-                    existing_source_version = _snapshot_source_version(existing_body)
-                    if (
-                        existing_source_version is not None
-                        and existing_source_version != source_version
-                    ):
-                        refresh = True
+                    refresh = (
+                        f'<style id="{SNAPSHOT_PATCH_ID}">'.encode() not in existing_body
+                        or _snapshot_source_version(existing_body) != source_version
+                        or _snapshot_version(existing_body) is None
+                    )
             except FileNotFoundError:
                 refresh = True
 
@@ -388,10 +380,6 @@ def ensure_table(player_id, *, force=False):
                 _atomic_replace_view(view_path, body)
             else:
                 body = existing_body
-                processed_body = _postprocess_table_html(body, source_version)
-                if processed_body != body:
-                    body = processed_body
-                    _atomic_replace_view(view_path, body)
     except FileNotFoundError:
         return None
 
