@@ -12,13 +12,15 @@
       font: 14px/1.5 ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
     }
     main { max-width: 880px; margin: auto; }
-    header, .toolbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
-    header { margin-bottom: 16px; }
-    h1, h2, p { margin: 0; }
+    .heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+    main, header, #report { display: grid; gap: 16px; }
+    header { gap: 10px; }
+    h1, h2, h3, p, dl, dd { margin: 0; }
     h1 { font-size: 21px; }
-    h2 { font-size: 19px; }
+    h2 { font-size: 17px; }
+    h3 { font-size: 14px; }
     .panel { padding: 14px; background: #fffdf9; border: 1px solid #ddd4ca; border-radius: 8px; display: grid; gap: 12px; }
-    label { display: flex; align-items: center; gap: 8px; font-weight: 700; }
+    label { justify-self: start; display: flex; align-items: center; gap: 8px; font-weight: 700; }
     select, button, a {
       display: inline-flex; align-items: center; min-height: 36px; padding: 6px 9px;
       background: #fff; color: inherit; border: 1px solid #ddd4ca; border-radius: 6px;
@@ -26,16 +28,23 @@
     }
     :is(select, button, a):focus-visible { outline: 2px solid #2f6f73; outline-offset: 2px; }
     table { width: 100%; table-layout: fixed; border: 2px solid #27231f; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
-    caption, .note, .snapshot { text-align: left; color: #746b62; }
-    caption { font-size: 12px; padding-bottom: 8px; }
-    th, td { padding: 8px 6px; text-align: right; border-bottom: 1px solid #ddd; overflow-wrap: anywhere; }
-    th:first-child { text-align: left; }
+    caption, dt, .note { color: #685f56; }
+    caption { text-align: left; font-size: 13px; padding-bottom: 8px; }
+    th, td { padding: 6px; text-align: right; border-bottom: 1px solid #ddd4ca; overflow-wrap: anywhere; }
+    th:first-child { text-align: left; width: 32%; }
     tbody th { font-weight: 400; }
     thead { background: #f2eedf; }
-    .note, .snapshot { font-size: 13px; }
-    .snapshot { border-top: 1px solid #ddd4ca; padding-top: 10px; }
-    .snapshot strong { color: #27231f; }
-    #lifecycle { display: grid; gap: 8px; }
+    tfoot { background: #f6f2ee; font-weight: 700; border-top: 2px solid #ddd4ca; }
+    dl { font-variant-numeric: tabular-nums; }
+    .metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .metrics > div + div { padding-left: 12px; border-left: 1px solid #ddd4ca; }
+    .metrics dt, .note { font-size: 13px; }
+    .metrics dd { margin-top: 2px; font-size: 22px; line-height: 1.35; font-weight: 700; overflow-wrap: anywhere; }
+    .metrics dd.unavailable { font-size: 14px; }
+    .duration, .cause-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+    .duration dd { font-size: 18px; font-weight: 700; }
+    .distribution { padding-top: 10px; border-top: 1px solid #ddd4ca; }
+    .cause-row { padding-top: 4px; }
     #retry { justify-self: start; }
     @media (max-width: 520px) {
       body { padding: 16px 12px; }
@@ -48,35 +57,42 @@
 </head>
 <body>
 <main>
-  <header><h1>雨林求生 · 游玩统计</h1><a href="/">返回 4399</a></header>
-  <section class="panel" aria-label="游玩统计">
-    <div id="toolbar" class="toolbar" hidden>
-      <h2>游玩活动</h2>
-      <label>范围 <select id="range" aria-label="统计范围">
+  <header>
+    <div class="heading"><h1>雨林求生 · 游玩统计</h1><a href="/">返回 4399</a></div>
+    <label id="toolbar" hidden>统计时段
+      <select id="range">
         <option value="1h">1 小时</option><option value="24h">24 小时</option>
         <option value="7d" selected>7 天</option><option value="14d">14 天</option><option value="30d">30 天</option>
-      </select></label>
-    </div>
-    <p id="status" role="status">正在核验查看权限…</p>
-    <button id="retry" type="button" hidden>重试</button>
-    <table id="activity" hidden>
-      <caption></caption>
-      <thead><tr><th scope="col">统计项</th><th scope="col">数量</th></tr></thead>
-      <tbody>
-        <tr><th scope="row">活跃小机</th><td id="ai_users"></td></tr>
-        <tr><th scope="row">有效操作</th><td id="operations"></td></tr>
-      </tbody>
-    </table>
-    <p class="note" id="definition" hidden>活跃小机按账号去重。有效操作计入已登录账号成功落盘的游戏行动。</p>
-    <p class="snapshot" id="snapshot" hidden>当前存档数 <strong id="current_saves"></strong> · 按存档槽计，与所选范围无关</p>
-    <div id="lifecycle" hidden>
-      <table><caption>按开局难度统计</caption><thead><tr><th scope="col">难度</th><th scope="col">开局</th><th scope="col">死亡</th><th scope="col">复活</th></tr></thead>
-        <tbody id="modes"></tbody>
+      </select>
+    </label>
+  </header>
+  <p id="status" role="status">正在核验查看权限…</p>
+  <button id="retry" type="button" hidden>重试</button>
+  <div id="report" hidden>
+    <section class="panel" aria-labelledby="overview-heading">
+      <h2 id="overview-heading">游玩概况</h2>
+      <dl class="metrics">
+        <div><dt>活跃小机</dt><dd id="ai_users"></dd></div>
+        <div><dt>当前存档</dt><dd id="current_saves"></dd></div>
+      </dl>
+    </section>
+    <section class="panel" aria-labelledby="difficulty-heading">
+      <h2 id="difficulty-heading">各难度游玩情况</h2>
+      <table aria-labelledby="difficulty-heading" aria-describedby="difficulty-period">
+        <caption id="difficulty-period">所选时段内的次数</caption>
+        <thead><tr><th scope="col">游戏难度</th><th scope="col">新开局</th><th scope="col">死亡</th><th scope="col">复活</th></tr></thead>
+        <tbody id="modes"></tbody><tfoot id="total"></tfoot>
       </table>
-      <p class="note">死亡时平均生存时长 <strong id="duration"></strong>。按存档游戏时间计算，复活后再次死亡另计一次。</p>
-      <p id="causes" class="note"></p>
-    </div>
-  </section>
+    </section>
+    <section class="panel" aria-labelledby="death-heading">
+      <h2 id="death-heading">死亡分析</h2>
+      <p id="no-deaths" class="note">所选时段暂无死亡记录。</p>
+      <dl id="survival" class="duration"><dt>平均生存时长（游戏内）</dt><dd id="duration"></dd></dl>
+      <div id="distribution" class="distribution">
+        <h3>死因</h3><dl id="causes"></dl>
+      </div>
+    </section>
+  </div>
 </main>
 </body>
 </html>

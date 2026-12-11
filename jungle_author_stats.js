@@ -6,8 +6,8 @@
   const toolbar = byId('toolbar');
   const status = byId('status');
   const retry = byId('retry');
-  const table = byId('activity');
-  const metrics = ['ai_users', 'operations'];
+  const reportView = byId('report');
+  const metrics = ['ai_users'];
   const modes = {tourist: '游客', walk: '轻松', welcome: '普通', king: '困难', green_hell: '绿色地狱', custom: '自定义'};
   const causes = {direct_damage: '直接伤害', snake_venom: '蛇咬', spider_venom: '蜘蛛咬伤', scorpion_venom: '蝎蜇',
     venom: '持续毒伤', dehydration: '脱水', bleeding: '流血', infection: '感染', nutrition_depletion: '营养耗尽',
@@ -29,12 +29,10 @@
   }
 
   function clearReport() {
-    table.hidden = byId('definition').hidden = byId('snapshot').hidden = true;
-    byId('lifecycle').hidden = true;
-    byId('modes').replaceChildren();
-    byId('causes').textContent = byId('duration').textContent = '';
-    table.caption.textContent = '';
-    for (const id of [...metrics, 'current_saves']) byId(id).textContent = '';
+    reportView.hidden = true;
+    for (const id of ['modes', 'total', 'causes', 'duration', ...metrics, 'current_saves']) {
+      byId(id).replaceChildren();
+    }
   }
 
   function reset() {
@@ -51,13 +49,11 @@
     const count = n => Number.isSafeInteger(n) && n >= 0;
     const end = new Date(data.generated_at);
     if (data.range !== period || typeof data.generated_at !== 'string' || !Number.isFinite(end.getTime())
-      || !metrics.every(id => count(data[id])) || data.ai_users > data.operations || !(data.current_saves === null || count(data.current_saves))) {
+      || !metrics.every(id => count(data[id])) || !(data.current_saves === null || count(data.current_saves))) {
       throw Error('Invalid report');
     }
     const life = data.lifecycle;
-    const rows = [];
-    for (const [mode, label] of [...Object.entries(modes), [null, '合计']]) {
-      const counts = mode ? life.by_difficulty[mode] : life;
+    function difficultyRow(label, counts) {
       const tr = document.createElement('tr');
       const th = document.createElement('th');
       th.scope = 'row';
@@ -67,20 +63,34 @@
         if (!count(counts[kind])) throw Error('Invalid lifecycle count');
         tr.insertCell().textContent = counts[kind].toLocaleString('zh-CN');
       }
-      rows.push(tr);
+      return tr;
     }
+    const rows = Object.entries(modes).map(([mode, label]) => difficultyRow(label, life.by_difficulty[mode]));
     byId('modes').replaceChildren(...rows);
+    byId('total').replaceChildren(difficultyRow('合计', life));
+    byId('no-deaths').hidden = life.death > 0;
+    byId('survival').hidden = byId('distribution').hidden = life.death === 0;
     byId('duration').textContent = life.avg_survival_hours === null ? '暂无样本' :
       life.avg_survival_hours.toLocaleString('zh-CN', {maximumFractionDigits: 2}) + ' 小时';
-    const distribution = Object.entries(causes).filter(([key]) => life.death_causes[key] > 0)
-      .map(([key, label]) => label + ' ' + life.death_causes[key]);
-    byId('causes').textContent = '死因分布：' + (distribution.join('、') || '暂无记录');
-    byId('lifecycle').hidden = false;
-    table.caption.textContent = '截至 ' + end.toLocaleString('zh-CN', {hour12: false}) + '（本地时间）';
+    const causeRows = [];
+    for (const [key, label] of Object.entries(causes)) {
+      const frequency = life.death_causes[key] ?? 0;
+      if (frequency <= 0) continue;
+      const row = document.createElement('div');
+      row.className = 'cause-row';
+      const name = document.createElement('dt');
+      name.textContent = label;
+      const value = document.createElement('dd');
+      value.textContent = frequency.toLocaleString('zh-CN') + ' 次';
+      row.append(name, value);
+      causeRows.push(row);
+    }
+    byId('causes').replaceChildren(...causeRows);
     for (const id of metrics) byId(id).textContent = data[id].toLocaleString('zh-CN');
     byId('current_saves').textContent = data.current_saves?.toLocaleString('zh-CN') ?? '暂时无法读取';
-    table.hidden = byId('definition').hidden = byId('snapshot').hidden = false;
-    message(data.operations ? '' : '所选范围暂无有效操作。', data.current_saves === null);
+    byId('current_saves').classList.toggle('unavailable', data.current_saves === null);
+    reportView.hidden = false;
+    message('', data.current_saves === null);
   }
 
   async function load({background = false} = {}) {
