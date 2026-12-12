@@ -186,7 +186,7 @@ class EnginePatchTests(unittest.TestCase):
 
     @staticmethod
     def cli(engine, work, *args, enabled=True):
-        env = {"LANG": "C.UTF-8"}
+        env = {"LANG": "C.UTF-8", "JUNGLE_LEGACY_V037": "1"}
         if enabled:
             env["CEDARTOY_JUNGLE_TELEMETRY"] = "1"
         return subprocess.run([sys.executable, "-ISB", str(engine), "--save", "save.json", "--", *args],
@@ -237,6 +237,11 @@ class EnginePatchTests(unittest.TestCase):
                         state["wounds"] = [{"limb": "leg", "type": wounds[expected]}]
                 final = self.paired(state, args, expected)
                 self.assertTrue(final["dead"])
+
+    def test_rounded_zero_health_is_alive(self):
+        state = copy.deepcopy(self.initial)
+        state["stats"]["health"] = .4
+        self.assertFalse(self.paired(state, ("sleep", ".1"), None)["dead"])
 
     def test_bleed_conversion_and_partial_sleep_use_actual_lethal_tick(self):
         state = copy.deepcopy(self.initial)

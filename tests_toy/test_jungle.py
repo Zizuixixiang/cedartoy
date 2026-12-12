@@ -70,9 +70,13 @@ class JungleTests(unittest.TestCase):
         before = self.path.read_bytes()
         for cmd in ("--save out", "status --save alternate", "bag extra", "look ../other",
                     "new custom spare=1", "new tourist nutrition=0", "wait nan", "wait 1\nbag",
-                    "new --help", "item file.py", "save", "cat", "status;look", "name_animal 0 --save"):
+                    "new --help", "hunt --legacy-v037", "--legacy-v037 hunt", "hunt shoot ../bow",
+                    "filter_water 1 load /tmp/water", "mixwater 1 JUNGLE_LEGACY_V037=0",
+                    "fill_trough 2 3 4", "draw_water collector ../../save.json", "item file.py", "save", "cat", "status;look", "name_animal 0 --save"):
             with self.subTest(cmd=cmd), self.assertRaises(VendorCmdError):
                 self.play(command=cmd, confirm=True)
+        with self.assertRaises(VendorCmdError):
+            self.play(command="hunt", env={"JUNGLE_LEGACY_V037": "0"})
         with self.assertRaises(VendorCmdError):
             self.play("new", save="alternate", confirm=True)
         with self.assertRaisesRegex(VendorCmdError, "confirm=true"):
@@ -103,10 +107,46 @@ class JungleTests(unittest.TestCase):
         ])
         kwargs = run.call_args.kwargs
         self.assertFalse(kwargs.get("shell"))
-        self.assertEqual(kwargs["env"], {"LANG": "C.UTF-8"})
+        self.assertEqual(kwargs["env"], {"LANG": "C.UTF-8", "JUNGLE_LEGACY_V037": "1"})
         self.assertEqual(kwargs["stdin"], subprocess.DEVNULL)
         self.assertEqual(Path(kwargs["cwd"]).parent, self.path.parent)
         self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
+
+    def test_legacy_hunt_and_explicit_scout_use_the_correct_save_path(self):
+        self.play("new", command="tourist")
+        state = self.state()
+        state.update(x=46, y=26, seed=1)
+        self.play("import", save_data=state, confirm=True)
+        self.play(command="hunt")
+        self.assertNotIn("hunt_active", self.state())
+        self.assertEqual(self.state()["turn"], state["turn"] + 1)
+        self.play("import", save_data=state, confirm=True)
+        self.play(command="hunt scout")
+        scouting = self.state()
+        self.assertEqual(scouting["hunt_active"]["distance"], 5)
+        before = self.path.stat()
+        for cmd in ("hunt status", "hunt scout", "hunt turtle"):
+            self.assertIn("猎物", self.play(command=cmd))
+        self.assertEqual((before.st_ino, before.st_mtime_ns),
+                         (self.path.stat().st_ino, self.path.stat().st_mtime_ns))
+        self.assertEqual(self.state(), scouting)
+        self.play(command="hunt leave")
+        self.assertNotIn("hunt_active", self.state())
+
+    def test_v046_positional_commands(self):
+        for cmd in (
+            "hunt turtle", "hunt approach", "hunt shoot bamboo_bow", "hunt axe stone_axe",
+            "hunt knife", "hunt track", "tie_animal", "carry_animal", "drop_animal",
+            "pen_animal", "untie_animal 0", "whistle 1", "filter_status",
+            "filter_water", "filter_water dirty_water", "filter_water 11", "filter_water 11 .5",
+            "filter_water 11 load", "filter_water 11 load 2.5", "filter_water 11 12",
+            "filter_water 11 12 2.5", "draw_water rain", "draw_water mud_filter 12 2.5",
+            "mixwater 11 2.5", "fill_trough 11", "water_animals 11 2.5",
+            "pottery big_bowl", "pottery bottle", "pottery pot", "pottery ceramic_jar",
+        ):
+            with self.subTest(cmd=cmd):
+                action, *words = cmd.split()
+                self.assertEqual(jungle._command({"action": "cmd", "command": cmd}), (action, words))
 
     def test_first_write_failure_and_directory_alias_leave_other_slots_untouched(self):
         with patch.object(jungle.os, "fsync", side_effect=OSError("fixture")), self.assertRaises(VendorCmdError):

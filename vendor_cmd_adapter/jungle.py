@@ -1,4 +1,4 @@
-"""Run the v0.37 CLI on a private working copy. Only the parent publishes saves."""
+"""Run the upstream CLI in v0.37 client compatibility mode on a private working copy. Only the parent publishes saves."""
 from contextlib import contextmanager
 import json
 import os
@@ -20,7 +20,7 @@ SAVE_NAME = "save.json"
 SAVE_FILES = {SAVE_NAME: SAVE_NAME}
 MODES = frozenset(jungle_analytics.MODES)
 READ_ONLY = set("""
-    difficulties difficulty armor water_quality tool_uses skills storage carry_rules sites
+    difficulties difficulty armor filter_status water_quality tool_uses skills storage carry_rules sites
     ground harvestables building item blueprints locations containers season help crops plots
     animal_food animals status food_values food_timers bag map recipes inspect hygiene resources look
 """.split())
@@ -34,16 +34,21 @@ DIRECTION = r"[NSEWnsew]"
 ARGUMENTS = {}
 for names, pattern in (
     ("recover save_checkpoint avoid strike_hazard take_mud deposit_mud drop_mud descend shower "
-     "mix bricks charcoal smelt compost_collect stretch_frog swim wash hunt fish queen ants "
-     "colonize honey clean breed checktrap", ""),
-    ("building item unequip_armor knock_coconut fuel mixwater smoke start_dry eat_rack collect_job "
-     "collect_trap seed dry_seed compost_add fill_insects fill_trough craft eat drink cook_slot cook "
-     "capture leaf_pile feed water_animals", ITEM),
-    ("filter_water draw_water collect_seed light boil dry torch fight food_values", rf"(?:{ITEM})?"),
+     "mix bricks charcoal smelt compost_collect stretch_frog swim wash fish queen ants "
+     "colonize honey clean breed checktrap tie_animal carry_animal pen_animal drop_animal", ""),
+    ("building item unequip_armor knock_coconut fuel smoke start_dry eat_rack collect_job "
+     "collect_trap seed dry_seed compost_add fill_insects craft eat drink cook_slot cook "
+     "capture leaf_pile feed", ITEM),
+    ("collect_seed light boil dry torch fight food_values", rf"(?:{ITEM})?"),
+    ("mixwater fill_trough water_animals", rf"(?:{ITEM}|{INDEX}(?: {NUMBER})?)"),
+    # The second numeric value is an amount at a mud filter, or a receiver ID at an ordinary filter.
+    ("filter_water", rf"(?:{ITEM}|{INDEX}(?: {NUMBER}| (?:{INDEX}|load)(?: {NUMBER})?)?)?"),
+    ("draw_water", rf"(?:{ITEM}|(?:collector|mud_filter) {INDEX}(?: {NUMBER})?)?"),
+    ("hunt", rf"(?:scout|turtle|status|approach|track|knife|leave|(?:shoot|axe)(?: {ITEM})?)?"),
     ("blueprints", r"(?:locked)?"),
     ("shelter", rf"(?:outside|{INDEX})"),
     ("take_container empty_container drink_container remove_stump cancel_blueprint climb cross "
-     "mount_torch elevator collect_cooked eat_cooked collect_nest pet", INDEX),
+     "mount_torch elevator collect_cooked eat_cooked collect_nest pet whistle untie_animal", INDEX),
     ("extinguish harvest", rf"(?:{INDEX}|{ITEM})?"),
     ("till", rf"(?:{INDEX})?"),
     ("place_container", rf"(?:{ITEM}|{INDEX})(?: (?:fire|bag|ground(?: {INDEX})?))?"),
@@ -60,7 +65,7 @@ for names, pattern in (
     ("fire", "remains"),
     ("water_plot", rf"(?:{INDEX}(?: (?:{INDEX}|water|unsafe_water|dirty_water))?)?"),
     ("fertilize", rf"(?:{INDEX}(?: {ITEM})?)?"),
-    ("pottery", "bowl"),
+    ("pottery", "(?:bowl|big_bowl|bottle|pot|jar|ceramic_pot|ceramic_jar)"),
     ("gather", rf"(?:larva {INDEX}|{ITEM})"),
     ("gate", "(?:open|close)"),
     ("move", rf"{DIRECTION}(?: (?:sled|(?:careful|normal|run)(?: {INDEX})?))?"),
@@ -175,7 +180,7 @@ def _load(path):
 def _cli(work, action, words):
     # Isolated stdlib Python, no inherited environment, stdin or descriptors.
     # Limit resources even for malformed imported saves consumed by the engine.
-    env = {"LANG": "C.UTF-8"}
+    env = {"LANG": "C.UTF-8", "JUNGLE_LEGACY_V037": "1"}
     if jungle_analytics.collecting():
         env["CEDARTOY_JUNGLE_TELEMETRY"] = "1"
     with tempfile.TemporaryFile(dir=work) as out, tempfile.TemporaryFile(dir=work) as err:
@@ -204,6 +209,16 @@ def _workspace(directory):
         # A failed first open must leave the slot available for guest claims.
         if not any(directory.iterdir()):
             directory.rmdir()
+
+
+def _hunt_query(words, state):
+    if words == ["status"]:
+        return True
+    # Repeating either scout command on the same tile only displays the current prey.
+    if words in (["scout"], ["turtle"]):
+        prey = state.get("hunt_active")
+        return bool(prey and prey["coord"] == f"{state['x']},{state['y']}")
+    return False
 
 
 def _transaction(arguments, path, action, words):
@@ -261,7 +276,7 @@ def _transaction(arguments, path, action, words):
             else:
                 previous_inode = staged.stat().st_ino if staged.exists() else None
                 output = _cli(work, action, words)
-                if action in READ_ONLY:
+                if action in READ_ONLY or (action == "hunt" and _hunt_query(words, state)):
                     game_activity.observe_change(False, False)
                     return output
                 if not staged.is_file() or staged.stat().st_ino == previous_inode:
