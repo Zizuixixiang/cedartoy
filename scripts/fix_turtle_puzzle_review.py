@@ -81,12 +81,13 @@ def authorize_text_update(action, table, column, database, trigger):
     return sqlite3.SQLITE_OK
 
 
-def migrate(db_path, backup_path):
+def migrate(db_path, backup_path, patch_path=None):
     source = Path(db_path).resolve(strict=True)
     backup = Path(backup_path).absolute()
     if str(backup.resolve()) in {str(source) + ext for ext in ("", "-wal", "-shm", "-journal")}:
         raise ValueError("Backup must be separate from the source database and its sidecars")
-    patch = json.loads(PATCH.read_text(encoding="utf-8"))
+    manifest = PATCH if patch_path is None else Path(patch_path)
+    patch = json.loads(manifest.read_text(encoding="utf-8"))
     uri = source.as_uri()
     with closing(sqlite3.connect(uri + "?mode=rw", uri=True, timeout=30)) as db, db:
         db.execute("BEGIN IMMEDIATE")
@@ -109,8 +110,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--db", required=True, type=Path)
     parser.add_argument("--backup", required=True, type=Path, help="New SQLite snapshot path")
+    parser.add_argument("--patch", type=Path, default=PATCH, help="Reviewed JSON patch to apply")
     args = parser.parse_args()
-    changed = migrate(args.db, args.backup)
+    changed = migrate(args.db, args.backup, args.patch)
     if changed:
         print(f"Updated {len(changed)} puzzles. Backup: {args.backup}")
     else:
