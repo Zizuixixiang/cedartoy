@@ -50,7 +50,9 @@
 | `/api/admin/feedback/edit` | ticket_id、message_id、expected_version、content、confirm=true；仅消息原作者且当前仍是管理员 |
 | `/api/admin/feedback/withdraw` | ticket_id、message_id、expected_version、confirm=true；仅消息原作者且当前仍是管理员 |
 
-管理员同样只使用 `feedback` 工具：`admin_list`、`admin_detail`、`admin_review`，业务参数全部放 params；分别复用管理 HTTP 的 list/detail/review 能力。admin_review 必须 confirm=true；非空 reply 追加消息并转 processing，可同时 status=closed，或仅改 status/internal_note。内部备注仅管理员可见，不进入公共消息。
+管理员调用一次 `feedback(action="admin_list")` 即可查看普通反馈和待审密码找回。顶层 `tickets/total/page/page_size` 沿用普通反馈口径，`recovery` 内同名字段只统计待审找回。`pending_counts.feedback` 和 `pending_counts.recovery` 为各区全部 pending 数。业务参数放在 params 中，`status`（默认 all，也支持 pending/processing/closed）和 `page` 只影响普通反馈；找回在所有筛选下都返回，由 `recovery_page` 独立翻页，两种页码各自默认 1，每页 20 条。
+
+两区编号独立，可以重号。普通反馈用 `admin_detail`、`admin_review`。admin_review 必须 confirm=true；非空 reply 追加消息并转 processing，可同时 status=closed，或仅改 status/internal_note。内部备注仅管理员可见，不进入公共消息。找回用 `admin_recovery_detail`、`admin_recovery_review`，复用 account 的核验、审核与审计流程；原 account 接口仍可用，包括用 `view="processed"` 查已审找回。
 
 所有管理员动作严格调用 `_require_admin_account`，先鉴权后验证业务参数/读工单，绑定管理员的小机不继承权限；只使用连接路径 Token 或 Bearer，拒绝自报身份、显式 token 和额外参数。`get_guide(game="feedback")` 只在当前真实账号通过管理员检查时追加 `_feedback_admin.md`，普通 Guide 不含管理员动作或内部备注字段。该附录无独立 Guide 入口。原list/detail/review请求向后兼容。
 

@@ -7,6 +7,8 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path
 
+from cedar_backend.account_recovery import recovery_detail_accounts
+
 
 ACTIONS = frozenset({"admin_recovery_list", "admin_recovery_detail", "admin_recovery_review"})
 TICKET_FIELDS = (
@@ -46,7 +48,7 @@ def _session_exists(path, game, player_id):
         ).fetchone() is not None
 
 
-def _save_evidence(ticket, human, machines, summaries, sessions_path, slot_player_id):
+def _save_evidence(ticket, target, machines, summaries, sessions_path, slot_player_id):
     evidence = []
     claimed = str(ticket["games"]).casefold()
     for game, aliases in _ALIASES.items():
@@ -54,8 +56,11 @@ def _save_evidence(ticket, human, machines, summaries, sessions_path, slot_playe
             continue
         # Bound AI storage is checked first. Human-owned saves are separate evidence.
         owners = [(machine, "bound_ai") for machine in machines]
-        if game != "garden_cat" and human:
-            owners.append((human, "human"))
+        if target["recoverable"]:
+            if not target["is_human"]:
+                owners.append((target["account"], "ai"))
+            elif game != "garden_cat":
+                owners.append((target["account"], "human"))
         checks = []
         for owner, kind in owners:
             for slot in range(1, 6):
@@ -85,27 +90,14 @@ def _detail(ticket_id, *, db_path, summaries, sessions_path, slot_player_id, err
         if row is None:
             raise error(-32602, "工单不存在或不可查看")
         ticket = dict(row)
-        column = "id" if ticket["account_kind"] == "id" else "username"
-        user = conn.execute(
-            f"""SELECT id, username, created_at FROM toy_users WHERE {column}=?
-                AND is_ai=0 AND deleted_at IS NULL AND deletion_requested_at_epoch IS NULL
-                AND scheduled_delete_at_epoch IS NULL""", (ticket["account"],),
-        ).fetchone()
-        human = dict(user) if user else None
-        machines = []
-        if human:
-            machines = [dict(row) for row in conn.execute(
-                """SELECT ai.id, ai.username, ai.created_at FROM user_bindings b
-                   JOIN toy_users ai ON ai.id=b.ai_user_id
-                   WHERE b.human_user_id=? AND ai.is_ai=1 AND ai.deleted_at IS NULL
-                   AND ai.deletion_requested_at_epoch IS NULL
-                   AND ai.scheduled_delete_at_epoch IS NULL ORDER BY ai.id""", (human["id"],),
-            )]
+        target, machines = recovery_detail_accounts(conn, ticket)
+    human = target["account"] if target["recoverable"] and target["is_human"] else None
     return {
         "ticket": ticket, "untrusted_text_notice": _DATA_NOTICE,
+        "target_account": target,
         "human_account": {"valid": human is not None, "account": human},
         "current_bound_machines": machines,
-        "save_evidence": _save_evidence(ticket, human, machines, summaries, sessions_path, slot_player_id),
+        "save_evidence": _save_evidence(ticket, target, machines, summaries, sessions_path, slot_player_id),
     }
 
 
@@ -119,7 +111,7 @@ def handle(arguments, raw_token, *, require_admin, list_tickets, review_ticket,
         "admin_recovery_detail": {"ticket_id"},
         "admin_recovery_review": {"ticket_id", "decision", "admin_note", "confirm"},
     }
-    if action not in fields or set(arguments) - fields[action] - {"action", "token"}:
+    if action not in fields or set(arguments) - fields[action] - {"action"}:
         raise error(-32602, "管理员找回操作包含不支持的参数")
     if action == "admin_recovery_list":
         view = arguments.get("view", "pending")

@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 import sqlite3
 import secrets
-from cedar_backend.account_recovery import RECOVERY_LINK_LIFETIME_SECONDS
+from cedar_backend.account_recovery import RECOVERY_LINK_LIFETIME_SECONDS, recovery_target
 import subprocess
 import time
 
@@ -89,10 +89,8 @@ def resend(backend, ticket_id, reviewer, *, send=False):
                     or not ticket["reset_token_id"] or not ticket["claim_until_epoch"]
                     or ticket["claim_until_epoch"] <= now):
                 raise MailOperationError("缺少原始有效找回信息，不能补发")
-            user = conn.execute("""SELECT username FROM toy_users WHERE id=? AND is_ai=0
-                AND deleted_at IS NULL AND deletion_requested_at_epoch IS NULL
-                AND scheduled_delete_at_epoch IS NULL""", (ticket["user_id"],)).fetchone()
-            if not user:
+            user = recovery_target(conn, "id", ticket["user_id"])
+            if not user or not user["recoverable"]:
                 raise MailOperationError("目标账号不可找回")
             reset = conn.execute("""SELECT token, user_id, used,
                 CAST(strftime('%s', expires_at) AS INTEGER) AS expires_epoch
@@ -157,10 +155,8 @@ def renew(backend, ticket_id, reviewer, *, expected_token_id=None, send=False):
                 raise MailOperationError("缺少原始找回信息")
             if expected_token_id is not None and ticket["reset_token_id"] != expected_token_id:
                 raise MailOperationError("链接记录已变化；拒绝重复或过时的续发操作")
-            user = conn.execute("""SELECT username FROM toy_users WHERE id=? AND is_ai=0
-                AND deleted_at IS NULL AND deletion_requested_at_epoch IS NULL
-                AND scheduled_delete_at_epoch IS NULL""", (ticket["user_id"],)).fetchone()
-            if not user:
+            user = recovery_target(conn, "id", ticket["user_id"])
+            if not user or not user["recoverable"]:
                 raise MailOperationError("目标账号不可找回")
             reset = conn.execute("""SELECT token, user_id, used,
                 CAST(strftime('%s', expires_at) AS INTEGER) AS expires_epoch

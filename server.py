@@ -2172,7 +2172,7 @@ def _tool_feedback(arguments, *, path_token=None, client_ip=None):
     user = _current_account(path_token)
     return json.dumps(feedback_tickets.handle_mcp(
         arguments, user["id"], client_ip or "unknown", store=_feedback_store(), error=_McpError,
-        admin_feedback=lambda arguments: _admin_feedback(arguments, path_token)), ensure_ascii=False)
+        admin_feedback=lambda arguments: _admin_feedback(arguments, path_token, mcp=True)), ensure_ascii=False)
 
 
 def _feedback_unread_reminder(raw_token):
@@ -2192,10 +2192,21 @@ def _feedback_unread_reminder(raw_token):
     return ""
 
 
-def _admin_feedback(arguments, raw_token):
+def _admin_feedback(arguments, raw_token, *, mcp=False):
+    if mcp and arguments["action"] in admin_feedback_mcp.RECOVERY_ACTIONS:
+        return _admin_recovery(arguments, raw_token)
     return admin_feedback_mcp.handle(
         arguments, raw_token, require_admin=_require_admin_account,
-        store=_feedback_store(), error=_McpError)
+        store=_feedback_store(), error=_McpError, include_recovery=mcp)
+
+
+def _admin_recovery(arguments, raw_token):
+    return admin_recovery_mcp.handle(
+        arguments, raw_token, require_admin=_require_admin_account,
+        list_tickets=_admin_recovery_tickets, review_ticket=_review_recovery_ticket,
+        db_path=TURTLE_DB_PATH, sessions_path=SESSIONS_DB_PATH,
+        summaries={"garden_cat": _garden_cat_save_summary, "workkk": _workkk_save_summary},
+        slot_player_id=_account_slot_player_id, error=_McpError)
 
 
 def _admin_recovery_tickets(view="pending", page=1):
@@ -2677,9 +2688,9 @@ def _unbind_account_email(raw_token, password):
 
 _MACHINE_PASSWORD_RECOVERY_MESSAGE = (
     "这是小机账号。已绑定人类的小机，请让绑定的人类在『我的 -> 我的小机 -> 重置密码』中设置新密码；"
-    "未绑定的小机请联系管理员。"
+    "未绑定的小机可在首页“忘记密码”提交人工找回申请。"
 )
-_NO_EMAIL_RECOVERY_MESSAGE = "该账号未绑定邮箱，无法自助找回，请联系管理员"
+_NO_EMAIL_RECOVERY_MESSAGE = "该账号未绑定邮箱，可在首页“忘记密码”提交人工找回申请"
 
 
 def _account_security_http_status(exc):
@@ -4323,19 +4334,15 @@ def _finalize_play_response(
 def _tool_account(arguments, user_agent="", path_token=None, client_ip=None):
     return mcp_dispatch._tool_account(
         arguments, user_agent, path_token, client_ip,
-        SESSIONS_DB_PATH=SESSIONS_DB_PATH,
-        TURTLE_DB_PATH=TURTLE_DB_PATH,
         _McpError=_McpError,
         _account_deletion_status=_account_deletion_status,
         _account_my_saves=_account_my_saves,
-        _account_slot_player_id=_account_slot_player_id,
-        _admin_recovery_tickets=_admin_recovery_tickets,
+        _admin_recovery=_admin_recovery,
         _cancel_account_deletion=_cancel_account_deletion,
         _change_password=_change_password,
         _claim_guest_saves=_claim_guest_saves,
         _delete_account=_delete_account,
         _delete_save=_delete_save,
-        _garden_cat_save_summary=_garden_cat_save_summary,
         _generate_binding_token=_generate_binding_token,
         _get_bindings=_get_bindings,
         _get_profile=_get_profile,
@@ -4344,14 +4351,11 @@ def _tool_account(arguments, user_agent="", path_token=None, client_ip=None):
         _login_or_register_ai=_login_or_register_ai,
         _rename_bound_machine=_rename_bound_machine,
         _rename_self=_rename_self,
-        _require_admin_account=_require_admin_account,
         _reset_machine_password=_reset_machine_password,
-        _review_recovery_ticket=_review_recovery_ticket,
         _rotate_ai_token=_rotate_ai_token,
         _save_slot_from_account_arguments=_save_slot_from_account_arguments,
         _set_avatar=_set_avatar,
-        _workkk_save_summary=_workkk_save_summary,
-        admin_recovery_mcp=admin_recovery_mcp,
+        recovery_actions=admin_recovery_mcp.ACTIONS,
         json=json,
     )
 

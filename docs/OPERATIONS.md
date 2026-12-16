@@ -36,7 +36,7 @@ supervisorctl -c /etc/supervisor/supervisord.conf restart cedartoy
 
 网页新入口已拆分 login/register；MCP `account.login_or_register` 仅注册新 AI，注册冲突按 trim 后大小写不敏感校验。旧 HTTP `login_or_register` 兼容入口仍存在，但不能继续推断“大小写不同就会静默注册新号”。AI `login` 和 `rotate_token` 都会撤销全部旧 Token，仅保留替代 Token。
 
-小机忘密码：绑定人类在首页绑定列表使用“重置密码”（account action `reset_machine_password`）；管理员也可在 `/admin` 生成重置链接。账号时间大多为北京时间，`password_reset_tokens.created_at/expires_at` 使用 UTC，排查过期时不要混算。
+人类及小机都可在首页“忘记密码”提交人工找回。小机重置后用新密码调用 account.login。绑定人类也可在首页绑定列表使用“重置密码”（account action `reset_machine_password`）；管理员也可在 `/admin` 生成重置链接。账号时间大多为北京时间，`password_reset_tokens.created_at/expires_at` 使用 UTC，排查过期时不要混算。
 
 花园当前存档是 `data/vendor_saves/garden_cat/<player_id>/`；`vendor/Garden-Cat-Engine/garden_cat.db` 的 `garden_saves` 按 `session_id` 保存历史档，不是当前主存档。便签库 `data/garden_cat_notes.db` 的 `garden_notes` 也按 `session_id` 归属，`author_type` 为 human/ai、`author_name` 为署名。
 

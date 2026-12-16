@@ -342,7 +342,7 @@ class AccountSecurityRoundTwoTests(unittest.TestCase):
         machine = server._start_password_recovery("Machine", client_ip="8.8.8.8")
         self.assertEqual(machine["state"], "machine")
         self.assertIn("我的 -> 我的小机 -> 重置密码", machine["message"])
-        self.assertIn("未绑定的小机请联系管理员", machine["message"])
+        self.assertIn("未绑定的小机可在首页“忘记密码”提交人工找回申请", machine["message"])
 
         self._bind_email("recover@example.com")
         self._age_all_codes()

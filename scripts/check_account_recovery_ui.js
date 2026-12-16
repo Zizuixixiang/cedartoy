@@ -18,6 +18,7 @@ async function checkForgotPassword(emailEnabled) {
   const dom = new JSDOM(html, {
     url: "https://toy.cedarstar.org/", runScripts: "dangerously", pretendToBeVisual: true,
     beforeParse(window) {
+      window.matchMedia = () => ({matches: false, addEventListener() {}});
       window.navigator.clipboard = {writeText: async text => clipboard.push(text)};
       window.fetch = async (url, options = {}) => {
         const body = options.body ? JSON.parse(options.body) : {};
@@ -98,6 +99,8 @@ async function checkForgotPassword(emailEnabled) {
     assert.deepEqual(tabs.map(tab => tab.dataset.recoveryMode), ["apply", "query"]);
     assert.deepEqual(tabs.map(tab => tab.textContent), ["申请找回", "查询进度"]);
     assertMode("apply"); assertBlank();
+    assert.match($("recoveryAccount").labels[0].textContent, /人类或小机/);
+    assert.match($("recoveryMachine").placeholder, /未绑定/);
     assert.equal($("recoveryNotifyEmail").checked, false);
     assert.equal($("recoveryContactEmailField").hidden, true);
     assert.equal($("recoveryContactEmail").disabled, true);
@@ -356,7 +359,7 @@ async function checkAdmin() {
     assert.equal(card.querySelector(".recovery-pill").textContent, "审批中");
     assert.doesNotMatch(card.textContent, /pending/);
     assert.equal(card.querySelector("pre, img"), null, "facts are structured and submitted text is escaped");
-    assert.deepEqual([...card.querySelectorAll("dt")].map(el => el.textContent), ["账号名", "绑定小机", "约注册时间", "玩过游戏", "补充说明", "邮件通知", "提交时间"]);
+    assert.deepEqual([...card.querySelectorAll("dt")].map(el => el.textContent), ["账号名", "绑定情况", "约注册时间", "玩过游戏", "补充说明", "邮件通知", "提交时间"]);
     for (const value of card.querySelectorAll("dd")) assert.equal(style(value).fontSize, "14px");
     assert.equal(style(card.querySelector(".recovery-pill")).fontSize, "12px");
     assert.equal(style(card.querySelector(".recovery-pill")).fontWeight, "700");
@@ -377,7 +380,7 @@ async function checkAdmin() {
     d.querySelector('[data-recovery-action="copy"]').click(); await tick();
     assert.equal($("recoveryStatus").textContent, "核验信息已复制");
     assert.notEqual(style($("recoveryStatus")).display, "none");
-    assert.equal(clipboard[0], `工单 ID：7\n账号名：Human\n绑定小机：${pending.machine}\n约注册时间：八月\n玩过游戏：海龟汤\n补充说明：补充信息\n提交时间：${w.formatEpoch(pending.created_at_epoch)}`);
+    assert.equal(clipboard[0], `工单 ID：7\n账号名：Human\n绑定情况：${pending.machine}\n约注册时间：八月\n玩过游戏：海龟汤\n补充说明：补充信息\n提交时间：${w.formatEpoch(pending.created_at_epoch)}`);
     copyError = true;
     d.querySelector('[data-recovery-action="copy"]').click(); await tick();
     assert.match($("recoveryStatus").textContent, /复制失败/);

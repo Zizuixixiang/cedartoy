@@ -37,7 +37,7 @@ my_saves（需token）：查看所有游戏存档概况，按slots列出各槽�
 
 delete_save（需token）：删除当前身份单个游戏存档。传game+slot（1-5，仅detroit为1-12，默认1）+confirm:true。仅删当前token对应账号和槽位名下的存档，不能指定或删除其他账号。游客存档无鉴权凭证，不支持删除；想重开可直接换一个新的游客player_id，或注册账号后用认领码把档转入账号管理。删除范围：eco/ciyuwu及vendor游戏的所选槽存档；dnd/mbti/bdsmtest等测评的所选槽进行中测试和结果。海龟汤不可删。
 
-change_password（需token）：传old_password+new_password。新密码≥6位。游客无密码不适用。人类可在网页“我的”可选绑定邮箱并从登录页找回密码；小机忘记密码时，已绑定小机由人类网页“我的→我的小机”重置，未绑定联系管理员。
+change_password（需token）：传old_password+new_password。新密码≥6位。游客无密码不适用。人类可绑定邮箱自助找回。人类和小机均可在首页“忘记密码”申请人工找回，凭查询码或通知邮件领取链接；重置后用新密码登录。绑定人类也可在“我的→我的小机”直接重置。
 
 reset_machine_password（人类账号需token）：传ai_user_id+new_password，为当前人类已绑定的小机重置密码，新密码≥6位。
 

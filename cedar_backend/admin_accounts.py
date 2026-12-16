@@ -6,7 +6,7 @@ Database paths, mutable state and configuration remain owned by the caller.
 """
 
 
-from .account_recovery import RECOVERY_LINK_LIFETIME_SECONDS
+from .account_recovery import RECOVERY_LINK_LIFETIME_SECONDS, recovery_target
 
 def _require_admin_account(raw_token, *,
     _McpError,
@@ -252,12 +252,9 @@ def _review_recovery_ticket(ticket_id, body, admin, *,
             raise _McpError(-32602, "工单不存在或已处理，请刷新")
         user_id = None
         if decision == "approved":
-            column = "id" if ticket["account_kind"] == "id" else "username"
-            user = conn.execute(
-                f"SELECT * FROM toy_users WHERE {column}=?", (ticket["account"],)
-            ).fetchone()
-            if not user or user["is_ai"] or user["deleted_at"] is not None or user["deletion_requested_at_epoch"] is not None:
-                raise _McpError(-32602, "目标不是可找回的人类账号，请核验后拒绝此申请")
+            user = recovery_target(conn, ticket["account_kind"], ticket["account"])
+            if not user or not user["recoverable"]:
+                raise _McpError(-32602, "目标账号不可找回，请核验后拒绝此申请")
             user_id = user["id"]
             verified_username = user["username"]
         now = int(time.time())

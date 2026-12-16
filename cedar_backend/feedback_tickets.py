@@ -197,6 +197,15 @@ def close_expired(conn, now):
         ), created_at_epoch) <= ?""", (now, now - AUTO_CLOSE_AFTER)).rowcount
 
 
+def _pending_recovery_page(conn, page):
+    total = conn.execute("SELECT count(*) FROM account_recovery_tickets WHERE status='pending'").fetchone()[0]
+    rows = conn.execute(
+        """SELECT id, account_kind, account, status, created_at_epoch FROM account_recovery_tickets
+           WHERE status='pending' ORDER BY id DESC LIMIT ? OFFSET ?""",
+        (PAGE_SIZE, (page - 1) * PAGE_SIZE)).fetchall()
+    return {"tickets": [dict(row) for row in rows], "total": total, "page": page, "page_size": PAGE_SIZE}
+
+
 class FeedbackStore:
     def __init__(self, connect, error, ip_hash, *, normalize_email=None, send_email=None):
         self.connect, self.error, self.ip_hash = connect, error, ip_hash
@@ -328,7 +337,7 @@ class FeedbackStore:
             self._message(conn, ticket_id, "player", owner_id, content, now, ip_hash)
             return {"ok": True, "ticket_id": ticket_id, **({"query_code": code} if code else {})}
 
-    def listing(self, owner_id=None, *, admin=False, status="all", page=1, unread_only=False):
+    def listing(self, owner_id=None, *, admin=False, status="all", page=1, unread_only=False, recovery_page=None):
         self.integer(page, "page", 1000000)
         self.choice(status, ("all",) + STATUSES, "status")
         if type(unread_only) is not bool:
@@ -360,9 +369,17 @@ class FeedbackStore:
                 FROM feedback_tickets t""" + where +
                 " ORDER BY " + order + " LIMIT ? OFFSET ?",
                 values + [PAGE_SIZE, (page-1)*PAGE_SIZE]).fetchall()
+            overview = {}
+            if admin and recovery_page is not None:
+                # Both queues and their counts come from this read snapshot of the account DB.
+                feedback_pending = total if status == "pending" else conn.execute(
+                    "SELECT count(*) FROM feedback_tickets WHERE status='pending'").fetchone()[0]
+                recovery = _pending_recovery_page(conn, recovery_page)
+                overview = {"pending_counts": {"feedback": feedback_pending, "recovery": recovery["total"]},
+                            "recovery": recovery}
         return {"tickets": [dict(row) if admin else {**dict(row), "unread": row["id"] in unread_ids} for row in rows],
                 "total": total, "page": page, "page_size": PAGE_SIZE,
-                **({"unread_count": len(unread_ids)} if not admin else {})}
+                **({"unread_count": len(unread_ids)} if not admin else {}), **overview}
 
     def _code_hash(self, code):
         if not isinstance(code, str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}", code):

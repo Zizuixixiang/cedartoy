@@ -8,6 +8,42 @@ Database paths, mutable state and configuration remain owned by the caller.
 
 RECOVERY_LINK_LIFETIME_SECONDS = 48 * 3600
 
+# "u" is the target toy_users row. As with direct reset links, a legacy AI
+# bound to multiple humans has ambiguous ownership and cannot receive a link.
+_RECOVERABLE_ACCOUNT = """u.deleted_at IS NULL AND u.deletion_requested_at_epoch IS NULL
+    AND u.scheduled_delete_at_epoch IS NULL AND (u.is_ai=0 OR
+    (u.is_ai=1 AND (SELECT COUNT(*) FROM user_bindings WHERE ai_user_id=u.id) <= 1))"""
+
+
+def recovery_target(conn, kind, account):
+    column = {"id": "u.id", "username": "u.username COLLATE BINARY"}.get(kind)
+    if column is None:
+        return None
+    return conn.execute(
+        f"""SELECT u.id, u.username, u.created_at, u.is_ai, ({_RECOVERABLE_ACCOUNT}) AS recoverable
+            FROM toy_users u WHERE {column}=?""", (account,),
+    ).fetchone()
+
+
+def recovery_detail_accounts(conn, ticket):
+    # After approval the stable ID wins, even if the original name is reused.
+    row = (recovery_target(conn, "id", ticket["user_id"]) if ticket["user_id"] is not None
+           else recovery_target(conn, ticket["account_kind"], ticket["account"]))
+    account = {k: row[k] for k in ("id", "username", "created_at")} if row else None
+    target = {"exists": row is not None, "is_human": bool(row and row["is_ai"] == 0),
+              "recoverable": bool(row and row["recoverable"]), "account": account}
+    machines = []
+    if target["is_human"] and target["recoverable"]:
+        machines = [dict(r) for r in conn.execute(
+            """SELECT ai.id, ai.username, ai.created_at FROM user_bindings b
+               JOIN toy_users ai ON ai.id=b.ai_user_id
+               WHERE b.human_user_id=? AND ai.is_ai=1 AND ai.deleted_at IS NULL
+               AND ai.deletion_requested_at_epoch IS NULL
+               AND ai.scheduled_delete_at_epoch IS NULL ORDER BY ai.id""", (row["id"],),
+        )]
+    return target, machines
+
+
 def _generate_reset_link(user_id, *,
     _McpError,
     _create_reset_token,
@@ -148,14 +184,10 @@ def _submit_recovery_ticket(body, client_ip, *,
         ).fetchone()[0]
         if count >= 5:
             raise _McpError(RATE_LIMIT_ERROR_CODE, "此网络今日申请次数较多，请稍后再试")
-        if kind == "username" and not conn.execute(
-            """SELECT 1 FROM toy_users WHERE username = ? COLLATE BINARY
-               AND is_ai = 0 AND deleted_at IS NULL
-               AND deletion_requested_at_epoch IS NULL
-               AND scheduled_delete_at_epoch IS NULL""",
-            (account,),
-        ).fetchone():
-            raise _McpError(-32602, "账号名不存在")
+        if kind == "username":
+            target = recovery_target(conn, kind, account)
+            if not target or not target["recoverable"]:
+                raise _McpError(-32602, "账号名不存在")
         while True:
             code = "".join(secrets.choice(_RECOVERY_CODE_ALPHABET) for _ in range(12))
             query_code = "-".join(code[i:i + 4] for i in range(0, 12, 4))
@@ -234,11 +266,8 @@ def _query_recovery_ticket(body, *,
         result = {"ok": True, "status": ticket["status"], "admin_note": ticket["admin_note"]}
         if ticket["status"] != "approved":
             return result
-        user = conn.execute(
-            "SELECT is_ai, deleted_at, deletion_requested_at_epoch FROM toy_users WHERE id=?",
-            (ticket["user_id"],),
-        ).fetchone()
-        if not user or user[0] or user[1] is not None or user[2] is not None:
+        user = recovery_target(conn, "id", ticket["user_id"])
+        if not user or not user["recoverable"]:
             return {"ok": True, "status": "unavailable", "message": "申请暂不可领取，请联系管理员。"}
         reset = conn.execute(
             "SELECT used, CAST(strftime('%s', expires_at) AS INTEGER) FROM password_reset_tokens WHERE id=?",
@@ -387,11 +416,11 @@ def _reset_password_token_info(reset_token, *,
     reset_token = reset_token if isinstance(reset_token, str) else ""
     with _db_connect() as conn:
         reset = conn.execute(
-            """
+            f"""
             SELECT r.used, r.expires_at <= datetime('now') AS expired,
-                   u.username, u.deletion_requested_at_epoch
+                   u.username
             FROM password_reset_tokens AS r
-            LEFT JOIN toy_users AS u ON u.id = r.user_id
+            LEFT JOIN toy_users AS u ON u.id = r.user_id AND {_RECOVERABLE_ACCOUNT}
             WHERE r.token = ? OR (r.token = ? AND r.token NOT LIKE 'sha256:%')
             """,
             (_reset_token_hash(reset_token), reset_token),
@@ -402,8 +431,8 @@ def _reset_password_token_info(reset_token, *,
         raise _McpError(-32602, "该链接已使用")
     if bool(reset["expired"]):
         raise _McpError(-32602, "链接已过期")
-    if reset["username"] is None or reset["deletion_requested_at_epoch"] is not None:
-        raise _McpError(-32602, "账号不存在或处于待注销状态，不能重置密码")
+    if reset["username"] is None:
+        raise _McpError(-32602, "账号不存在、待注销或归属不明确，不能重置密码")
     return {"username": reset["username"]}
 
 
@@ -435,12 +464,9 @@ def _reset_password_by_token(reset_token, new_password, *,
             raise _McpError(-32602, "该链接已使用")
         if bool(reset["expired"]):
             raise _McpError(-32602, "链接已过期")
-        user = conn.execute(
-            "SELECT deletion_requested_at_epoch FROM toy_users WHERE id = ?",
-            (int(reset["user_id"]),),
-        ).fetchone()
-        if not user or user[0] is not None:
-            raise _McpError(-32602, "账号处于待注销状态，不能重置密码")
+        user = recovery_target(conn, "id", reset["user_id"])
+        if not user or not user["recoverable"]:
+            raise _McpError(-32602, "账号不存在、待注销或归属不明确，不能重置密码")
         if len(new_password) < 6:
             raise _McpError(-32602, "新密码至少 6 位")
         conn.execute(

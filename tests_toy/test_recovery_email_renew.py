@@ -83,7 +83,7 @@ class RecoveryEmailRenewTests(unittest.TestCase):
             "UPDATE password_reset_tokens SET token='mismatch'",
             "UPDATE password_reset_tokens SET user_id=2",
             "UPDATE toy_users SET deletion_requested_at_epoch=1 WHERE id=1",
-            "UPDATE toy_users SET is_ai=1 WHERE id=1",
+            "UPDATE toy_users SET scheduled_delete_at_epoch=1 WHERE id=1",
             "UPDATE toy_users SET is_admin=0 WHERE id=3",
         ]
         for sql in cases:

@@ -762,19 +762,15 @@ def _finalize_play_response(response, *, game, action, account_user, account_pla
 
 
 def _tool_account(arguments, user_agent, path_token, client_ip, *,
-    SESSIONS_DB_PATH,
-    TURTLE_DB_PATH,
     _McpError,
     _account_deletion_status,
     _account_my_saves,
-    _account_slot_player_id,
-    _admin_recovery_tickets,
+    _admin_recovery,
     _cancel_account_deletion,
     _change_password,
     _claim_guest_saves,
     _delete_account,
     _delete_save,
-    _garden_cat_save_summary,
     _generate_binding_token,
     _get_bindings,
     _get_profile,
@@ -783,14 +779,11 @@ def _tool_account(arguments, user_agent, path_token, client_ip, *,
     _login_or_register_ai,
     _rename_bound_machine,
     _rename_self,
-    _require_admin_account,
     _reset_machine_password,
-    _review_recovery_ticket,
     _rotate_ai_token,
     _save_slot_from_account_arguments,
     _set_avatar,
-    _workkk_save_summary,
-    admin_recovery_mcp,
+    recovery_actions,
     json,
 ):
     action = arguments.get("action")
@@ -817,14 +810,9 @@ def _tool_account(arguments, user_agent, path_token, client_ip, *,
         result = _generate_binding_token(raw_token)
         return json.dumps(result, ensure_ascii=False)
     raw_token = arguments.get("token") or path_token
-    if isinstance(action, str) and action in admin_recovery_mcp.ACTIONS:
-        result = admin_recovery_mcp.handle(
-            arguments, raw_token, require_admin=_require_admin_account,
-            list_tickets=_admin_recovery_tickets, review_ticket=_review_recovery_ticket,
-            db_path=TURTLE_DB_PATH, sessions_path=SESSIONS_DB_PATH,
-            summaries={"garden_cat": _garden_cat_save_summary, "workkk": _workkk_save_summary},
-            slot_player_id=_account_slot_player_id, error=_McpError,
-        )
+    if isinstance(action, str) and action in recovery_actions:
+        # account historically accepts an explicit token. Only business fields reach the handler.
+        result = _admin_recovery({k: v for k, v in arguments.items() if k != "token"}, raw_token)
         return json.dumps(result, ensure_ascii=False)
     if action == "rotate_token":
         result = _rotate_ai_token(raw_token)

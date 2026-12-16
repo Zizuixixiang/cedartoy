@@ -3922,13 +3922,13 @@
         <p class="modal-hint" id="forgotPasswordHint">请填写信息供管理员核验，一般会在 48 小时内完成审核，提交成功后请保存工单号和查询码。</p>
         <div id="recoveryFields">
           <div id="recoveryApplyFields">
-            <div class="field"><label class="field-label" for="recoveryAccount">人类账号</label>
+            <div class="field"><label class="field-label" for="recoveryAccount">要找回的账号（人类或小机）</label>
               <div class="recovery-account-row">
                 <select id="recoveryAccountKind" aria-label="账号输入类型"><option value="" selected disabled>请选择</option><option value="username">账号名</option><option value="id">数字 ID</option></select>
                 <input id="recoveryAccount" maxlength="20" autocomplete="off" placeholder="填写需要找回的账号名或 ID">
               </div>
             </div>
-            <label class="field"><span class="field-label">绑定小机的名字 / ID</span><input id="recoveryMachine" maxlength="100" placeholder="没有绑定或记不清请注明"></label>
+            <label class="field"><span class="field-label">绑定对象的账号名 / ID</span><input id="recoveryMachine" maxlength="100" placeholder="未绑定请填“未绑定”，记不清请注明"></label>
             <label class="field"><span class="field-label">大概注册时间</span><input id="recoveryRegistered" maxlength="100" placeholder="例如 2026 年 8 月，记不清请注明"></label>
             <label class="field"><span class="field-label">玩过的游戏</span><input id="recoveryGames" maxlength="500" placeholder="尽量填写记得的游戏名称"></label>
             <label class="field"><span class="field-label">补充说明（选填）</span><textarea id="recoveryExplanation" maxlength="2000" rows="3" placeholder="请勿填写密码等敏感信息"></textarea></label>
@@ -9369,11 +9369,11 @@
       const body = mode === "apply" ? {account_kind, account} : {query_code};
       if (mode === "apply") {
         if (!["username", "id"].includes(account_kind)) { message.textContent = "请选择账号输入类型"; return; }
-        if (!account) { message.textContent = "请输入人类账号名或 ID"; return; }
+        if (!account) { message.textContent = "请输入要找回的账号名或 ID"; return; }
         Object.assign(body, {machine: $("recoveryMachine").value.trim(), registered_about: $("recoveryRegistered").value.trim(),
           games: $("recoveryGames").value.trim(), explanation: $("recoveryExplanation").value.trim()});
         if (!body.machine || !body.registered_about || !body.games) {
-          message.textContent = "请填写绑定小机、大概注册时间和玩过的游戏；记不清可注明。"; return;
+          message.textContent = "请填写绑定情况、大概注册时间和玩过的游戏；记不清可注明。"; return;
         }
         if ($("recoveryNotifyEmail").checked) {
           const emailInput = $("recoveryContactEmail");

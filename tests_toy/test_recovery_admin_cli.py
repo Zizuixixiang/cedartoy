@@ -86,6 +86,25 @@ class RecoveryAdminCliTests(unittest.TestCase):
         self.assertTrue(garden["checks"][1]["has_cat"])
         self.assertEqual(garden["checks"][1]["encyclopedia_count"], 2)
 
+    def test_inspect_machine_checks_own_slots_even_after_rename(self):
+        with sqlite3.connect(self.db) as conn:
+            conn.execute("UPDATE account_recovery_tickets SET account='Virel小羽'")
+            conn.execute("DELETE FROM user_bindings")
+        self.assertEqual(self.run_cli("approve", "6", "--note", "已核验")[0], 0)
+        with sqlite3.connect(self.db) as conn:
+            conn.execute("UPDATE toy_users SET username='Renamed' WHERE id=2")
+            conn.execute("INSERT INTO toy_users(id,username) VALUES(4,'Virel小羽')")
+        code, result = self.run_cli("inspect", "6")
+        self.assertEqual(code, 0)
+        target = result["target_account"]
+        self.assertTrue(target["recoverable"])
+        self.assertFalse(target["is_human"])
+        self.assertEqual(target["account"]["username"], "Renamed")
+        self.assertEqual(result["current_bound_machines"], [])
+        checks = result["save_evidence"]["games"][0]["checks"]
+        self.assertEqual([(c["owner_kind"], c["user_id"], c["slot"]) for c in checks],
+                         [("ai", 2, n) for n in range(1, 6)])
+
     def test_missing_and_corrupt_save_are_unavailable(self):
         for content in (None, "bad json"):
             if content:
@@ -164,6 +183,8 @@ class RecoveryAdminCliTests(unittest.TestCase):
         self.assertEqual(result["reviewer"]["id"], 3)
 
     def test_ineligible_and_missing_targets_and_ticket(self):
+        with sqlite3.connect(self.db) as conn:
+            conn.execute("UPDATE toy_users SET scheduled_delete_at_epoch=1 WHERE id=2")
         for account in ("Missing", "Virel小羽"):
             with sqlite3.connect(self.db) as conn:
                 conn.execute("UPDATE account_recovery_tickets SET account=?", (account,))
@@ -173,6 +194,10 @@ class RecoveryAdminCliTests(unittest.TestCase):
             code, _ = self.run_cli("approve", "6", "--note", "核验")
             self.assertEqual(code, 1)
             self.assertEqual(self.ticket()["status"], "pending")
+        with sqlite3.connect(self.db) as conn:
+            conn.execute("UPDATE account_recovery_tickets SET account_kind='unknown', account='Amber'")
+        self.assertFalse(self.run_cli("inspect", "6")[1]["target_account"]["recoverable"])
+        self.assertEqual(self.run_cli("approve", "6", "--note", "核验")[0], 1)
         self.assertEqual(self.run_cli("inspect", "999")[0], 1)
 
     def test_real_entrypoint_from_other_cwd_and_missing_db_not_created(self):

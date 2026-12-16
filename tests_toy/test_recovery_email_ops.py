@@ -52,6 +52,29 @@ class RecoveryEmailOpsTests(unittest.TestCase):
                     "reviewed_at_epoch", "claim_until_epoch", "status", "contact_email", "admin_note"):
             self.assertEqual(before[key], after[key], key)
 
+    def test_machine_mail_retry_and_renew_use_reviewed_id(self):
+        with sqlite3.connect(self.db) as conn:
+            conn.execute("""INSERT INTO account_recovery_tickets
+                (id,account_kind,account,machine,registered_about,games,explanation,query_code_hash,ip_hash,
+                 created_at_epoch,contact_email) VALUES
+                (7,'id','2','未绑定','八月','花园','','fixture_hash','fixture_ip',1,'ai@example.invalid')""")
+            conn.execute("DELETE FROM user_bindings")
+        error = server._McpError(-1, "fixture", {"reason": "email_provider_not_configured"})
+        with patch.object(server, "_send_recovery_email", side_effect=error):
+            code, review = self.run_cli("approve", "7", "--note", "已核验")
+        self.assertEqual((code, review["email_status"]), (0, "failed"))
+        with patch.object(server, "_send_recovery_email") as send:
+            self.assertEqual(self.run_cli("resend", "7", "--send")[0], 0)
+            with sqlite3.connect(self.db) as conn:
+                tid = conn.execute("SELECT reset_token_id FROM account_recovery_tickets WHERE id=7").fetchone()[0]
+                conn.execute("UPDATE password_reset_tokens SET expires_at=datetime('now') WHERE id=?", (tid,))
+            self.assertEqual(self.run_cli("renew", "7", "--expected-token-id", str(tid), "--send")[0], 0)
+            self.assertEqual(send.call_count, 2)
+            for call in send.call_args_list:
+                self.assertEqual(call.args[0], "ai@example.invalid")
+                self.assertEqual(call.kwargs["verified_username"], "Virel小羽")
+            self.assertNotEqual(send.call_args_list[0].args[3], send.call_args_list[1].args[3])
+
     def test_delivery_failure_is_not_retryable(self):
         with patch.object(server, "_send_recovery_email", side_effect=RuntimeError("private-secret")) as send:
             code, result = self.run_cli("resend", "6", "--send")

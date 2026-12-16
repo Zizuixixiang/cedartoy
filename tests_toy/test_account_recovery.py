@@ -70,6 +70,8 @@ class AccountRecoveryTests(unittest.TestCase):
 
     def test_notification_cannot_bypass_identity_validation(self):
         with patch.object(server, "_send_recovery_email") as send:
+            with self._connect() as conn:
+                conn.execute("UPDATE toy_users SET deleted_at=CURRENT_TIMESTAMP WHERE id=?", (self.ai_id,))
             for account in (self.ai_id, 999999):
                 _, tid = self.submit(account=str(account), account_kind="id",
                                      notify_email=True, contact_email="contact@example.invalid")
@@ -425,7 +427,7 @@ class AccountRecoveryTests(unittest.TestCase):
             conn.execute("UPDATE toy_users SET deleted_at=CURRENT_TIMESTAMP WHERE id=?", (deleted,))
             conn.execute("UPDATE toy_users SET deletion_requested_at_epoch=? WHERE id=?", (int(time.time()), deleting))
             conn.execute("UPDATE toy_users SET scheduled_delete_at_epoch=? WHERE id=?", (int(time.time()) + 86400, scheduled))
-        for account in ("human", "HUMAN", "Missing", "Machine", "DeletedHuman", "DeletingHuman", "ScheduledHuman"):
+        for account in ("human", "HUMAN", "Missing", "machine", "DeletedHuman", "DeletingHuman", "ScheduledHuman"):
             with self.subTest(account=account), self.assertRaises(server._McpError) as caught:
                 self.submit(account)
             self.assertEqual((caught.exception.code, caught.exception.message), (-32602, "账号名不存在"))
@@ -492,10 +494,36 @@ class AccountRecoveryTests(unittest.TestCase):
         server._query_recovery_ticket(body)
         server._query_recovery_ticket(by_id)
 
-    def test_ai_and_pending_deletion_cannot_be_approved_or_claimed(self):
-        _, tid = self.submit(str(self.ai_id), account_kind="id")
-        with self.assertRaises(server._McpError):
-            self.approve(tid)
+    def test_ineligible_ai_cannot_be_approved_claimed_or_reset(self):
+        receipt, tid = self.submit("Machine")
+        self.approve(tid)
+        token = server._query_recovery_ticket(receipt)["reset_url"].split("=", 1)[1]
+        _, pending = self.submit(str(self.ai_id), account_kind="id")
+        def assert_blocked():
+            with self.assertRaises(server._McpError):
+                self.submit("Machine")
+            with self.assertRaises(server._McpError):
+                self.approve(pending)
+            self.assertEqual(server._query_recovery_ticket(receipt)["status"], "unavailable")
+            with self.assertRaises(server._McpError):
+                server._reset_password_token_info(token)
+            with self.assertRaises(server._McpError):
+                server._reset_password_by_token(token, "unusable-password")
+            self.assertEqual(self.tokens()[0]["used"], 0)
+
+        for field in ("deleted_at", "deletion_requested_at_epoch", "scheduled_delete_at_epoch"):
+            with self.subTest(field=field):
+                with self._connect() as conn:
+                    conn.execute(f"UPDATE toy_users SET {field}=1 WHERE id=?", (self.ai_id,))
+                assert_blocked()
+                with self._connect() as conn:
+                    conn.execute(f"UPDATE toy_users SET {field}=NULL WHERE id=?", (self.ai_id,))
+        with self._connect() as conn:
+            conn.execute("INSERT INTO user_bindings(human_user_id,ai_user_id) VALUES(?,?)",
+                         (self.other_human_id, self.ai_id))
+        assert_blocked()
+
+    def test_pending_deletion_cannot_be_approved_or_claimed(self):
         body, human_tid = self.submit()
         self.approve(human_tid)
         with self._connect() as conn:

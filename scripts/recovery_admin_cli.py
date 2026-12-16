@@ -16,6 +16,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from scripts import recovery_email_ops as mail_ops
+from cedar_backend.account_recovery import recovery_detail_accounts
 TICKET_FIELDS = (
     "id", "account_kind", "account", "machine", "registered_about", "games",
     "explanation", "status", "admin_note", "user_id", "created_at_epoch",
@@ -79,12 +80,12 @@ def list_tickets(db_path, view, page):
             "page": page, "page_size": 20, "untrusted_text_notice": NOTICE}
 
 
-def garden_evidence(backend, machines):
+def garden_evidence(backend, owners, owner_kind):
     checks = []
-    for machine in machines:
+    for owner in owners:
         for slot in range(backend.MIN_SAVE_SLOT, backend.MAX_SAVE_SLOT + 1):
-            player_id = backend._account_slot_player_id(machine["id"], slot)
-            check = {"owner_kind": "bound_ai", "user_id": machine["id"], "slot": slot,
+            player_id = backend._account_slot_player_id(owner["id"], slot)
+            check = {"owner_kind": owner_kind, "user_id": owner["id"], "slot": slot,
                      "status": "unavailable"}
             try:
                 summary = backend._garden_cat_save_summary(player_id)
@@ -112,34 +113,17 @@ def inspect_ticket(backend, ticket_id):
         if row is None:
             raise CliError("工单不存在")
         ticket = dict(row)
-        column = "id" if ticket["account_kind"] == "id" else "username"
-        row = conn.execute(
-            f"""SELECT id, username, created_at, is_ai, deleted_at,
-                deletion_requested_at_epoch FROM toy_users WHERE {column}=?""",
-            (ticket["account"],),
-        ).fetchone()
-        exists = row is not None
-        # Match _review_recovery_ticket's current target eligibility exactly.
-        recoverable = bool(exists and not row["is_ai"] and row["deleted_at"] is None
-                           and row["deletion_requested_at_epoch"] is None)
-        human = {key: row[key] for key in ("id", "username", "created_at")} if exists else None
-        machines = []
-        if exists and not row["is_ai"]:
-            machines = [dict(r) for r in conn.execute(
-                """SELECT ai.id, ai.username, ai.created_at FROM user_bindings b
-                   JOIN toy_users ai ON ai.id=b.ai_user_id
-                   WHERE b.human_user_id=? AND ai.is_ai=1 AND ai.deleted_at IS NULL
-                   AND ai.deletion_requested_at_epoch IS NULL
-                   AND ai.scheduled_delete_at_epoch IS NULL ORDER BY ai.id""", (row["id"],),
-            )]
+        target, machines = recovery_detail_accounts(conn, ticket)
+    own_ai = target["recoverable"] and not target["is_human"]
+    owners = [target["account"]] if own_ai else machines
+    garden = garden_evidence(backend, owners, "ai" if own_ai else "bound_ai")
     return {"ticket": ticket, "untrusted_text_notice": NOTICE,
-            "target_account": {"exists": exists, "is_human": bool(exists and not row["is_ai"]),
-                               "recoverable": recoverable, "account": human},
+            "target_account": target,
             "current_bound_machines": machines,
             "save_evidence": {
-                "scope": "仅只读核验当前绑定小机的花园与猫咪数字账号槽；不读旧名档、游客档或便签。"
+                "scope": "仅只读核验目标小机自身或人类当前绑定小机的花园与猫咪数字账号槽；不读旧名档、游客档或便签。"
                          " unavailable 表示未取得可靠证据，不代表从未玩过。存档与账号快照可能有时间差。",
-                "games": [garden_evidence(backend, machines)],
+                "games": [garden],
                 "other_games": "unavailable",
             }}
 

@@ -1463,7 +1463,7 @@
     }
 
     function recoveryVerificationText(ticket) {
-      return `工单 ID：${ticket.id}\n账号${ticket.account_kind === "id" ? " ID" : "名"}：${ticket.account}\n绑定小机：${ticket.machine}\n约注册时间：${ticket.registered_about}\n玩过游戏：${ticket.games}\n补充说明：${ticket.explanation || "无"}\n提交时间：${formatEpoch(ticket.created_at_epoch)}`;
+      return `工单 ID：${ticket.id}\n账号${ticket.account_kind === "id" ? " ID" : "名"}：${ticket.account}\n绑定情况：${ticket.machine}\n约注册时间：${ticket.registered_about}\n玩过游戏：${ticket.games}\n补充说明：${ticket.explanation || "无"}\n提交时间：${formatEpoch(ticket.created_at_epoch)}`;
     }
 
     async function loadRecoveryTickets({refreshCounts = true, initialData = null} = {}) {
@@ -1495,7 +1495,7 @@
             </header>
             <dl class="recovery-facts">
               ${recoveryFact(ticket.account_kind === "id" ? "账号ID" : "账号名", ticket.account)}
-              ${recoveryFact("绑定小机", ticket.machine)}
+              ${recoveryFact("绑定情况", ticket.machine)}
               ${recoveryFact("约注册时间", ticket.registered_about)}
               ${recoveryFact("玩过游戏", ticket.games)}
               ${recoveryFact("补充说明", ticket.explanation, true)}

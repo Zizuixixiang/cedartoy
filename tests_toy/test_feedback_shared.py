@@ -10,6 +10,7 @@ from jsonschema import Draft202012Validator
 
 import server
 from cedar_backend import feedback_tickets
+from tests_toy import test_account_recovery as recovery_fixtures
 from tests_toy import test_feedback as fixtures
 from tests_toy import test_feedback_unread as unread_fixtures
 
@@ -21,6 +22,7 @@ class SharedFeedbackTests(unittest.TestCase):
     _user = fixtures.FeedbackTests._user
     _token_for = fixtures.FeedbackTests._token_for
     submit = fixtures.FeedbackTests.submit
+    submit_recovery = recovery_fixtures.AccountRecoveryTests.submit
     http = fixtures.FeedbackTests.http
     mcp = unread_fixtures.FeedbackUnreadTests.mcp
     hints = unread_fixtures.FeedbackUnreadTests.hints
@@ -362,8 +364,10 @@ class SharedFeedbackTests(unittest.TestCase):
         self.assertNotIn("admin_", public)
         self.assertNotIn("internal_note", public)
         admin = server._tool_get_guide({"game": "feedback"}, path_token=self.admin_token)
-        for action in ("admin_list", "admin_detail", "admin_review"):
+        for action in ("admin_list", "admin_detail", "admin_review", "admin_recovery_detail",
+                       "admin_recovery_review", "recovery_page", "pending_counts"):
             self.assertIn(action, admin)
+            self.assertNotIn(action, public)
         self.assertIn("internal_note", admin)
         with patch.object(server, "_require_admin_account", side_effect=sqlite3.OperationalError("fixture")):
             self.assertEqual(server._tool_get_guide({"game": "feedback"}, path_token=self.admin_token), public)
@@ -398,6 +402,89 @@ class SharedFeedbackTests(unittest.TestCase):
             self.assertTrue(result["result"]["isError"])
         # No aliases remain in the new tool either.
         self.assertTrue(self.mcp({"action": "admin_feedback_list"}, token=self.admin_token, name="feedback")["result"]["isError"])
+
+    def test_admin_overview_independent_queues_counts_and_pages(self):
+        def listing(**params):
+            return self.feedback("admin_list", params, token=self.admin_token)
+
+        self.assertEqual(listing()["pending_counts"], {"feedback": 0, "recovery": 0})
+        feedback_id = self.submit(self.human_id)["ticket_id"]
+        self.submit(self.human_id)
+        self.store.review({"ticket_id": feedback_id, "status": "closed"}, {"id": self.admin_id})
+        recovery_ids = [self.submit_recovery(ip=f"192.0.2.{i}", games="fixture")[1] for i in range(1, 22)]
+        self.assertEqual(feedback_id, recovery_ids[0])  # Same number, distinct queues.
+        first = listing()
+        self.assertEqual(first["pending_counts"], {"feedback": 1, "recovery": 21})
+        self.assertEqual(first["total"], 2)
+        self.assertEqual(first["recovery"]["page_size"], 20)
+        self.assertEqual([r["id"] for r in first["recovery"]["tickets"]], recovery_ids[:0:-1])
+        self.assertEqual(set(first["recovery"]["tickets"][0]),
+                         {"id", "account_kind", "account", "status", "created_at_epoch"})
+        for status in ("pending", "closed", "processing", "all"):
+            for page in (1, 2):
+                with self.subTest(status=status, page=page):
+                    combined = listing(status=status, page=page)
+                    ordinary = self.store.listing(admin=True, status=status, page=page)
+                    self.assertEqual({k: combined[k] for k in ordinary}, ordinary)
+                    self.assertEqual(combined["pending_counts"], first["pending_counts"])
+                    self.assertEqual(combined["recovery"], first["recovery"])
+        second = listing(recovery_page=2)
+        self.assertEqual(second["tickets"], first["tickets"])
+        self.assertEqual((second["recovery"]["total"], second["recovery"]["page"]), (21, 2))
+        self.assertEqual([r["id"] for r in second["recovery"]["tickets"]], recovery_ids[:1])
+        self.assertEqual(listing(recovery_page=3)["recovery"]["tickets"], [])
+        for value in (None, 0, "1", True, 1.5, 1000001):
+            with self.subTest(recovery_page=value), self.assertRaises(server._McpError):
+                server._tool_feedback({"action": "admin_list", "params": {"recovery_page": value}},
+                                      path_token=self.admin_token)
+        http_page = self.http("list", token=self.admin_token, admin=True)[1]
+        self.assertNotIn("recovery", http_page)
+        self.assertNotIn("pending_counts", http_page)
+
+    def test_feedback_recovery_routes_share_account_validation_and_review_audit(self):
+        feedback_id = self.submit(self.human_id)["ticket_id"]
+        receipt, tid = self.submit_recovery(games="fixture")
+        self.assertEqual(feedback_id, tid)
+        params = {"ticket_id": tid}
+        account_detail = json.loads(server._tool_account({"action": "admin_recovery_detail",
+                                                         "token": self.admin_token, **params}))
+        review = {**params, "confirm": True, "decision": "rejected", "admin_note": "测试核验说明"}
+        for transport in ("path_token", "bearer_token"):
+            for legacy in (False, True):
+                detail = self.feedback("admin_recovery_detail", params, token=self.admin_token,
+                                       transport=transport, legacy=legacy)
+                self.assertEqual(detail, account_detail)
+                self.assertNotIn(receipt["query_code"], json.dumps(detail))
+                for action, fields in (("admin_list", {}), ("admin_recovery_detail", params),
+                                       ("admin_recovery_review", review)):
+                    args = {"action": action, "params": json.dumps(fields) if legacy else fields}
+                    for token in (None, self.ai_token, self.human_token):
+                        result = self.mcp(args, token=token, transport=transport)["result"]
+                        self.assertTrue(result["isError"])
+                        self.assertNotIn("fixture", json.dumps(result))
+        for action, fields in (
+            ("admin_recovery_detail", {"ticket_id": True}),
+            ("admin_recovery_detail", {**params, "token": self.admin_token}),
+            ("admin_recovery_review", {**review, "reviewed_by": self.admin_id}),
+            ("admin_recovery_review", {**review, "confirm": 1}),
+            ("admin_recovery_review", {**review, "decision": "accept"}),
+            ("admin_recovery_review", {**review, "admin_note": " "}),
+        ):
+            with self.subTest(action=action, keys=fields.keys()), self.assertRaises(server._McpError) as caught:
+                server._tool_feedback({"action": action, "params": fields}, path_token=self.admin_token)
+            self.assertEqual(caught.exception.code, -32602)
+        self.assertEqual(self.feedback("admin_list", token=self.admin_token)["pending_counts"]["recovery"], 1)
+        self.assertEqual(self.feedback("admin_recovery_review", review, token=self.admin_token,
+                                       transport="bearer_token", legacy=True), {"ok": True})
+        processed = json.loads(server._tool_account({"action": "admin_recovery_list", "view": "processed"},
+                                                    path_token=self.admin_token))
+        self.assertEqual([(r["id"], r["status"]) for r in processed["tickets"]], [(tid, "rejected")])
+        with self._connect() as conn:
+            row = conn.execute("SELECT reviewed_by, admin_note FROM account_recovery_tickets WHERE id=?", (tid,)).fetchone()
+            self.assertEqual(tuple(row), (self.admin_id, review["admin_note"]))
+        self.assertEqual(self.feedback("admin_list", token=self.admin_token)["pending_counts"],
+                         {"feedback": 1, "recovery": 0})
+        self.assertEqual(self.store.detail(feedback_id, admin=True)["ticket"]["status"], "pending")
 
     def test_unread_list_pagination_and_schema_thin_shell(self):
         with self._connect() as conn:
