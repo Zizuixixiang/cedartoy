@@ -93,8 +93,13 @@ def feedback(conn, period, page):
 def export_csv(conn, period):
     out = io.StringIO(newline="")
     writer = csv.writer(out)
-    writer.writerow(METRICS)
+    writer.writerow(("唤醒数", "通关", "结局", "副本", "封存", "项目", "收入(元)", "定时唤醒", "余额(元)"))
     if conn:
-        writer.writerows(conn.execute(f"SELECT {','.join(METRICS)} FROM wake_runs WHERE updated>=? "
-                                      "ORDER BY updated DESC, run_id", (_since(period),)))
+        reasons = {"last": "正常结束", "off": "主动关闭", "bankrupt": "余额耗尽"}
+        rows = conn.execute(f"SELECT {','.join(METRICS)} FROM wake_runs WHERE updated>=? "
+                            "ORDER BY updated DESC, run_id", (_since(period),))
+        for turn, ended, reason, replica, sealed, complete, income, wake_off, balance in rows:
+            writer.writerow((turn, "是" if ended else "否", reasons.get(reason, "其他") if ended else "进行中",
+                             "已创建" if replica else "未创建", "已封存" if sealed else "未封存",
+                             "已完成" if complete else "未完成", income, "已关闭" if wake_off else "未关闭", balance))
     return out.getvalue()

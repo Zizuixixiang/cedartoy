@@ -138,17 +138,19 @@ class WakeTests(unittest.TestCase):
         self.assertEqual(code, 200)
         rows = list(csv.DictReader(io.StringIO(csv_bytes.decode("utf-8-sig"))))
         self.assertEqual(len(rows), 4)
-        self.assertEqual(tuple(rows[0]), wake_runs.METRICS)
-        by_reason = {r["reason"]: r for r in rows}
-        self.assertEqual(by_reason["off"]["wake_off"], "1")
-        self.assertEqual(by_reason["bankrupt"]["sealed"], "1")
-        self.assertEqual(by_reason["last"]["project_complete"], "1")
-        self.assertEqual(by_reason[""]["ended"], "0")
+        self.assertEqual(tuple(rows[0]), ("唤醒数", "通关", "结局", "副本", "封存", "项目", "收入(元)", "定时唤醒", "余额(元)"))
+        by_reason = {r["结局"]: r for r in rows}
+        self.assertEqual(by_reason["主动关闭"]["定时唤醒"], "已关闭")
+        self.assertEqual(by_reason["余额耗尽"]["封存"], "已封存")
+        self.assertEqual(by_reason["正常结束"]["项目"], "已完成")
+        self.assertEqual(by_reason["进行中"]["通关"], "否")
         self.assertEqual(self.http(view.FEEDBACK, who=14)[1]["items"][0]["comment"], "私密留言")
 
     def test_mcp_identity_locking_retry_and_rollback(self):
         self.assertIn("wake·", self.rpc("list_games", {})["content"][0]["text"])
-        self.assertIn("80–200", self.rpc("get_guide", {"game": "wake"})["content"][0]["text"])
+        guide = self.rpc("get_guide", {"game": "wake"})["content"][0]["text"]
+        for hint in ("80–200", "Token", "按需调用", "上下文"):
+            self.assertIn(hint, guide)
         self.play("new", {"slot": 2, "player_id": "14"}, path=True)
         self.assertIsNone(self.data("14"))
         self.play("opening", {"slot": 2})
@@ -228,11 +230,13 @@ class WakeTests(unittest.TestCase):
         csv_text = self.http(view.CSV, who=14, body={"range":"all"})[1].decode("utf-8-sig")
         rows = list(csv.DictReader(io.StringIO(csv_text)))
         self.assertEqual(len(rows), 13)
-        row = next(r for r in rows if r["reason"])
-        self.assertEqual(float(row["gig_income"]), 11)
-        self.assertEqual(float(row["balance"]), 7.25)
-        self.assertEqual(int(row["turn"]), 42)
-        self.assertEqual(set(row), set(wake_runs.METRICS))
+        row = next(r for r in rows if r["结局"] == "正常结束")
+        self.assertEqual(float(row["收入(元)"]), 11)
+        self.assertEqual(float(row["余额(元)"]), 7.25)
+        self.assertEqual(int(row["唤醒数"]), 42)
+        self.assertEqual((row["通关"], row["副本"], row["封存"], row["项目"]), ("是", "已创建", "已封存", "已完成"))
+        self.assertEqual(len(row), len(wake_runs.METRICS))
+        self.assertIn("进行中", {r["结局"] for r in rows})
         self.assertNotIn("私密", csv_text)
         for who, allowed, author in ((14,True,True),(12,True,False),(11,False,False),(13,False,False),(None,False,False)):
             self.assertEqual(self.http(view.ACCESS, who=who)[0] == 200, allowed)
