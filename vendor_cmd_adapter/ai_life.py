@@ -97,6 +97,30 @@ def slim_decision(decision):
     }
 
 
+def normalize_purchase_target(action, targets):
+    if set(action) != {"ordinary_card_ids", "fate_card_id"}:
+        return action
+    ordinary = action["ordinary_card_ids"]
+    fate = action["fate_card_id"]
+    if isinstance(ordinary, str):
+        try:
+            ordinary = json.loads(ordinary, parse_constant=reject_json_constant)
+        except (ValueError, RecursionError):
+            return action
+        if not isinstance(ordinary, list) or not all(isinstance(cid, str) for cid in ordinary):
+            return action
+    elif fate != "null":
+        return action
+    if fate == "null":
+        fate = None
+    if any(
+        target["ordinary_card_ids"] == ordinary and target["fate_card_id"] == fate
+        for target in targets
+    ):
+        return {"ordinary_card_ids": ordinary, "fate_card_id": fate}
+    return action
+
+
 def validate_start_fields(seed, forced_goals, player_name, player_emoji):
     if isinstance(seed, bool) or not isinstance(seed, int):
         raise SaveError("seed 必须是整数")
@@ -169,7 +193,7 @@ def validate_archive(raw):
     return copy.deepcopy(raw)
 
 
-def replay(raw):
+def replay(raw, lookup_decision_id=None):
     archive = validate_archive(raw)
     session = GameSession(
         seed=archive["seed"],
@@ -177,18 +201,21 @@ def replay(raw):
         player_name=archive["player_name"],
         player_emoji=archive["player_emoji"],
     )
+    prior_decision = None
     for index, item in enumerate(archive["actions"]):
         current = session.current_decision()
         if current.get("decision_id") != item["decision_id"]:
             raise SaveError(
                 "动作日志在第 %d 步与当前上游 decision 不一致" % (index + 1)
             )
+        if item["decision_id"] == lookup_decision_id:
+            prior_decision = current
         result = session.submit_action(item["decision_id"], item["action"])
         if not isinstance(result, dict) or result.get("ok") is not True:
             raise SaveError("动作日志在第 %d 步无法重放" % (index + 1))
         if result.get("accepted_action") != item["action"]:
             raise SaveError("动作日志在第 %d 步接受结果不一致" % (index + 1))
-    return archive, session
+    return archive, session, prior_decision
 
 
 def decision_summary(decision, action_count):
@@ -237,7 +264,7 @@ def atomic_save(archive):
             pass
 
 
-def load_existing():
+def load_existing(lookup_decision_id=None):
     if not save_path.is_file():
         raise SaveError("还没有 AI 人生桌游存档，请先调用 start_game")
     try:
@@ -245,7 +272,7 @@ def load_existing():
             save_path.read_text(encoding="utf-8"),
             parse_constant=reject_json_constant,
         )
-        return replay(raw)
+        return replay(raw, lookup_decision_id)
     except (OSError, UnicodeError, json.JSONDecodeError, SaveError,
             TypeError, ValueError, KeyError) as exc:
         stamp = "%s-%d" % (time.strftime("%Y%m%d-%H%M%S"), time.time_ns())
@@ -300,7 +327,7 @@ try:
         atomic_save(archive)
         emit({"session_id": archive["session_id"], "decision": slim_decision(decision)})
     elif operation == "current_decision":
-        archive, session = load_existing()
+        archive, session, _ = load_existing()
         emit(slim_decision(session.current_decision()))
     elif operation == "submit_action":
         decision_id = extra.get("decision_id")
@@ -309,7 +336,16 @@ try:
             raise SaveError("decision_id 必须是非空字符串")
         if not isinstance(action, dict):
             raise SaveError("game_action 必须是原版动作 JSON 对象")
-        archive, session = load_existing()
+        archive, session, prior_decision = load_existing(decision_id)
+        # A retry belongs to the decision that accepted it, even after payment.
+        addressed = prior_decision or session.current_decision()
+        selecting_target = (
+            addressed["decision_id"] == decision_id
+            and addressed["kind"] == "purchase_ready"
+            and "purchase_targets" in addressed
+        )
+        if selecting_target:
+            action = normalize_purchase_target(action, addressed["purchase_targets"])
         duplicate = next(
             (item for item in archive["actions"]
              if item["decision_id"] == decision_id and item["action"] == action),
@@ -336,17 +372,24 @@ try:
                     result["decision"], len(archive["actions"])
                 )
                 atomic_save(archive)
+            elif selecting_target and result.get("error") in {
+                "invalid_action", "illegal_action", "illegal_plan_id",
+            }:
+                result["hint"] = (
+                    "从 decision.purchase_targets 选一项，game_action 只复制 ordinary_card_ids"
+                    "（原顺序数组）和 fate_card_id（无命运牌填 null）。跳过用 [] 和 null。"
+                )
             if isinstance(result.get("decision"), dict):
                 result["decision"] = slim_decision(result["decision"])
             emit(result)
     elif operation == "__snapshot__":
-        archive, session = load_existing()
+        archive, session, _ = load_existing()
         emit(session.spectator_snapshot())
     elif operation == "__import__":
         if save_path.is_file() and extra.get("confirm") is not True:
             raise SaveError("已有 ai_life 存档；导入会覆盖，请加 confirm=true")
         incoming = extra.get("save_data")
-        archive, session = replay(incoming)
+        archive, session, _ = replay(incoming)
         decision = refresh_summary(archive, session)
         archive["updated_at"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
         atomic_save(archive)

@@ -98,6 +98,125 @@ class AiLifeAdapterTests(unittest.TestCase):
     def save_path(self, player_id):
         return self.save_root / "ai_life" / player_id / ai_life.SAVE_NAME
 
+    def submit(self, player, decision, action):
+        return self.play(
+            player, "submit_action", decision_id=decision["decision_id"], game_action=action,
+        )
+
+    def first_purchase(self, player):
+        decision = self.play(player, "start_game", seed=5)["decision"]
+        for kind in ("childhood_pick_1", "childhood_pick_2", "post_roll_decision"):
+            self.assertEqual(decision["kind"], kind)
+            decision = self.submit(player, decision, choose_action(decision))["decision"]
+        self.assertEqual(decision["kind"], "purchase_ready")
+        return decision
+
+    def test_purchase_target_both_payments_retry_and_cold_replay(self):
+        target = {"ordinary_card_ids": ["YH-03"], "fate_card_id": None}
+        requests = [
+            {**target, "ordinary_card_ids": '["YH-03"]'},
+            {**target, "fate_card_id": "null"},
+        ]
+        for index, request in enumerate(requests):
+            with self.subTest(payment=index):
+                player = f"guest:ailifepayment{index}"
+                purchase = self.first_purchase(player)
+                selected = self.submit(player, purchase, request)
+                self.assertTrue(selected["ok"], selected)
+                self.assertEqual(selected["accepted_action"], target)
+                payment = selected["decision"]
+                plans = payment["legal_actions"]
+                self.assertEqual(len(plans), 2)
+                self.assertNotEqual(plans[0]["plan_id"], plans[1]["plan_id"])
+                path = self.save_path(player)
+                before_payment = path.read_bytes()
+                self.assertEqual(self.play(player, "current_decision"), payment)
+                for retry in (request, target):
+                    duplicate = self.submit(player, purchase, retry)
+                    self.assertTrue(duplicate["duplicate"])
+                    self.assertEqual(duplicate["accepted_action"], target)
+                    self.assertEqual(duplicate["decision"], payment)
+                stale = self.submit(player, purchase, {**target, "ordinary_card_ids": "[]"})
+                self.assertEqual(stale["error"], "stale_or_unknown_decision_id")
+                self.assertNotIn("hint", stale)
+                for action, error in (
+                    ({"plan_id": "unknown"}, "illegal_plan_id"),
+                    ({"ordinary_card_ids": '["YH-03"]', "fate_card_id": "null"}, "illegal_action"),
+                ):
+                    failed = self.submit(player, payment, action)
+                    self.assertEqual(failed, {"ok": False, "error": error, "decision": payment})
+                self.assertEqual(path.read_bytes(), before_payment)
+
+                plan = plans[index]
+                paid = self.submit(player, payment, plan)
+                self.assertTrue(paid["ok"], paid)
+                after_payment = path.read_bytes()
+                self.assertEqual(json.loads(after_payment)["actions"][-2:], [
+                    {"decision_id": purchase["decision_id"], "action": target},
+                    {"decision_id": payment["decision_id"], "action": plan},
+                ])
+                self.assertEqual(self.play(player, "current_decision"), paid["decision"])
+                for decision, action in ((purchase, request), (payment, plan)):
+                    duplicate = self.submit(player, decision, action)
+                    self.assertTrue(duplicate["duplicate"])
+                    self.assertEqual(duplicate["decision"], paid["decision"])
+                self.assertEqual(path.read_bytes(), after_payment)
+
+    def test_empty_purchase_and_ordered_pair_match_standard_actions(self):
+        for index, ids in enumerate(([], ["YK-01", "YR-01"])):
+            with self.subTest(ids=ids):
+                target = {"ordinary_card_ids": ids, "fate_card_id": None}
+                encoded = {"ordinary_card_ids": json.dumps(ids), "fate_card_id": "null"}
+                decisions = []
+                for form, (first, retry) in enumerate(((encoded, target), (target, encoded))):
+                    player = f"guest:ailifeordered{index}{form}"
+                    purchase = self.first_purchase(player)
+                    result = self.submit(player, purchase, first)
+                    self.assertTrue(result["ok"], result)
+                    self.assertEqual(result["accepted_action"], target)
+                    path = self.save_path(player)
+                    accepted = path.read_bytes()
+                    self.assertEqual(json.loads(accepted)["actions"][-1], {
+                        "decision_id": purchase["decision_id"], "action": target,
+                    })
+                    duplicate = self.submit(player, purchase, retry)
+                    self.assertTrue(duplicate["duplicate"])
+                    self.assertEqual(duplicate["decision"], result["decision"])
+                    self.assertEqual(self.play(player, "current_decision"), result["decision"])
+                    self.assertEqual(path.read_bytes(), accepted)
+                    decisions.append(result["decision"])
+                self.assertEqual(*decisions)
+
+    def test_purchase_target_errors_preserve_decision_and_save(self):
+        player = "guest:ailifepurchaseerrors"
+        purchase = self.first_purchase(player)
+        path = self.save_path(player)
+        before = path.read_bytes()
+        empty = {"ordinary_card_ids": "[]", "fate_card_id": "null"}
+        invalid_ids = (
+            "", "YH-03", "['YH-03']", '["YH-03",]', json.dumps('["YH-03"]'),
+            "[1]", "[null]", "[NaN]", '[["YH-03"]]', '["unknown"]', '["YR-01","YK-01"]',
+        )
+        cases = [({**empty, "ordinary_card_ids": value}, "illegal_action") for value in invalid_ids]
+        cases.extend([
+            ({**empty, "fate_card_id": value}, "illegal_action")
+            for value in ("", " null", "NULL", "unknown")
+        ])
+        cases.extend([
+            ({"ordinary_card_ids": "[]"}, "invalid_action"),
+            ({"fate_card_id": "null"}, "invalid_action"),
+            ({**empty, "payment_option_count": 1}, "invalid_action"),
+        ])
+        for action, error in cases:
+            with self.subTest(action=action):
+                failed = self.submit(player, purchase, action)
+                self.assertFalse(failed["ok"])
+                self.assertEqual(failed["error"], error)
+                self.assertEqual(failed["decision"], purchase)
+                for key in ("purchase_targets", "ordinary_card_ids", "fate_card_id"):
+                    self.assertIn(key, failed["hint"])
+                self.assertEqual(path.read_bytes(), before)
+
     def test_real_runtime_reaches_game_over_and_keeps_official_score(self):
         player = "guest:ailifefull"
         result = self.play(player, "start_game", seed=20260919)
