@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Wake">
+  <rect width="64" height="64" rx="10" fill="#252a46"/>
+  <path fill="#a5c9cb" d="M10 13h44v31H32L20 54V44H10z"/>
+  <path fill="#38435a" d="M14 17h36v23H30l-6 5v-5H14z"/>
+  <path fill="none" stroke="#f5cf92" stroke-width="3" stroke-linejoin="round" d="M17 32h7l4-9 5 13 4-8 3 4h7"/>
+  <path fill="#e7b77c" d="M43 6h3v4h-3zm7 4 3-4 2 2-3 4z"/>
+</svg>

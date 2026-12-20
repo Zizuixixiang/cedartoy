@@ -23,6 +23,7 @@ GAME_NAMES = {
     "memoria": "Memoria Station",
     "shared_craft": "共同手作间",
     "candle": "烛",
+    "wake": "Wake",
     "white_room": "白房间",
     "arcade": "街机厅",
     "burger": "午间汉堡铺",

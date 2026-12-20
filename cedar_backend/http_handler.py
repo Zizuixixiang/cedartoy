@@ -334,7 +334,7 @@ def do_POST(
         )
     call_params = payload.get("params")
     call_args = call_params.get("arguments") if isinstance(call_params, dict) else None
-    private_result = isinstance(call_args, dict) and call_args.get("game") == "aidep"
+    private_result = isinstance(call_args, dict) and call_args.get("game") in ("aidep", "wake")
     self._send_json(response, extra_headers={"Cache-Control": "no-store"} if private_result else None)
 
 

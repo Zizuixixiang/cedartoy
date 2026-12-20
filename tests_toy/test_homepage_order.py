@@ -65,6 +65,7 @@ class HomepageGameOrderingTests(unittest.TestCase):
                 "jungle",
                 "imitator_td",
                 "memoria",
+                "wake",
             ],
         )
 

@@ -320,7 +320,11 @@ def _delete_file_saves(save_root: Path, player_ids: list[str]) -> dict:
             if target.is_symlink():
                 raise RuntimeError(f"refusing symlink save directory: {target}")
             if target.is_dir():
-                if game_dir.name == "nowhere":
+                if game_dir.name == "wake":
+                    from save_locks import save_directory_locks
+                    with save_directory_locks(target):
+                        shutil.rmtree(target)
+                elif game_dir.name == "nowhere":
                     from nowhere_adapter import storage as nowhere_storage
                     if nowhere_storage.ROOT.resolve() != game_dir.resolve():
                         raise RuntimeError("nowhere save root mismatch")
@@ -353,6 +357,8 @@ def _delete_sessions_private(sessions_db: Path, user_id: int, player_ids: list[s
                 clauses = [player_clause]
             cur = conn.execute(f"DELETE FROM {table} WHERE " + " OR ".join(clauses), args)
             counts[table] = max(0, cur.rowcount)
+        if _table_exists(conn, "wake_runs"):
+            counts["wake_runs"] = conn.execute("DELETE FROM wake_runs WHERE owner=?", (str(user_id),)).rowcount
         if _table_exists(conn, "announcement_reads"):
             identities = [*player_ids, f"human:{int(user_id)}"]
             cur = conn.execute(
@@ -736,6 +742,9 @@ def dry_run_summary(
                 session_counts[table] = int(
                     conn.execute(f"SELECT COUNT(*) FROM {table} WHERE " + " OR ".join(clauses), args).fetchone()[0]
                 )
+            if _table_exists(conn, "wake_runs"):
+                session_counts["wake_runs"] = conn.execute(
+                    "SELECT COUNT(*) FROM wake_runs WHERE owner=?", (str(user_id),)).fetchone()[0]
     summary["sessions_db"] = session_counts
     file_counts = {}
     root = Path(vendor_save_root)

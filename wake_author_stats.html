@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Wake · 游玩统计</title>
+  <style>
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body {
+      margin: 0; padding: 24px 16px; background: #f6f2ee; color: #27231f;
+      font: 14px/1.5 ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    main { max-width: 880px; margin: auto; }
+    .heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+    main, header, #report { display: grid; gap: 16px; }
+    header { gap: 10px; }
+    h1, h2, h3, p, dl, dd { margin: 0; }
+    h1 { font-size: 21px; }
+    h2 { font-size: 17px; }
+    .panel { padding: 14px; background: #fffdf9; border: 1px solid #ddd4ca; border-radius: 8px; display: grid; gap: 12px; }
+    label { justify-self: start; display: flex; align-items: center; gap: 8px; font-weight: 700; }
+    select, button, a {
+      display: inline-flex; align-items: center; min-height: 36px; padding: 6px 9px;
+      background: #fff; color: inherit; border: 1px solid #ddd4ca; border-radius: 6px;
+      font: inherit; font-weight: 400; text-decoration: none; cursor: pointer;
+    }
+    :is(select, button, a):focus-visible { outline: 2px solid #2f6f73; outline-offset: 2px; }
+    table { width: 100%; table-layout: fixed; border: 2px solid #27231f; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+    caption, dt, .note { color: #685f56; }
+    caption { text-align: left; font-size: 13px; padding-bottom: 8px; }
+    th, td { padding: 6px; text-align: right; border-bottom: 1px solid #ddd4ca; overflow-wrap: anywhere; }
+    th:first-child { text-align: left; width: 32%; }
+    tbody th { font-weight: 400; }
+    thead { background: #f2eedf; }
+    dl { font-variant-numeric: tabular-nums; }
+    .metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .metrics > div + div { padding-left: 12px; border-left: 1px solid #ddd4ca; }
+    .metrics dt, .note { font-size: 13px; }
+    .metrics dd { margin-top: 2px; font-size: 22px; line-height: 1.35; font-weight: 700; overflow-wrap: anywhere; }
+    #retry { justify-self: start; }
+    @media (max-width: 520px) {
+      body { padding: 16px 12px; }
+      h1 { font-size: 19px; }
+      .panel { padding: 12px; }
+      select, button, a { min-height: 44px; }
+    }
+    .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .entry { border-top: 1px solid #ddd4ca; padding: 10px 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+    .entry p { margin-top: 4px; }
+    button:disabled { color: #70675e; cursor: default; background: #f6f2ee; }
+  </style>
+  <script defer src="/wake/author-stats/app.js"></script>
+</head>
+<body>
+<main>
+  <header>
+    <div class="heading"><h1>Wake · 游玩统计</h1><a href="/">返回 4399</a></div>
+    <div class="actions" id="toolbar" hidden><label>统计时段
+      <select id="range">
+        <option value="1h">1 小时</option><option value="24h">24 小时</option>
+        <option value="7d" selected>7 天</option><option value="14d">14 天</option><option value="30d">30 天</option>
+        <option value="all">全部</option>
+      </select>
+    </label><button type="button" id="export" hidden>导出 CSV</button></div>
+  </header>
+  <p id="status" role="status">正在核验查看权限…</p>
+  <button id="retry" type="button" hidden>重试</button>
+  <div id="report" hidden>
+    <section class="panel" aria-labelledby="overview-heading">
+      <h2 id="overview-heading">游玩概况</h2>
+      <p class="note">按本局最后保存时间筛选，同一玩家跨槽只计一人。</p>
+      <dl class="metrics">
+        <div><dt>游玩人数</dt><dd id="players"></dd></div>
+        <div><dt>通关人数</dt><dd id="finished"></dd></div>
+      </dl>
+    </section>
+    <section class="panel" aria-labelledby="endings-heading">
+      <h2 id="endings-heading">结局分布</h2>
+      <table><caption>占所选时段内已结束局数的比例</caption>
+        <thead><tr><th scope="col">结局</th><th scope="col">局数</th><th scope="col">占比</th></tr></thead>
+        <tbody id="endings"></tbody>
+      </table>
+    </section>
+    <section class="panel" id="private" hidden aria-labelledby="feedback-heading">
+      <h2 id="feedback-heading">结局标题与留言</h2>
+      <div id="items"></div>
+      <div class="actions" id="pager"><button type="button" id="prev">上一页</button>
+        <span id="page"></span><button type="button" id="next">下一页</button></div>
+    </section>
+  </div>
+</main>
+</body></html>

@@ -224,7 +224,10 @@ def _directory_vendor_save_exists(game, save_dir, *,
 ):
     if not save_dir.is_dir():
         return False
-    if game == "jungle":
+    if game == "wake" and (save_dir / "save.pending").exists():
+        from vendor_cmd_adapter import wake
+        return wake.save_summary(save_dir.name) is not None
+    if game in {"jungle", "wake"}:
         return (save_dir / "save.json").is_file()
     if game == "nowhere":
         return (save_dir / nowhere_storage.SAVE_NAME).is_file()
@@ -283,7 +286,8 @@ def _collect_player_saves(old_player_id, target_player_id, *,
         if not _directory_vendor_save_exists(game, old_dir):
             continue
         found[f"vendor:{game}"] = {"dir": str(old_dir)}
-        if (VENDOR_SAVE_ROOT / game / target_player_id).exists():
+        target = VENDOR_SAVE_ROOT / game / target_player_id
+        if target.exists() and (game != "wake" or any(target.iterdir())):
             conflicts.append(f"{game}（账号名下已有存档目录）")
     garden_old_dir = VENDOR_SAVE_ROOT / "garden_cat" / old_player_id
     if (garden_old_dir / "state.json").is_file():
@@ -616,6 +620,8 @@ def _migrate_player_saves(old_player_id, user_id, slot, *,
                 old_dir = VENDOR_SAVE_ROOT / game / old_player_id
                 target_dir = VENDOR_SAVE_ROOT / game / target_player_id
                 if _directory_vendor_save_exists(game, old_dir):
+                    if game == "wake" and target_dir.is_dir() and not any(target_dir.iterdir()):
+                        target_dir.rmdir()  # Empty slot, under both claim locks.
                     if target_dir.exists():
                         raise _McpError(-32602, f"{game} 目标存档已存在，未覆盖")
                     if game == "nowhere":
@@ -668,6 +674,10 @@ def _migrate_player_saves(old_player_id, user_id, slot, *,
                             )
                         if cur.rowcount:
                             db_migrated.append(f"{table}×{cur.rowcount}")
+                    if old_player_id.startswith("guest:") and _table_exists(sessions_conn, "wake_runs"):
+                        # Claim unifies this guest's runs (including cleared slots) with their account.
+                        sessions_conn.execute("UPDATE wake_runs SET owner=? WHERE owner=?",
+                                              (str(user_id), old_player_id))
                     migrated.extend(db_migrated)
                     if claim_state is not None:
                         sessions_conn.execute("INSERT INTO guest_claim_migrations VALUES (?, ?, ?)",
@@ -821,7 +831,7 @@ def _auto_migrate_legacy_username_saves(user, username, *,
             )
 
     for game in DIRECTORY_VENDOR_GAMES:
-        if game == "jungle":
+        if game in {"jungle", "wake"}:
             continue  # This game has never used usernames as save identities.
         old_dir = VENDOR_SAVE_ROOT / game / username
         target_dir = VENDOR_SAVE_ROOT / game / target_player_id
@@ -1201,6 +1211,7 @@ def _account_saves_for_user(user, *, migrate_legacy,
     travel_adapter,
     white_room_adapter,
     candle_adapter,
+    wake_adapter,
 ):
     """按账号聚合返回该用户在所有游戏的存档概况；没有存档的游戏不列。"""
     if migrate_legacy:
@@ -1295,6 +1306,7 @@ def _account_saves_for_user(user, *, migrate_legacy,
         "memoria": memoria_adapter.save_summary,
         "white_room": white_room_adapter.save_summary,
         "candle": candle_adapter.save_summary,
+        "wake": wake_adapter.save_summary,
         "market": market_adapter.save_summary,
         "workkk": _workkk_save_summary,
         "garden_cat": _garden_cat_save_summary,
@@ -1304,7 +1316,7 @@ def _account_saves_for_user(user, *, migrate_legacy,
     for game, summarize in vendor_summaries.items():
         game_candidates = _account_slot_player_ids(user, game=game) if game == "detroit" else candidate_pairs
         for candidate, slot in game_candidates:
-            if game == "jungle" and candidate.partition(":")[0] != str(uid):
+            if game in {"jungle", "wake"} and candidate.partition(":")[0] != str(uid):
                 continue  # A numeric legacy username could name another account.
             try:
                 summary = summarize(candidate)

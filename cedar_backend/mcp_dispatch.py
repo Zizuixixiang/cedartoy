@@ -156,6 +156,10 @@ def _handle_root_mcp(payload, user_agent, path_token, client_ip, bearer_token, *
                     content = list(text.content)
                 else:
                     content = [{"type": "text", "text": text}]
+                if (isinstance(text, ContentResult) and name == "play" and arguments.get("game") == "wake"
+                        and arguments.get("action") == "transcript"):
+                    result["content"] = content
+                    return _json_rpc_result(request_id, result)  # Preserve exact TXT bytes and leave notices unread.
                 forced_announcement = _mcp_forced_announcement(
                     ai_player_id, forced_announcement_game
                 )
@@ -253,7 +257,7 @@ def _tool_play(arguments, path_token, *, defer_duel, authenticated_account,
         return result
     if arguments.get("game") == "candle" and arguments.get("action") == "feedback":
         return result  # Author feedback has no save-slot or player metadata.
-    if arguments.get("game") in ("autochess", "jungle") and arguments.get("action") == "stats":
+    if arguments.get("game") in ("autochess", "jungle", "wake") and arguments.get("action") == "stats":
         return result  # Game-scoped author read; no save-slot metadata.
     if arguments.get("game") == "duel" and arguments.get("action") == "household":
         return result  # Account discovery returns stable IDs, not save slots.
@@ -366,7 +370,7 @@ def _tool_play_inner(arguments, path_token, *, defer_duel, authenticated_account
         arguments = dict(arguments)
         arguments["params"] = params
 
-    if game in ("autochess", "jungle") and action == "stats":
+    if game in ("autochess", "jungle", "wake") and action == "stats":
         account = authenticated_account
         if account is None and path_token:
             account = _current_account(path_token)
@@ -414,7 +418,7 @@ def _tool_play_inner(arguments, path_token, *, defer_duel, authenticated_account
             if game in personality_tests.TITLES and not account_user.get("is_ai"):
                 raise _McpError(-32003, "人类账号请使用网页测评。")
             if game not in {"puzzle_box", "deeptalk"}:
-                if not (game == "candle" and action == "feedback"):
+                if game != "wake" and not (game == "candle" and action == "feedback"):
                     _auto_migrate_legacy_account_saves(account_user)
                 slot = _save_slot_from_arguments(arguments)
             account_player_id = _account_slot_player_id(account_user["id"], slot)
@@ -425,8 +429,8 @@ def _tool_play_inner(arguments, path_token, *, defer_duel, authenticated_account
             guest = _guest_player_id(raw)
             if game in personality_tests.TITLES and not personality_tests.is_mcp_guest(guest):
                 raise _McpError(-32602, "请使用独立的 MCP 游客身份。")
-            if game == "jungle" and not (isinstance(guest, str) and re.fullmatch(r"guest:[A-Za-z0-9]{1,64}", guest)):
-                raise _McpError(-32602, "雨林游客需要独立的字母数字 player_id")
+            if game in {"jungle", "wake"} and not (isinstance(guest, str) and re.fullmatch(r"guest:[A-Za-z0-9]{1,64}", guest)):
+                raise _McpError(-32602, "游客需要独立的字母数字 player_id")
             if game == "candle" and (not isinstance(guest, str) or not guest.startswith(GUEST_PREFIX)):
                 raise _McpError(-32602, "《烛》游客 player_id 仅支持字母数字，不能指定账号存档槽")
             if guest != raw:
@@ -670,7 +674,10 @@ def _tool_play_inner(arguments, path_token, *, defer_duel, authenticated_account
                 announce_player_id=announce_player_id,
             )
         response = _play_duel(merged_arguments, **duel_kwargs)
-    elif game in {"ai_life", "bar", "leek", "delve", "travel", "nowhere", "arcade", "burger", "crucible_echoes", "jungle", "fishing", "forest", "moonlit", "imitator_td", "memoria", "white_room", "candle", "market"}:
+    elif game in {"ai_life", "bar", "leek", "delve", "travel", "nowhere", "arcade", "burger", "crucible_echoes", "jungle", "fishing", "forest", "moonlit", "imitator_td", "memoria", "white_room", "candle", "wake", "market"}:
+        if game == "wake" and action == "transcript":
+            txt = _play_vendor_cmd(game, arguments)["text"]
+            return ContentResult([{"type": "text", "text": txt}])
         if game == "fishing" and action == "import":
             response = _fishing_import(arguments)
         elif game == "jungle" and account_user:

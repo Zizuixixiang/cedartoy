@@ -700,6 +700,7 @@ def _play_vendor_cmd(game, arguments, *,
     travel_adapter,
     white_room_adapter,
     candle_adapter,
+    wake_adapter,
 ):
     action = arguments.get("action")
     extra = {key: value for key, value in arguments.items() if key not in {"game", "params"}}
@@ -739,6 +740,9 @@ def _play_vendor_cmd(game, arguments, *,
             return imitator_td_adapter.play(extra)
         if game == "memoria":
             return memoria_adapter.play(extra)
+        if game == "wake":
+            fields = {k: v for k, v in (params or {}).items() if k != "player_id"}
+            return wake_adapter.play({"player_id": arguments.get("player_id"), "action": action, "params": fields})
         if game == "candle":
             # Preserve the trusted identity even when params contains player_id.
             extra["player_id"] = arguments.get("player_id")

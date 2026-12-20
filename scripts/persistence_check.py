@@ -55,6 +55,15 @@ STEP_TIMEOUT = 60
 # ---------------------------------------------------------------------------
 GAMES = [
     {
+        "game": "wake", "label": "wake",
+        "new_args": {"action": "new", "params": {"confirm": True}},
+        "mutate_args": {"action": "opening"},
+        "mutate_expect": ["send_message"],
+        "query_args": {"action": "resume"},
+        "query_expect": ["[resume]"],
+        "save_files": ["save.json"],
+    },
+    {
         "game": "jungle", "label": "jungle",
         "new_args": {"action": "new", "command": "tourist", "confirm": True},
         "mutate_args": {"action": "cmd", "command": "wait 1"},
@@ -390,7 +399,7 @@ def run_case(case):
 
 def cleanup():
     """删除本次测试身份的全部存档目录，返回残留目录列表（应为空）。"""
-    for game in sorted({c["game"] for c in GAMES}):
+    for game in sorted({c["game"] for c in GAMES} - {"wake"}):
         target = SAVE_ROOT / game / PLAYER_ID
         if target.exists():
             shutil.rmtree(target)
@@ -432,7 +441,13 @@ def main():
     try:
         for case in GAMES:
             try:
-                run_case(case)
+                if case["game"] == "wake":
+                    # Run history intentionally survives deletion, so isolate its index as well.
+                    proc = subprocess.run([sys.executable, __file__, "--wake"], capture_output=True, text=True)
+                    if proc.returncode:
+                        raise StepError(proc.stderr[-800:])
+                else:
+                    run_case(case)
                 results.append((case["label"], True, ""))
                 print(f"  PASS  {case['label']}")
             except (StepError, subprocess.TimeoutExpired) as exc:
@@ -487,7 +502,7 @@ if __name__ == "__main__":
             "tests_toy.test_shared_craft.SharedCraftTests.test_restart_and_cross_process_concurrency",
             "-v",
         ], cwd=ROOT))
-    if sys.argv[1:] in (["--candle"], ["--jungle"]):
+    if sys.argv[1:] in (["--candle"], ["--jungle"], ["--wake"]):
         game = sys.argv[1][2:]
         with tempfile.TemporaryDirectory(prefix=f"{game}-persistence-") as temp:
             SAVE_ROOT = Path(temp) / "vendor_saves"
@@ -541,5 +556,5 @@ if __name__ == "__main__":
             "tests.test_monopoly_integration.MonopolyIntegrationTests.test_build_sell_mortgage_redeem_and_consensual_trade_are_persisted",
         ], cwd=duel))
     if sys.argv[1:]:
-        sys.exit("用法：persistence_check.py [--memoria|--garden-cat|--autochess|--duel-monopoly|--duel-bomb-plane|--duel-carcassonne|--duel-ka-wu-xing|--duel-liars-bar|--nowhere|--jungle|--candle|--deeptalk|--research-scales|--personality-tests|--shared-craft]")
+        sys.exit("用法：persistence_check.py [--memoria|--garden-cat|--autochess|--duel-monopoly|--duel-bomb-plane|--duel-carcassonne|--duel-ka-wu-xing|--duel-liars-bar|--nowhere|--jungle|--wake|--candle|--deeptalk|--research-scales|--personality-tests|--shared-craft]")
     sys.exit(main())
