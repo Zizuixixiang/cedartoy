@@ -1,60 +1,31 @@
 'use strict';
 
-// Both entry points use the catalog feedback dialog shell and the same Wake rows.
-function createWakeFeedback(token, canRead, onDenied) {
-  const el = part => document.getElementById('candleFeedback' + part);
-  const modal = el('Modal'), list = el('Content');
-  const style = document.createElement('style');
-  style.textContent = `
-    #candleFeedbackModal.wake-feedback { place-items: center; padding: 18px; }
-    body:has(.wake-feedback.show) { overflow: hidden; }
-    .wake-feedback .modal-title { color: #925663; }
-    .wake-feedback .modal-box { min-width: 0; }
-    .wake-feedback .candle-feedback-line {
-      display: grid; grid-template-columns: auto minmax(0, 1fr) auto;
-      grid-template-areas: "time title status";
-    }
-    .wake-feedback time { grid-area: time; }
-    .wake-feedback .ending-title {
-      grid-area: title; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-      border-inline-start: 1px solid #beb1d1; padding-inline-start: 6px;
-    }
-    .wake-feedback details[open] .candle-feedback-line {
-      grid-template-areas: "time . status" "title title title";
-    }
-    .wake-feedback details[open] .ending-title {
-      white-space: pre-wrap; overflow-wrap: anywhere; border: 0; padding: 0;
-    }
-    .wake-feedback .feedback-status { grid-area: status; white-space: nowrap; }
-  `;
-  document.head.append(style);
-  let session, request, page, previousTitle, opener;
+(() => {
+  if (location.pathname !== '/wake/author-stats') return;
+  const el = id => document.getElementById(id);
+  const token = () => localStorage.getItem('cedartoy_token') || '';
+  let generation = 0, controller, displayedToken = '';
+  const reasons = {last: '正常结束', off: '主动关闭', bankrupt: '余额耗尽'};
+  const runTable = el('run-table'), runList = el('run-list');
+  let runRequest, runPage = 1;
 
-  function close() {
-    if (!session) return;
-    session.abort();
-    session = null;
-    request?.abort();
-    request = null;
-    modal.classList.remove('show', 'wake-feedback');
-    list.replaceChildren();
-    list.removeAttribute('aria-busy');
-    list.removeAttribute('tabindex');
-    el('Msg').textContent = '';
-    el('Retry').hidden = true;
-    el('Prev').disabled = el('Next').disabled = true;
-    el('Page').textContent = '第 1 / 1 页';
-    el('Title').textContent = previousTitle;
-    opener?.focus({preventScroll: true});
-    opener = null;
+  const feedbackList = el('feedback-list');
+  let feedbackRequest, feedbackPage = 0;
+
+  function clearFeedback() {
+    feedbackRequest?.abort();
+    feedbackRequest = null;
+    feedbackPage = 0;
+    feedbackList.replaceChildren();
+    el('feedback-status').textContent = el('feedback-page').textContent = '';
+    el('feedback-pages').hidden = el('feedback-retry').hidden = true;
   }
 
-  function row(item) {
+  function feedbackRow(item) {
     const entry = document.createElement('details');
-    entry.className = 'candle-feedback-row';
     const line = document.createElement('summary');
-    line.className = 'candle-feedback-line';
     const time = document.createElement('time');
+    time.className = 'note';
     if (Number.isFinite(item.updated)) {
       const date = new Date(item.updated * 1000);
       time.dateTime = date.toISOString();
@@ -63,126 +34,187 @@ function createWakeFeedback(token, canRead, onDenied) {
     } else {
       time.textContent = '—';
     }
-    const title = document.createElement('strong');
-    title.className = 'ending-title';
-    title.textContent = item.title || '留白';
-    const status = document.createElement('span');
-    status.className = 'feedback-status';
+    const title = cell('strong', item.title || '留白');
     const hasComment = Boolean(item.comment?.trim());
-    status.textContent = hasComment ? '有留言 ' : '未留言';
-    if (hasComment) {
-      const view = document.createElement('u');
-      view.textContent = '查看';
-      status.append(view);
-    }
+    const status = cell('span', hasComment ? '有留言 ' : '未留言');
+    status.className = 'note';
+    if (hasComment) status.append(cell('u', '查看'));
     line.append(time, title, status);
     entry.append(line);
-    if (hasComment) {
-      const body = document.createElement('p');
-      body.textContent = item.comment;
-      entry.append(body);
-    }
+    if (hasComment) entry.append(cell('p', item.comment));
     return entry;
   }
 
-  function open(range) {
-    if (!canRead() || !token() || document.hidden) return;
-    close();
-    const who = token();
-    session = new AbortController();
-    const events = {signal: session.signal};
-    opener = document.activeElement;
-    previousTitle = el('Title').textContent;
-    el('Title').textContent = '《Wake》· 反馈';
-    modal.classList.add('show', 'wake-feedback');
-    list.tabIndex = -1;
-    el('Close').focus();
-
-    async function load(number) {
-      request?.abort();
-      const controller = new AbortController();
-      request = controller;
-      const timer = setTimeout(() => controller.abort(), 15000);
-      const current = () => request === controller && canRead() && token() === who && !document.hidden;
-      if ([el('Prev'), el('Next'), el('Retry')].includes(document.activeElement)) list.focus({preventScroll: true});
-      page = number;
-      list.replaceChildren();
-      list.setAttribute('aria-busy', 'true');
-      el('Prev').disabled = el('Next').disabled = true;
-      el('Retry').hidden = true;
-      el('Page').textContent = '—';
-      el('Msg').textContent = '正在读取反馈…';
-      try {
-        const res = await fetch('/wake/author-stats/feedback', {method: 'POST', cache: 'no-store',
-          credentials: 'omit', redirect: 'error', signal: controller.signal,
-          headers: {'Content-Type': 'application/json', Authorization: 'Bearer ' + who},
-          body: JSON.stringify({range, page: number})});
-        if (!current()) return;
-        if (res.status === 401 || res.status === 403) {
-          close();
-          onDenied();
-          return;
-        }
-        if (!res.ok) throw Error();
-        const data = await res.json();
-        if (!current()) return;
-        list.replaceChildren(...data.items.map(row));
-        list.scrollTop = 0;
-        page = data.page;
-        el('Page').textContent = '第 ' + page + ' / ' + data.pages + ' 页';
-        el('Prev').disabled = page <= 1;
-        el('Next').disabled = page >= data.pages;
-        el('Msg').textContent = data.items.length ? '' : '所选时段暂无结局反馈。';
-      } catch {
-        if (!current()) return;
-        el('Msg').textContent = '反馈暂时无法读取，请重试。';
-        el('Retry').hidden = false;
-      } finally {
-        clearTimeout(timer);
-        if (request === controller) {
-          request = null;
-          list.removeAttribute('aria-busy');
-        }
-      }
-    }
-
-    el('Prev').addEventListener('click', () => load(page - 1), events);
-    el('Next').addEventListener('click', () => load(page + 1), events);
-    el('Retry').addEventListener('click', () => load(page), events);
-    modal.addEventListener('keydown', event => {
-      if (event.key === 'Escape') {
-        event.stopPropagation();
-        close();
-      } else if (event.key === 'Tab') {
-        const controls = [...modal.querySelectorAll('button:enabled, summary')].filter(node => !node.hidden);
-        const first = controls[0], last = controls[controls.length - 1];
-        if (event.shiftKey && document.activeElement === first || !event.shiftKey && document.activeElement === last) {
-          event.preventDefault();
-          (event.shiftKey ? last : first).focus();
-        }
-      }
-    }, events);
-    load(1);
+  function readingFeedback() {
+    const box = feedbackList.getBoundingClientRect();
+    return feedbackPage > 1 || el('private').contains(document.activeElement) ||
+      feedbackList.scrollTop > 0 || feedbackList.querySelector('details[open]') ||
+      (feedbackList.childElementCount && box.top < window.innerHeight && box.bottom > 0);
   }
-  return {open, close, get opened() { return Boolean(session); }};
-}
 
-(() => {
-  if (location.pathname !== '/wake/author-stats') return;
-  const el = id => document.getElementById(id);
-  const token = () => localStorage.getItem('cedartoy_token') || '';
-  let generation = 0, controller, displayedToken = '';
-  const reasons = {last: '正常结束', off: '主动关闭', bankrupt: '余额耗尽'};
+  async function loadFeedback(number, background = false) {
+    const who = token(), range = el('range').value;
+    if (!who || who !== displayedToken || el('private').hidden) return;
+    if (background && (feedbackRequest || readingFeedback())) return;
+    feedbackRequest?.abort();
+    const request = new AbortController();
+    feedbackRequest = request;
+    const paging = !background && el('feedback-pages').contains(document.activeElement);
+    const active = () => feedbackRequest === request && token() === who && displayedToken === who &&
+      el('range').value === range && !document.hidden;
+    const timer = setTimeout(() => request.abort(), 15000);
+    if (!background) {
+      feedbackPage = number;
+      el('feedback-prev').disabled = el('feedback-next').disabled = true;
+      el('feedback-retry').hidden = true;
+      el('feedback-status').textContent = '正在读取结局标题与留言…';
+    }
+    try {
+      const res = await post('feedback', {range, page: number}, who, request.signal);
+      const {items, page, pages} = await res.json();
+      if (!active() || (background && readingFeedback())) return;
+      feedbackList.replaceChildren(...items.map(feedbackRow));
+      feedbackList.scrollTop = 0;
+      feedbackPage = page;
+      el('feedback-page').textContent = '第 ' + page + ' / ' + pages + ' 页';
+      el('feedback-prev').disabled = page <= 1;
+      el('feedback-next').disabled = page >= pages;
+      el('feedback-pages').hidden = pages <= 1;
+      el('feedback-status').textContent = items.length ? '' : '所选时段暂无结局标题与留言。';
+      if (paging && (document.activeElement === document.body || el('feedback-pages').contains(document.activeElement))) {
+        el('feedback-heading').focus();
+      }
+    } catch (err) {
+      if (!active()) return;
+      if (err.status === 401 || err.status === 403) {
+        clear();
+        status(err.status === 401 ? '登录已失效，请回到 4399 重新登录。' : '留言查看权限已失效。', true);
+      } else if (!background) {
+        el('feedback-status').textContent = '结局标题与留言暂时无法读取，请重试。';
+        el('feedback-retry').hidden = false;
+      }
+    } finally {
+      clearTimeout(timer);
+      if (feedbackRequest === request) feedbackRequest = null;
+    }
+  }
 
-  const reader = createWakeFeedback(token, () => displayedToken === token() && !el('private').hidden,
-    () => { clear(); load(); });
+  function clearRuns() {
+    runRequest?.abort();
+    runRequest = null;
+    runPage = 1;
+    el('runs').hidden = el('run-pages').hidden = el('run-data').hidden = el('run-retry').hidden = true;
+    el('run-page').textContent = el('run-status').textContent = '';
+    runTable.tHead.rows[0].replaceChildren();
+    runTable.tBodies[0].replaceChildren();
+    runList.replaceChildren();
+  }
+
+  function cell(tag, text) {
+    const node = document.createElement(tag);
+    node.textContent = text;
+    return node;
+  }
+
+  function renderRuns({columns, items, page, pages}) {
+    runTable.tHead.rows[0].replaceChildren(...columns.map(label => {
+      const header = cell('th', label);
+      header.scope = 'col';
+      return header;
+    }));
+    runTable.tBodies[0].replaceChildren();
+    runList.replaceChildren();
+    items.forEach((values, i) => {
+      const tr = runTable.tBodies[0].insertRow();
+      const entry = document.createElement('details');
+      entry.name = 'wake-run';
+      entry.open = i === 0;
+      const summary = cell('summary', '唤醒 ' + values[0] + ' 次');
+      summary.append(cell('span', values[2]));
+      const metrics = document.createElement('dl');
+      columns.forEach((label, index) => {
+        tr.insertCell().textContent = values[index];
+        const field = document.createElement('div');
+        field.append(cell('dt', label), cell('dd', values[index]));
+        metrics.append(field);
+      });
+      entry.append(summary, metrics);
+      runList.append(entry);
+    });
+    runPage = page;
+    el('run-page').textContent = '第 ' + page + ' / ' + pages + ' 页';
+    el('run-prev').disabled = page <= 1;
+    el('run-next').disabled = page >= pages;
+    el('run-pages').hidden = pages <= 1;
+    el('run-data').hidden = !items.length;
+    el('run-status').textContent = items.length ? '' : '所选时段暂无游玩记录。';
+  }
+
+  function readingRuns() {
+    const panel = el('runs');
+    const box = panel.getBoundingClientRect();
+    return runPage !== 1 || panel.contains(document.activeElement) ||
+      (runList.firstElementChild && (!runList.firstElementChild.open ||
+        (box.top < window.innerHeight && box.bottom > 0)));
+  }
+
+  async function post(path, body, who, signal) {
+    const res = await fetch('/wake/author-stats/' + path, {method: 'POST', cache: 'no-store',
+      credentials: 'omit', redirect: 'error', signal,
+      headers: {'Content-Type': 'application/json', Authorization: 'Bearer ' + who},
+      body: JSON.stringify(body)});
+    if (!res.ok) throw Object.assign(Error(), {status: res.status});
+    return res;
+  }
+
+  async function loadRuns(number, background = false) {
+    const who = token(), range = el('range').value;
+    if (!who || displayedToken !== who || el('private').hidden) return;
+    if (background && (runRequest || readingRuns())) return;
+    runRequest?.abort();
+    const request = new AbortController();
+    runRequest = request;
+    const active = () => runRequest === request && displayedToken === who && token() === who &&
+      el('range').value === range && !document.hidden;
+    const paging = !background && !el('run-data').hidden;
+    const timer = setTimeout(() => request.abort(), 15000);
+    el('runs').hidden = false;
+    if (!background) {
+      runPage = number;
+      el('run-prev').disabled = el('run-next').disabled = true;
+      el('run-retry').hidden = true;
+      el('run-status').textContent = '正在读取逐局明细…';
+    }
+    try {
+      const res = await post('runs', {range, page: number}, who, request.signal);
+      const data = await res.json();
+      if (!active() || (background && readingRuns())) return;
+      renderRuns(data);
+      if (paging && (document.activeElement === document.body || el('run-pages').contains(document.activeElement))) {
+        el('runs-heading').focus();
+      }
+    } catch (err) {
+      if (!active()) return;
+      if (err.status === 401 || err.status === 403) {
+        clear();
+        status(err.status === 401 ? '登录已失效，请回到 4399 重新登录。' : '逐局查看权限已失效。', true);
+      } else if (!background) {
+        el('run-status').textContent = '逐局明细暂时无法读取，请重试。';
+        el('run-retry').hidden = false;
+      }
+    } finally {
+      clearTimeout(timer);
+      if (runRequest === request) runRequest = null;
+    }
+  }
 
   function clear() {
     generation++;
     controller?.abort();
     displayedToken = '';
     el('toolbar').hidden = el('report').hidden = el('private').hidden = el('export').hidden = true;
-    reader.close();
+    clearFeedback();
+    clearRuns();
     el('endings').replaceChildren();
     el('players').textContent = el('finished').textContent = '';
   }
@@ -224,28 +256,22 @@ function createWakeFeedback(token, canRead, onDenied) {
     const request = new AbortController();
     controller = request;
     const timer = setTimeout(() => request.abort(), 15000);
-    async function post(path, body) {
-      const res = await fetch('/wake/author-stats/' + path, {method: 'POST',
-        headers: {'Content-Type': 'application/json', Authorization: 'Bearer ' + who},
-        body: JSON.stringify(body), signal: request.signal, cache: 'no-store', credentials: 'omit', redirect: 'error'});
-      if (!res.ok) throw Object.assign(Error(), {status: res.status});
-      return res;
-    }
     if (!displayedToken) status('正在读取统计…');
     el('report').setAttribute('aria-busy', 'true');
     el('export').disabled = true;
     try {
-      const access = await (await post('access', {})).json();
+      const access = await (await post('access', {}, who, request.signal)).json();
       if (!active()) return;
       if (!access.allowed) throw Object.assign(Error(), {status: 403});
       if (!access.author) {
         el('private').hidden = el('export').hidden = true;
-        reader.close();
+        clearFeedback();
+        clearRuns();
       }
-      const stats = await (await post('stats', {range})).json();
+      const stats = await (await post('stats', {range}, who, request.signal)).json();
       if (!active()) return;
       if (download && access.author) {
-        const blob = await (await post('csv', {range})).blob();
+        const blob = await (await post('csv', {range}, who, request.signal)).blob();
         if (!active()) return;
         const url = URL.createObjectURL(blob);
         const link = document.createElement('a');
@@ -260,6 +286,10 @@ function createWakeFeedback(token, canRead, onDenied) {
       el('export').disabled = false;
       el('toolbar').hidden = false;
       status('');
+      if (access.author && !feedbackPage) loadFeedback(1);
+      else if (access.author && !download && el('feedback-retry').hidden) loadFeedback(feedbackPage, true);
+      if (access.author && el('runs').hidden) loadRuns(1);
+      else if (access.author && !download && el('run-retry').hidden) loadRuns(runPage, true);
     } catch (err) {
       if (!active()) return;
       clear();
@@ -272,12 +302,13 @@ function createWakeFeedback(token, canRead, onDenied) {
     }
   }
 
-  el('range').onchange = () => { reader.close(); load(); };
-  el('private').onclick = () => reader.open(el('range').value);
-  el('candleFeedbackClose').onclick = reader.close;
-  el('candleFeedbackModal').onclick = event => {
-    if (event.target === el('candleFeedbackModal')) reader.close();
-  };
+  el('range').onchange = () => { clearFeedback(); clearRuns(); load(); };
+  el('run-next').onclick = () => loadRuns(runPage + 1);
+  el('run-prev').onclick = () => loadRuns(runPage - 1);
+  el('run-retry').onclick = () => loadRuns(runPage);
+  el('feedback-prev').onclick = () => loadFeedback(feedbackPage - 1);
+  el('feedback-next').onclick = () => loadFeedback(feedbackPage + 1);
+  el('feedback-retry').onclick = () => loadFeedback(feedbackPage);
   el('export').onclick = () => load(true);
   el('retry').onclick = () => load();
   window.addEventListener('storage', e => {

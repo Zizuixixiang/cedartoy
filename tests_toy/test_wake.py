@@ -216,7 +216,9 @@ class WakeTests(unittest.TestCase):
         self.assertIn(script.encode(), page)
         code, content = self.http(script, method="GET", who=None)
         self.assertEqual(code, 200)
-        self.assertIn(b"function createWakeFeedback", content)
+        self.assertIn(b'id="feedback-list"', page)
+        self.assertNotIn(b'role="dialog"', page)
+        self.assertIn(b"feedback-list", content)
 
     def test_run_pages_match_csv(self):
         def compare(period, count):
