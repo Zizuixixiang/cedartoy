@@ -20,7 +20,7 @@ import wake_runs
 TXT_CHARS = 12000
 SAVE_NAME = "save.json"
 SAVE_FILES = {"main": SAVE_NAME}
-PRIVATE = "本局标题和你主动提交的留言仅本作作者可见。"
+PRIVATE = "本局标题和你主动提交的留言仅作者和平台总管理员可见。"
 ARCHIVED = 'action="transcript" 领取本局纯文本 TXT 回顾，可重复领取。自愿给作者留言用 action="comment", params={"text":"…"}，最多300字。'
 OPEN = '用 action="opening" 发送预设消息。'
 RUNNER = """
