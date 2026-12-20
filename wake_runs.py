@@ -85,7 +85,7 @@ def feedback(conn, period, page):
     total = conn.execute("SELECT COUNT(*) " + where, (since,)).fetchone()[0] if conn else 0
     pages = max(1, (total + 9) // 10)
     page = min(page, pages)
-    rows = conn.execute("SELECT title, comment " + where + " ORDER BY updated DESC, run_id LIMIT 10 OFFSET ?",
+    rows = conn.execute("SELECT updated, title, comment " + where + " ORDER BY updated DESC, run_id LIMIT 10 OFFSET ?",
                         (since, (page - 1) * 10)) if conn else []
     return {"items": [dict(row) for row in rows], "page": page, "pages": pages}
 

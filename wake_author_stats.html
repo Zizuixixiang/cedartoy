@@ -46,9 +46,37 @@
       select, button, a { min-height: 44px; }
     }
     .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-    .entry { border-top: 1px solid #ddd4ca; padding: 10px 0; overflow-wrap: anywhere; white-space: pre-wrap; }
-    .entry p { margin-top: 4px; }
     button:disabled { color: #70675e; cursor: default; background: #f6f2ee; }
+    .modal { display: none; position: fixed; inset: 0; background: rgba(92,84,99,.55); }
+    .modal.show { display: grid; }
+    .modal-box {
+      display: flex; flex-direction: column; width: min(560px, 100%);
+      height: min(680px, calc(100dvh - 102px - env(safe-area-inset-bottom, 0px)));
+      padding: 24px; color: #5c5463; background: #fdf6f7; border: 4px solid #beb1d1;
+      box-shadow: 8px 8px #9b8db5; font: 13px/1.6 "Silkscreen", cursive;
+    }
+    .modal-title { font-size: 28px; line-height: 1.4; }
+    .candle-feedback-head, .candle-feedback-pages { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex: none; }
+    .modal button { min-height: 36px; padding: 6px 10px; border: 3px solid #beb1d1; border-radius: 0; background: white;
+      box-shadow: 4px 4px rgba(190,177,209,.4); font-size: 14px; }
+    .modal button:disabled { opacity: .5; }
+    .modal-msg:not(:empty) { margin: 8px 0; }
+    #candleFeedbackContent { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; margin-top: 12px; }
+    #candleFeedbackRetry { align-self: flex-start; margin-top: 8px; }
+    .candle-feedback-pages { margin-top: 12px; }
+    .candle-feedback-row { border-bottom: 1px solid #e6dff0; }
+    .candle-feedback-line { min-height: 44px; align-items: center; gap: 6px; padding: 8px 0; list-style: none; cursor: pointer; }
+    .candle-feedback-line::-webkit-details-marker { display: none; }
+    .candle-feedback-line:hover { background: white; }
+    .candle-feedback-line:focus-visible { outline: 2px solid #9b8db5; outline-offset: -2px; }
+    .feedback-status::before { content: "｜"; color: #9b8db5; margin-right: 4px; }
+    .candle-feedback-row p { white-space: pre-wrap; overflow-wrap: anywhere; padding-bottom: 12px; font-size: 16px; }
+    @media (max-width: 599px) {
+      .modal-box { padding: 18px; font-size: 11px; }
+      .modal-title { font-size: 15px; }
+      .modal button { font-size: 11px; }
+      .candle-feedback-row p { font-size: 12px; }
+    }
   </style>
   <script defer src="/wake/author-stats/app.js"></script>
 </head>
@@ -62,7 +90,7 @@
         <option value="7d" selected>7 天</option><option value="14d">14 天</option><option value="30d">30 天</option>
         <option value="all">全部</option>
       </select>
-    </label><button type="button" id="export" hidden>导出 CSV</button></div>
+    </label><button type="button" id="private" hidden>查看反馈</button><button type="button" id="export" hidden>导出 CSV</button></div>
   </header>
   <p id="status" role="status">正在核验查看权限…</p>
   <button id="retry" type="button" hidden>重试</button>
@@ -82,12 +110,22 @@
         <tbody id="endings"></tbody>
       </table>
     </section>
-    <section class="panel" id="private" hidden aria-labelledby="feedback-heading">
-      <h2 id="feedback-heading">结局标题与留言</h2>
-      <div id="items"></div>
-      <div class="actions" id="pager"><button type="button" id="prev">上一页</button>
-        <span id="page"></span><button type="button" id="next">下一页</button></div>
-    </section>
   </div>
 </main>
+  <div class="modal" id="candleFeedbackModal" role="dialog" aria-modal="true" aria-labelledby="candleFeedbackTitle">
+    <div class="modal-box">
+      <div class="candle-feedback-head">
+        <h2 class="modal-title" id="candleFeedbackTitle">《Wake》· 反馈</h2>
+        <button class="pixel-btn secondary" id="candleFeedbackClose" data-close-modal type="button">关闭</button>
+      </div>
+      <div class="modal-msg" id="candleFeedbackMsg" role="status" aria-live="polite"></div>
+      <div id="candleFeedbackContent" aria-label="反馈列表"></div>
+      <button class="pixel-btn secondary" id="candleFeedbackRetry" type="button" hidden>重试</button>
+      <nav class="candle-feedback-pages" aria-label="反馈分页">
+        <button class="pixel-btn secondary" id="candleFeedbackPrev" type="button" disabled>上一页</button>
+        <span id="candleFeedbackPage" role="status" aria-live="polite">第 1 / 1 页</span>
+        <button class="pixel-btn secondary" id="candleFeedbackNext" type="button" disabled>下一页</button>
+      </nav>
+    </div>
+  </div>
 </body></html>

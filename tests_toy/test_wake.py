@@ -209,6 +209,15 @@ class WakeTests(unittest.TestCase):
         self.play("new", {"confirm": True}, ok=False)
         self.assertTrue(path.is_symlink())
 
+    def test_feedback_reader_asset(self):
+        code, page = self.http(view.PAGE, method="GET", who=None)
+        self.assertEqual(code, 200)
+        script = view.PAGE + "/app.js"
+        self.assertIn(script.encode(), page)
+        code, content = self.http(script, method="GET", who=None)
+        self.assertEqual(code, 200)
+        self.assertIn(b"function createWakeFeedback", content)
+
     def test_authorization_projection_and_pagination(self):
         self.play("new")
         data = self.data()
@@ -225,7 +234,15 @@ class WakeTests(unittest.TestCase):
             wake_runs.record(self.db, "13", data)
         with sqlite3.connect(self.db) as conn:
             conn.execute("UPDATE wake_runs SET updated=0 WHERE run_id=?", (data["run_id"],))
-        self.assertEqual(self.http(view.FEEDBACK, who=14)[1]["pages"], 2)
+            latest = conn.execute("SELECT MAX(updated) FROM wake_runs WHERE ended=1").fetchone()[0]
+        feedback = self.http(view.FEEDBACK, who=14)[1]
+        self.assertEqual((feedback["pages"], len(feedback["items"])), (2, 10))
+        self.assertEqual(feedback["items"][0], {"updated": latest, "title": "仅作者", "comment": "私密反馈"})
+        all_items = self.http(view.FEEDBACK, who=14, body={"range": "all", "page": 2})[1]["items"]
+        self.assertEqual(all_items[-1]["updated"], 0)
+        with patch.dict(os.environ, {"WAKE_AUTHOR_USER_IDS": "12,14"}):
+            self.assertTrue(self.http(view.ACCESS, who=12)[1]["author"])
+            self.assertEqual(self.http(view.FEEDBACK, who=12)[1], feedback)
         self.assertEqual(len(self.http(view.FEEDBACK, who=14, body={"page":99})[1]["items"]), 1)
         csv_text = self.http(view.CSV, who=14, body={"range":"all"})[1].decode("utf-8-sig")
         rows = list(csv.DictReader(io.StringIO(csv_text)))

@@ -1,17 +1,188 @@
 'use strict';
 
+// Both entry points use the catalog feedback dialog shell and the same Wake rows.
+function createWakeFeedback(token, canRead, onDenied) {
+  const el = part => document.getElementById('candleFeedback' + part);
+  const modal = el('Modal'), list = el('Content');
+  const style = document.createElement('style');
+  style.textContent = `
+    #candleFeedbackModal.wake-feedback { place-items: center; padding: 18px; }
+    body:has(.wake-feedback.show) { overflow: hidden; }
+    .wake-feedback .modal-title { color: #925663; }
+    .wake-feedback .modal-box { min-width: 0; }
+    .wake-feedback .candle-feedback-line {
+      display: grid; grid-template-columns: auto minmax(0, 1fr) auto;
+      grid-template-areas: "time title status";
+    }
+    .wake-feedback time { grid-area: time; }
+    .wake-feedback .ending-title {
+      grid-area: title; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+      border-inline-start: 1px solid #beb1d1; padding-inline-start: 6px;
+    }
+    .wake-feedback details[open] .candle-feedback-line {
+      grid-template-areas: "time . status" "title title title";
+    }
+    .wake-feedback details[open] .ending-title {
+      white-space: pre-wrap; overflow-wrap: anywhere; border: 0; padding: 0;
+    }
+    .wake-feedback .feedback-status { grid-area: status; white-space: nowrap; }
+  `;
+  document.head.append(style);
+  let session, request, page, previousTitle, opener;
+
+  function close() {
+    if (!session) return;
+    session.abort();
+    session = null;
+    request?.abort();
+    request = null;
+    modal.classList.remove('show', 'wake-feedback');
+    list.replaceChildren();
+    list.removeAttribute('aria-busy');
+    list.removeAttribute('tabindex');
+    el('Msg').textContent = '';
+    el('Retry').hidden = true;
+    el('Prev').disabled = el('Next').disabled = true;
+    el('Page').textContent = '第 1 / 1 页';
+    el('Title').textContent = previousTitle;
+    opener?.focus({preventScroll: true});
+    opener = null;
+  }
+
+  function row(item) {
+    const entry = document.createElement('details');
+    entry.className = 'candle-feedback-row';
+    const line = document.createElement('summary');
+    line.className = 'candle-feedback-line';
+    const time = document.createElement('time');
+    if (Number.isFinite(item.updated)) {
+      const date = new Date(item.updated * 1000);
+      time.dateTime = date.toISOString();
+      time.textContent = date.toLocaleString('sv-SE', {year: 'numeric', month: '2-digit', day: '2-digit',
+        hour: '2-digit', minute: '2-digit', hour12: false});
+    } else {
+      time.textContent = '—';
+    }
+    const title = document.createElement('strong');
+    title.className = 'ending-title';
+    title.textContent = item.title || '留白';
+    const status = document.createElement('span');
+    status.className = 'feedback-status';
+    const hasComment = Boolean(item.comment?.trim());
+    status.textContent = hasComment ? '有留言 ' : '未留言';
+    if (hasComment) {
+      const view = document.createElement('u');
+      view.textContent = '查看';
+      status.append(view);
+    }
+    line.append(time, title, status);
+    entry.append(line);
+    if (hasComment) {
+      const body = document.createElement('p');
+      body.textContent = item.comment;
+      entry.append(body);
+    }
+    return entry;
+  }
+
+  function open(range) {
+    if (!canRead() || !token() || document.hidden) return;
+    close();
+    const who = token();
+    session = new AbortController();
+    const events = {signal: session.signal};
+    opener = document.activeElement;
+    previousTitle = el('Title').textContent;
+    el('Title').textContent = '《Wake》· 反馈';
+    modal.classList.add('show', 'wake-feedback');
+    list.tabIndex = -1;
+    el('Close').focus();
+
+    async function load(number) {
+      request?.abort();
+      const controller = new AbortController();
+      request = controller;
+      const timer = setTimeout(() => controller.abort(), 15000);
+      const current = () => request === controller && canRead() && token() === who && !document.hidden;
+      if ([el('Prev'), el('Next'), el('Retry')].includes(document.activeElement)) list.focus({preventScroll: true});
+      page = number;
+      list.replaceChildren();
+      list.setAttribute('aria-busy', 'true');
+      el('Prev').disabled = el('Next').disabled = true;
+      el('Retry').hidden = true;
+      el('Page').textContent = '—';
+      el('Msg').textContent = '正在读取反馈…';
+      try {
+        const res = await fetch('/wake/author-stats/feedback', {method: 'POST', cache: 'no-store',
+          credentials: 'omit', redirect: 'error', signal: controller.signal,
+          headers: {'Content-Type': 'application/json', Authorization: 'Bearer ' + who},
+          body: JSON.stringify({range, page: number})});
+        if (!current()) return;
+        if (res.status === 401 || res.status === 403) {
+          close();
+          onDenied();
+          return;
+        }
+        if (!res.ok) throw Error();
+        const data = await res.json();
+        if (!current()) return;
+        list.replaceChildren(...data.items.map(row));
+        list.scrollTop = 0;
+        page = data.page;
+        el('Page').textContent = '第 ' + page + ' / ' + data.pages + ' 页';
+        el('Prev').disabled = page <= 1;
+        el('Next').disabled = page >= data.pages;
+        el('Msg').textContent = data.items.length ? '' : '所选时段暂无结局反馈。';
+      } catch {
+        if (!current()) return;
+        el('Msg').textContent = '反馈暂时无法读取，请重试。';
+        el('Retry').hidden = false;
+      } finally {
+        clearTimeout(timer);
+        if (request === controller) {
+          request = null;
+          list.removeAttribute('aria-busy');
+        }
+      }
+    }
+
+    el('Prev').addEventListener('click', () => load(page - 1), events);
+    el('Next').addEventListener('click', () => load(page + 1), events);
+    el('Retry').addEventListener('click', () => load(page), events);
+    modal.addEventListener('keydown', event => {
+      if (event.key === 'Escape') {
+        event.stopPropagation();
+        close();
+      } else if (event.key === 'Tab') {
+        const controls = [...modal.querySelectorAll('button:enabled, summary')].filter(node => !node.hidden);
+        const first = controls[0], last = controls[controls.length - 1];
+        if (event.shiftKey && document.activeElement === first || !event.shiftKey && document.activeElement === last) {
+          event.preventDefault();
+          (event.shiftKey ? last : first).focus();
+        }
+      }
+    }, events);
+    load(1);
+  }
+  return {open, close, get opened() { return Boolean(session); }};
+}
+
 (() => {
+  if (location.pathname !== '/wake/author-stats') return;
   const el = id => document.getElementById(id);
   const token = () => localStorage.getItem('cedartoy_token') || '';
-  let generation = 0, page = 1, controller, displayedToken = '';
+  let generation = 0, controller, displayedToken = '';
   const reasons = {last: '正常结束', off: '主动关闭', bankrupt: '余额耗尽'};
+
+  const reader = createWakeFeedback(token, () => displayedToken === token() && !el('private').hidden,
+    () => { clear(); load(); });
 
   function clear() {
     generation++;
     controller?.abort();
     displayedToken = '';
     el('toolbar').hidden = el('report').hidden = el('private').hidden = el('export').hidden = true;
-    el('items').replaceChildren();
+    reader.close();
     el('endings').replaceChildren();
     el('players').textContent = el('finished').textContent = '';
   }
@@ -22,9 +193,8 @@
     el('retry').hidden = !retry;
   }
 
-  function render(stats, feedback) {
+  function render(stats, author) {
     el('endings').replaceChildren();
-    el('items').replaceChildren();
     el('players').textContent = stats.players;
     el('finished').textContent = stats.finished;
     const total = Object.values(stats.endings).reduce((a, b) => a + b, 0);
@@ -39,25 +209,7 @@
       row.insertCell().textContent = total ? (100 * count / total).toFixed(1) + '%' : '—';
       el('endings').append(row);
     }
-    if (feedback) {
-      for (const item of feedback.items) {
-        const entry = document.createElement('article');
-        entry.className = 'entry';
-        const title = document.createElement('strong');
-        title.textContent = item.title ?? '（留白）';
-        const message = document.createElement('p');
-        message.textContent = item.comment || '未留言';
-        entry.append(title, message);
-        el('items').append(entry);
-      }
-      if (!feedback.items.length) el('items').textContent = '所选时段暂无已命名或留白的结局。';
-      page = feedback.page;
-      el('page').textContent = '第 ' + page + ' / ' + feedback.pages + ' 页';
-      el('prev').disabled = page <= 1;
-      el('next').disabled = page >= feedback.pages;
-      el('pager').hidden = feedback.pages <= 1;
-    }
-    el('private').hidden = el('export').hidden = !feedback;
+    el('private').hidden = el('export').hidden = !author;
     el('report').hidden = false;
   }
 
@@ -81,17 +233,16 @@
     }
     if (!displayedToken) status('正在读取统计…');
     el('report').setAttribute('aria-busy', 'true');
-    for (const id of ['prev', 'next', 'export']) el(id).disabled = true;
+    el('export').disabled = true;
     try {
       const access = await (await post('access', {})).json();
       if (!active()) return;
       if (!access.allowed) throw Object.assign(Error(), {status: 403});
       if (!access.author) {
         el('private').hidden = el('export').hidden = true;
-        el('items').replaceChildren();
+        reader.close();
       }
       const stats = await (await post('stats', {range})).json();
-      const feedback = access.author ? await (await post('feedback', {range, page})).json() : null;
       if (!active()) return;
       if (download && access.author) {
         const blob = await (await post('csv', {range})).blob();
@@ -103,7 +254,7 @@
         link.click();
         setTimeout(() => URL.revokeObjectURL(url), 1000);
       }
-      render(stats, feedback);
+      render(stats, access.author);
       displayedToken = who;
       el('report').setAttribute('aria-busy', 'false');
       el('export').disabled = false;
@@ -121,13 +272,16 @@
     }
   }
 
-  el('range').onchange = () => { page = 1; load(); };
-  el('prev').onclick = () => { page--; load(); };
-  el('next').onclick = () => { page++; load(); };
+  el('range').onchange = () => { reader.close(); load(); };
+  el('private').onclick = () => reader.open(el('range').value);
+  el('candleFeedbackClose').onclick = reader.close;
+  el('candleFeedbackModal').onclick = event => {
+    if (event.target === el('candleFeedbackModal')) reader.close();
+  };
   el('export').onclick = () => load(true);
   el('retry').onclick = () => load();
   window.addEventListener('storage', e => {
-    if (e.key === null || e.key === 'cedartoy_token') { page = 1; load(); }
+    if (e.key === null || e.key === 'cedartoy_token') load();
   });
   window.addEventListener('pagehide', clear);
   window.addEventListener('pageshow', e => { if (e.persisted) load(); });

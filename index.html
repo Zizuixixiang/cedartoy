@@ -4338,6 +4338,7 @@
 
   <div class="pixel-toast" id="pixelToast" role="status" aria-live="polite"></div>
 
+  <script src="/wake/author-stats/app.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/marked/12.0.2/marked.min.js" referrerpolicy="no-referrer"></script>
   <script>
     const TOKEN_KEY = "cedartoy_token";
@@ -7666,7 +7667,17 @@
     let pendingAdultUrl = "";
 
     function openGame(game) {
-      if (game.id === "wake") return;
+      if (game.id === "wake") {
+        if (wakeFeedbackAllowed()) {
+          clearCandleFeedback();
+          wakeReader ??= createWakeFeedback(token, wakeFeedbackAllowed, () => {
+            clearGameStats();
+            refreshGameStatsAccess();
+          });
+          wakeReader.open("all");
+        }
+        return;
+      }
       if (game.id === "candle") {
         openCandleFeedback();
         return;
@@ -7749,14 +7760,26 @@
       wake: {access: "/wake/author-stats/access", body: {}, page: "/wake/author-stats"},
       jungle: {access: "/jungle/author-stats/access", body: {}, page: "/jungle/author-stats"},
     };
-    const gameStats = {game: "", identity: "", allowed: false, access: null};
+    let wakeReader;
+    const gameStats = {game: "", identity: "", allowed: false, author: false, access: null};
+    function wakeFeedbackAllowed() {
+      return currentGame().id === "wake" && gameStats.game === "wake" && gameStats.allowed &&
+        gameStats.author && gameStats.identity === candleIdentity();
+    }
     function renderGameStatsEntry() {
       const visible = currentGame().id === gameStats.game && gameStats.allowed && gameStats.identity === candleIdentity();
+      if (currentGame().id === "wake") {
+        for (const id of ["enterButton", "guideEnterButton", "drawerEnter"]) {
+          $(id).textContent = "查看反馈";
+          $(id).style.visibility = wakeFeedbackAllowed() ? "" : "hidden";
+        }
+      }
       document.querySelectorAll("[data-game-stats-entry]").forEach(entry => { entry.style.display = visible ? "" : "none"; });
     }
     function clearGameStats() {
+      wakeReader?.close();
       gameStats.access?.abort();
-      Object.assign(gameStats, {game: "", identity: "", allowed: false, access: null});
+      Object.assign(gameStats, {game: "", identity: "", allowed: false, author: false, access: null});
       renderGameStatsEntry();
     }
     async function refreshGameStatsAccess(force = false) {
@@ -7769,7 +7792,11 @@
         renderGameStatsEntry();
         return;
       }
-      clearGameStats();
+      if (game === "wake" && game === gameStats.game && identity === gameStats.identity) {
+        gameStats.access?.abort();
+      } else {
+        clearGameStats();
+      }
       if (!identity || !gameStatsRoutes[game]) return;
       gameStats.game = game;
       gameStats.identity = identity;
@@ -7779,14 +7806,23 @@
         const data = response.ok ? await response.json() : {};
         if (controller.signal.aborted || gameStats.access !== controller || identity !== candleIdentity() || currentGame().id !== game) return;
         gameStats.allowed = data.allowed === true;
+        gameStats.author = data.author === true;
+        if (!wakeFeedbackAllowed()) wakeReader?.close();
         renderGameStatsEntry();
       } catch (_) {
         // No permission is assumed on failure. Selecting the game again retries access.
-        if (!controller.signal.aborted && identity === candleIdentity()) renderGameStatsEntry();
+        if (!controller.signal.aborted && gameStats.access === controller) clearGameStats();
       } finally {
         if (gameStats.access === controller) gameStats.access = null;
       }
     }
+    window.addEventListener("pagehide", () => { if (gameStats.game === "wake") clearGameStats(); });
+    window.addEventListener("pageshow", event => {
+      if (event.persisted && currentGame().id === "wake") refreshGameStatsAccess();
+    });
+    setInterval(() => {
+      if (!document.hidden && gameStats.game === "wake" && !gameStats.access) refreshGameStatsAccess(true);
+    }, 60000);
     async function openGameStats() {
       const game = currentGame().id, identity = candleIdentity();
       if (game !== gameStats.game || !gameStats.allowed || gameStats.identity !== identity) return;
@@ -7996,6 +8032,7 @@
     }
 
     async function loadCandleFeedback(page = 1) {
+      if (wakeReader?.opened) return;
       if (!candleAccess.allowed || candleAccess.identity !== candleIdentity()) return;
       candleFeedbackRequest?.abort();
       const identity = candleIdentity();
@@ -10291,6 +10328,10 @@
     }
 
     function closeModals() {
+      if (wakeReader?.opened) {
+        wakeReader.close();
+        return;
+      }
       if ($("feedbackModal").classList.contains("show") && feedbackBusy) return;
       craftRoomPending = false;
       clearGameStats();
@@ -11326,6 +11367,7 @@
     $("candleFeedbackNext").addEventListener("click", () => loadCandleFeedback(candleFeedbackPage + 1));
     $("candleFeedbackRetry").addEventListener("click", () => loadCandleFeedback(candleFeedbackPage));
     $("candleFeedbackModal").addEventListener("keydown", (event) => {
+      if (wakeReader?.opened) return; // The Wake reader handles keyboard navigation on both pages.
       if (event.key !== "Tab") return;
       const buttons = [...$("candleFeedbackModal").querySelectorAll("button, summary")].filter(button => !button.disabled && button.offsetParent !== null);
       const first = buttons[0], last = buttons[buttons.length - 1];
