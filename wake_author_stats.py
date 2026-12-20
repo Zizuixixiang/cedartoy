@@ -9,8 +9,8 @@ WINDOWS = wake_runs.WINDOWS
 PAGE = "/wake/author-stats"
 ASSETS = {PAGE: ("wake_author_stats.html", "text/html"),
           PAGE + "/app.js": ("wake_author_stats.js", "text/javascript")}
-ACCESS, STATS, FEEDBACK, CSV = (PAGE + "/" + key for key in ("access", "stats", "feedback", "csv"))
-ENDPOINTS = (ACCESS, STATS, FEEDBACK, CSV)
+ACCESS, STATS, FEEDBACK, CSV, RUNS = (PAGE + "/" + key for key in ("access", "stats", "feedback", "csv", "runs"))
+ENDPOINTS = (ACCESS, STATS, FEEDBACK, CSV, RUNS)
 
 
 def handles(path):
@@ -34,10 +34,10 @@ def _api(handler, server, user, path, body, reply):
     author = str(user["id"]) in {s.strip() for s in os.getenv("WAKE_AUTHOR_USER_IDS", "").split(",")}
     if path == ACCESS:
         return reply({"allowed": True, "author": author}) if not body else reply({"error": "权限查询无需参数"}, 400)
-    if path in (FEEDBACK, CSV) and not author:
+    if path in (FEEDBACK, CSV, RUNS) and not author:
         return reply({"error": "仅本作已授权的人类作者可读取逐局数据"}, 403)
     period, page = body.get("range", "7d"), body.get("page", 1)
-    if (body.keys() - ({"range", "page"} if path == FEEDBACK else {"range"})
+    if (body.keys() - ({"range", "page"} if path in (FEEDBACK, RUNS) else {"range"})
             or not isinstance(period, str) or period not in wake_runs.WINDOWS
             or type(page) is not int or page < 1):
         return reply({"error": "统计参数无效"}, 400)
@@ -46,6 +46,8 @@ def _api(handler, server, user, path, body, reply):
             return reply(report(server, period))
         if path == FEEDBACK:
             return reply(wake_runs.read(server.SESSIONS_DB_PATH, wake_runs.feedback, period, page))
+        if path == RUNS:
+            return reply(wake_runs.read(server.SESSIONS_DB_PATH, wake_runs.run_page, period, page))
         data = wake_runs.read(server.SESSIONS_DB_PATH, wake_runs.export_csv, period).encode("utf-8-sig")
     except (OSError, sqlite3.Error):
         return reply({"error": "暂时无法读取统计"}, 503)

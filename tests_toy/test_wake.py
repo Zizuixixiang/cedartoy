@@ -218,6 +218,41 @@ class WakeTests(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertIn(b"function createWakeFeedback", content)
 
+    def test_run_pages_match_csv(self):
+        def compare(period, count):
+            query = {"range": period}
+            code, export = self.http(view.CSV, who=14, body=query)
+            self.assertEqual(code, 200)
+            header, *rows = csv.reader(io.StringIO(export.decode("utf-8-sig")))
+            self.assertEqual(len(rows), count)
+            pages = max(1, (count + 9) // 10)
+            for requested in (1, 2, 999):
+                page = min(requested, pages)
+                code, data = self.http(view.RUNS, who=14, body={**query, "page": requested})
+                self.assertEqual(code, 200)
+                self.assertEqual(data, {"columns": header, "items": rows[(page-1)*10:page*10],
+                                        "page": page, "pages": pages})
+            return rows
+
+        compare("7d", 0)
+        self.play("new")
+        data = self.data()
+        first, = compare("24h", 1)
+        self.assertEqual(first[1:3], ["否", "进行中"])
+        for i in range(10):
+            data["run_id"] = f"fixture-{i}"
+            data["state"]["turn"] = i + 2
+            data["state"]["wallet"]["balance"] = -1.23456789012345
+            wake_runs.record(self.db, "private-owner", data)
+        with sqlite3.connect(self.db) as conn:
+            conn.execute("UPDATE wake_runs SET updated=0 WHERE run_id LIKE 'fixture-%'")
+        rows = compare("all", 11)
+        self.assertEqual([row[0] for row in rows[1:]], list(map(str, range(2, 12))))
+        self.assertEqual(rows[-1][8], "-1.23456789012345")
+        self.assertEqual(compare("1h", 1), [first])
+        for invalid in ({"page": 0}, {"page": True}, {"range": "other"}, {"player_id": 14}):
+            self.assertEqual(self.http(view.RUNS, who=14, body=invalid)[0], 400)
+
     def test_authorization_projection_and_pagination(self):
         self.play("new")
         data = self.data()
@@ -243,6 +278,7 @@ class WakeTests(unittest.TestCase):
         with patch.dict(os.environ, {"WAKE_AUTHOR_USER_IDS": "12,14"}):
             self.assertTrue(self.http(view.ACCESS, who=12)[1]["author"])
             self.assertEqual(self.http(view.FEEDBACK, who=12)[1], feedback)
+            self.assertEqual(self.http(view.RUNS, who=12), self.http(view.RUNS, who=14))
         self.assertEqual(len(self.http(view.FEEDBACK, who=14, body={"page":99})[1]["items"]), 1)
         csv_text = self.http(view.CSV, who=14, body={"range":"all"})[1].decode("utf-8-sig")
         rows = list(csv.DictReader(io.StringIO(csv_text)))
@@ -258,7 +294,7 @@ class WakeTests(unittest.TestCase):
         for who, allowed, author in ((14,True,True),(12,True,False),(11,False,False),(13,False,False),(None,False,False)):
             self.assertEqual(self.http(view.ACCESS, who=who)[0] == 200, allowed)
             self.assertEqual(self.http(view.STATS, who=who)[0] == 200, allowed)
-            for endpoint in (view.CSV, view.FEEDBACK):
+            for endpoint in (view.CSV, view.FEEDBACK, view.RUNS):
                 self.assertEqual(self.http(endpoint, who=who)[0] == 200, author)
         for who, allowed in ((13,True),(11,False),(12,True)):
             args = {"game":"wake","action":"stats","params":{"player_id":"14"}}
@@ -268,6 +304,7 @@ class WakeTests(unittest.TestCase):
         with patch.dict(os.environ, {"WAKE_AUTHOR_USER_IDS":""}):
             self.assertEqual(self.http(view.ACCESS, who=14)[0], 403)
             self.assertEqual(self.http(view.CSV, who=14)[0], 403)
+            self.assertEqual(self.http(view.RUNS, who=14)[0], 403)
             self.assertEqual(self.http(view.FEEDBACK, who=14)[0], 403)
             self.assertTrue(self.rpc("play", args, 13)["isError"])
         with server._db_connect() as conn:
