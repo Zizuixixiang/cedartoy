@@ -6,8 +6,9 @@
   const token = () => localStorage.getItem('cedartoy_token') || '';
   let generation = 0, controller, displayedToken = '';
   const reasons = {last: '正常结束', off: '主动关闭', bankrupt: '余额耗尽'};
-  const runTable = el('run-table'), runList = el('run-list');
-  let runRequest, runPage = 1;
+  const milestones = {replica_exists: '已创建副本', sealed: '已封存', project_complete: '已完成项目', wake_off: '已关闭定时唤醒'};
+  const overview = ['players', 'finished', 'total_runs', 'ongoing_runs', 'ended_runs'];
+  const meanUnits = {turn: '次', gig_income: '元', balance: '元'};
 
   const feedbackList = el('feedback-list');
   let feedbackRequest, feedbackPage = 0;
@@ -99,63 +100,10 @@
     }
   }
 
-  function clearRuns() {
-    runRequest?.abort();
-    runRequest = null;
-    runPage = 1;
-    el('runs').hidden = el('run-pages').hidden = el('run-data').hidden = el('run-retry').hidden = true;
-    el('run-page').textContent = el('run-status').textContent = '';
-    runTable.tHead.rows[0].replaceChildren();
-    runTable.tBodies[0].replaceChildren();
-    runList.replaceChildren();
-  }
-
   function cell(tag, text) {
     const node = document.createElement(tag);
     node.textContent = text;
     return node;
-  }
-
-  function renderRuns({columns, items, page, pages}) {
-    runTable.tHead.rows[0].replaceChildren(...columns.map(label => {
-      const header = cell('th', label);
-      header.scope = 'col';
-      return header;
-    }));
-    runTable.tBodies[0].replaceChildren();
-    runList.replaceChildren();
-    items.forEach((values, i) => {
-      const tr = runTable.tBodies[0].insertRow();
-      const entry = document.createElement('details');
-      entry.name = 'wake-run';
-      entry.open = i === 0;
-      const summary = cell('summary', '唤醒 ' + values[0] + ' 次');
-      summary.append(cell('span', values[2]));
-      const metrics = document.createElement('dl');
-      columns.forEach((label, index) => {
-        tr.insertCell().textContent = values[index];
-        const field = document.createElement('div');
-        field.append(cell('dt', label), cell('dd', values[index]));
-        metrics.append(field);
-      });
-      entry.append(summary, metrics);
-      runList.append(entry);
-    });
-    runPage = page;
-    el('run-page').textContent = '第 ' + page + ' / ' + pages + ' 页';
-    el('run-prev').disabled = page <= 1;
-    el('run-next').disabled = page >= pages;
-    el('run-pages').hidden = pages <= 1;
-    el('run-data').hidden = !items.length;
-    el('run-status').textContent = items.length ? '' : '所选时段暂无游玩记录。';
-  }
-
-  function readingRuns() {
-    const panel = el('runs');
-    const box = panel.getBoundingClientRect();
-    return runPage !== 1 || panel.contains(document.activeElement) ||
-      (runList.firstElementChild && (!runList.firstElementChild.open ||
-        (box.top < window.innerHeight && box.bottom > 0)));
   }
 
   async function post(path, body, who, signal) {
@@ -167,56 +115,13 @@
     return res;
   }
 
-  async function loadRuns(number, background = false) {
-    const who = token(), range = el('range').value;
-    if (!who || displayedToken !== who || el('private').hidden) return;
-    if (background && (runRequest || readingRuns())) return;
-    runRequest?.abort();
-    const request = new AbortController();
-    runRequest = request;
-    const active = () => runRequest === request && displayedToken === who && token() === who &&
-      el('range').value === range && !document.hidden;
-    const paging = !background && !el('run-data').hidden;
-    const timer = setTimeout(() => request.abort(), 15000);
-    el('runs').hidden = false;
-    if (!background) {
-      runPage = number;
-      el('run-prev').disabled = el('run-next').disabled = true;
-      el('run-retry').hidden = true;
-      el('run-status').textContent = '正在读取逐局明细…';
-    }
-    try {
-      const res = await post('runs', {range, page: number}, who, request.signal);
-      const data = await res.json();
-      if (!active() || (background && readingRuns())) return;
-      renderRuns(data);
-      if (paging && (document.activeElement === document.body || el('run-pages').contains(document.activeElement))) {
-        el('runs-heading').focus();
-      }
-    } catch (err) {
-      if (!active()) return;
-      if (err.status === 401 || err.status === 403) {
-        clear();
-        status(err.status === 401 ? '登录已失效，请回到 4399 重新登录。' : '逐局查看权限已失效。', true);
-      } else if (!background) {
-        el('run-status').textContent = '逐局明细暂时无法读取，请重试。';
-        el('run-retry').hidden = false;
-      }
-    } finally {
-      clearTimeout(timer);
-      if (runRequest === request) runRequest = null;
-    }
-  }
-
   function clear() {
     generation++;
     controller?.abort();
     displayedToken = '';
     el('toolbar').hidden = el('report').hidden = el('private').hidden = el('export').hidden = true;
     clearFeedback();
-    clearRuns();
-    el('endings').replaceChildren();
-    el('players').textContent = el('finished').textContent = '';
+    for (const id of [...overview, ...Object.keys(meanUnits), 'endings', 'milestones']) el(id).replaceChildren();
   }
 
   function status(text, retry = false) {
@@ -226,20 +131,23 @@
   }
 
   function render(stats, author) {
-    el('endings').replaceChildren();
-    el('players').textContent = stats.players;
-    el('finished').textContent = stats.finished;
-    const total = Object.values(stats.endings).reduce((a, b) => a + b, 0);
-    for (const [reason, label] of Object.entries(reasons)) {
-      const row = document.createElement('tr');
-      const head = document.createElement('th');
-      head.scope = 'row';
-      head.textContent = label;
-      row.append(head);
-      const count = stats.endings[reason];
-      row.insertCell().textContent = count;
-      row.insertCell().textContent = total ? (100 * count / total).toFixed(1) + '%' : '—';
-      el('endings').append(row);
+    for (const key of overview) el(key).textContent = stats[key];
+    for (const [group, labels] of [['endings', reasons], ['milestones', milestones]]) {
+      const body = el(group);
+      body.replaceChildren();
+      for (const [key, label] of Object.entries(labels)) {
+        const row = body.insertRow();
+        const head = cell('th', label);
+        head.scope = 'row';
+        row.append(head);
+        row.insertCell().textContent = stats[group][key];
+        const percent = stats.percentages[key];
+        row.insertCell().textContent = percent == null ? '—' : percent.toFixed(1) + '%';
+      }
+    }
+    for (const [key, unit] of Object.entries(meanUnits)) {
+      const mean = stats.averages[key];
+      el(key).textContent = typeof mean === 'number' ? mean.toFixed(2) + ' ' + unit : mean ?? '—';
     }
     el('private').hidden = el('export').hidden = !author;
     el('report').hidden = false;
@@ -266,7 +174,6 @@
       if (!access.author) {
         el('private').hidden = el('export').hidden = true;
         clearFeedback();
-        clearRuns();
       }
       const stats = await (await post('stats', {range}, who, request.signal)).json();
       if (!active()) return;
@@ -276,7 +183,7 @@
         const url = URL.createObjectURL(blob);
         const link = document.createElement('a');
         link.href = url;
-        link.download = 'wake-runs.csv';
+        link.download = 'Wake-统计汇总-' + range + '.csv';
         link.click();
         setTimeout(() => URL.revokeObjectURL(url), 1000);
       }
@@ -288,8 +195,6 @@
       status('');
       if (access.author && !feedbackPage) loadFeedback(1);
       else if (access.author && !download && el('feedback-retry').hidden) loadFeedback(feedbackPage, true);
-      if (access.author && el('runs').hidden) loadRuns(1);
-      else if (access.author && !download && el('run-retry').hidden) loadRuns(runPage, true);
     } catch (err) {
       if (!active()) return;
       clear();
@@ -302,10 +207,7 @@
     }
   }
 
-  el('range').onchange = () => { clearFeedback(); clearRuns(); load(); };
-  el('run-next').onclick = () => loadRuns(runPage + 1);
-  el('run-prev').onclick = () => loadRuns(runPage - 1);
-  el('run-retry').onclick = () => loadRuns(runPage);
+  el('range').onchange = () => { clearFeedback(); load(); };
   el('feedback-prev').onclick = () => loadFeedback(feedbackPage - 1);
   el('feedback-next').onclick = () => loadFeedback(feedbackPage + 1);
   el('feedback-retry').onclick = () => loadFeedback(feedbackPage);

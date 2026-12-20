@@ -13,12 +13,21 @@ const home = read('index.html');
 const title = '晚安🌙\n' + '结局标题'.repeat(27);
 const note = '第一行🌸\n<img onerror=alert(1)>\n'.padEnd(298, '文');
 const updated = 1792400000;
-const columns = ['唤醒数', '通关', '结局', '副本', '封存', '项目', '收入(元)', '定时唤醒', '余额(元)'];
-const runValues = i => [String(i + 1), i ? '是' : '否', i ? '主动关闭' : '进行中', '已创建',
-  '未封存', '未完成', '11.0', '未关闭', '-1.23456789012345'];
+const multiple = {players: 7, finished: 2, total_runs: 9, ongoing_runs: 6, ended_runs: 3,
+  endings: {last: 2, off: 1, bankrupt: 0},
+  milestones: {replica_exists: 2, sealed: 1, project_complete: 0, wake_off: 3},
+  percentages: {last: 66.7, off: 33.3, bankrupt: 0, replica_exists: 66.7, sealed: 33.3, project_complete: 0, wake_off: 100},
+  averages: {turn: 20.33, gig_income: 2.5, balance: -1.25}};
+function smallSample(finished) {
+  const fill = (group, value) => Object.fromEntries(Object.keys(multiple[group]).map(key => [key, value]));
+  return {players: finished, finished, total_runs: finished, ended_runs: finished, ongoing_runs: 0,
+    endings: {...fill('endings', 0), last: finished}, milestones: fill('milestones', 0),
+    percentages: {...fill('percentages', finished ? 0 : null), last: finished ? 100 : null},
+    averages: fill('averages', finished ? '样本不足' : null)};
+}
 
 function fixture() {
-  const state = {role: 'author', failed: false, count: 11, feedback: [], runs: []};
+  const state = {role: 'author', failed: false, count: 11, feedback: [], summary: multiple};
   state.reply = (url, data = {}) => {
     if (url === '/api/auth/me') return [200, {user: {id: 101, username: '测试作者'}, bindings: []}];
     if (url === '/api/auth/favorites') return [200, {self: {games: []}}];
@@ -27,18 +36,16 @@ function fixture() {
     if (state.role === 'player') return [403, {}];
     if (url.endsWith('/access')) return [200, {allowed: true, author: state.role === 'author'}];
     if (state.failed) return [503, {}];
-    if (url.endsWith('/stats')) return [200, {players: 7, finished: 3, endings: {last: 2, off: 1, bankrupt: 0}}];
+    if (url.endsWith('/stats')) return [200, {range: data.range, ...state.summary}];
     if (state.role !== 'author') return [403, {}];
     if (url.endsWith('/csv')) {
-      const rows = Array.from({length: state.count}, (_, i) => runValues(i));
-      return [200, [columns, ...rows].map(row => row.join(',')).join('\r\n') + '\r\n'];
-    }
-    if (url.endsWith('/runs')) {
-      state.runs.push(data);
-      if (state.runsFailed) return [503, {}];
-      const items = Array.from({length: state.count}, (_, i) => runValues(i));
-      const pages = Math.max(1, Math.ceil(items.length / 10)), page = Math.min(pages, data.page);
-      return [200, {columns, items: items.slice((page - 1) * 10, page * 10), page, pages}];
+      // Use the real formatter so the rendered labels, values and percentages are
+      // compared with the same download that the server would send for this report.
+      const {execFileSync} = require('node:child_process');
+      const csv = execFileSync('python3', ['-B', '-c',
+        'import json, sys, wake_runs; sys.stdout.write(wake_runs.export_csv(json.load(sys.stdin)))'],
+        {cwd: root, input: JSON.stringify({range: data.range, ...state.summary}), encoding: 'utf8'});
+      return [200, csv];
     }
     assert.equal(url, route + '/feedback');
     state.feedback.push(data);
@@ -68,9 +75,6 @@ async function domTests() {
           const [status, body] = state.reply(url, JSON.parse(opts.body || '{}'));
           if (state.holdFeedback && url === route + '/feedback') {
             await new Promise(resolve => { state.release = resolve; });
-          }
-          if (state.holdRuns && url === route + '/runs') {
-            await new Promise(resolve => { state.releaseRuns = resolve; });
           }
           return {ok: status === 200, status, json: async () => body, blob: async () => new w.Blob([body])};
         };
@@ -105,46 +109,26 @@ async function domTests() {
       assert.deepEqual(state.feedback, [{range: '7d', page: 1}]);
       assert.equal(el('feedback-list').children.length, 10);
       assert.equal(el('export').hidden, false);
-      assert.deepEqual(state.runs.at(-1), {range: '7d', page: 1});
-      state.runsFailed = true;
-      el('run-next').click();
-      await tick();
-      assert.equal(el('run-retry').hidden, false);
-      state.runsFailed = false;
-      el('run-retry').click();
-      await tick();
-      assert.deepEqual(state.runs.at(-1), {range: '7d', page: 2});
-      assert.equal(el('run-list').children.length, 1);
-      const currentRow = el('run-list').firstChild;
-      currentRow.open = false;
-      state.refresh();
-      await tick();
-      assert.equal(el('run-list').firstChild, currentRow);
-      assert.equal(currentRow.open, false);
+      assert.equal(el('runs'), null);
+      assert.equal(el('ended_runs').textContent, '3');
+      assert.equal(el('balance').textContent, '-1.25 元');
       let download;
       w.URL.createObjectURL = () => 'blob:fixture';
       w.URL.revokeObjectURL = () => {};
       w.HTMLAnchorElement.prototype.click = function() { download = this.download; };
       el('export').click();
       await tick();
-      assert.equal(download, 'wake-runs.csv');
-      assert.equal(el('run-list').firstChild, currentRow);
+      assert.equal(download, 'Wake-统计汇总-7d.csv');
       const list = el('feedback-list');
       assert.equal(el('feedback-heading').textContent, '结局标题与留言');
       assert.equal(el('endings').closest('section').nextElementSibling, el('private'));
-      assert.equal(el('private').nextElementSibling, el('runs'));
+      assert.equal(el('private').nextElementSibling, null);
       assert.equal(el('feedback-pages').parentElement, list.parentElement);
       assert.equal(w.document.querySelector('[role="dialog"],dialog'), null);
-      assert.deepEqual([...el('run-table').tBodies[0].rows[0].cells].map(n => n.textContent), runValues(10));
       state.feedbackFailed = true;
       el('range').value = '1h';
       el('range').dispatchEvent(new w.Event('change'));
       await tick();
-      assert.deepEqual(state.runs.at(-1), {range: '1h', page: 1});
-      assert.equal(el('run-list').children.length, 10);
-      assert.equal(el('run-list').querySelectorAll('details[open]').length, 1);
-      assert.equal(el('run-list').firstChild.open, true);
-      assert.deepEqual(Array.from(el('run-list').firstChild.querySelectorAll('dd'), n => n.textContent), runValues(0));
       assert.equal(el('feedback-retry').hidden, false);
       state.feedbackFailed = false;
       el('feedback-retry').click();
@@ -184,8 +168,6 @@ async function domTests() {
       await tick();
       assert.equal(list.textContent, '');
       assert.equal(el('private').hidden, true);
-      assert.equal(el('runs').hidden, true);
-      assert.equal(el('run-data').textContent.trim(), '');
       state.failed = true;
       el('range').dispatchEvent(new w.Event('change'));
       await tick();
@@ -205,18 +187,16 @@ async function domTests() {
       assert.equal(list.children.length, 10);
       state.holdFeedback = true;
       el('feedback-next').click();
-      state.holdRuns = true;
-      el('run-next').click();
       await tick();
       state.role = 'player';
       w.localStorage.setItem('cedartoy_token', 'player');
       w.dispatchEvent(new w.StorageEvent('storage', {key: 'cedartoy_token'}));
       assert.equal(list.textContent, '');
       state.release();
-      state.releaseRuns();
       await tick();
       assert.equal(el('report').hidden, true);
-      assert.equal(el('run-data').textContent.trim(), '');
+      assert.equal(el('balance').textContent, '');
+      assert.equal(el('milestones').textContent, '');
     } finally { stats.window.close(); }
   }
   console.log('DOM passed: 360/430/1280 viewport branches, homepage access, pagination, errors and revocation.');
@@ -294,52 +274,34 @@ async function browserTests() {
       assert.equal(await page.locator('#export').isVisible(), true);
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
       assert.ok((await page.locator('#range').boundingBox()).height >= (width < 521 ? 44 : 36));
-      const runs = page.locator('#runs'), rows = runs.locator('tbody tr'), entries = runs.locator('details');
-      await runs.locator('#run-data').waitFor();
-      assert.equal(await rows.count(), 10);
-      assert.equal(await runs.locator('table').isVisible(), width > 700);
-      assert.deepEqual(await rows.first().locator('td').allTextContents(), runValues(0));
-      assert.deepEqual(await runs.locator('thead th').allTextContents(), columns);
-      if (width <= 700) {
-        assert.equal(await entries.locator('dl:visible').count(), 1);
-        assert.deepEqual(await entries.first().locator('dt').allTextContents(), columns);
-        assert.deepEqual(await entries.first().locator('dd').allTextContents(), runValues(0));
-        assert.ok(await entries.first().locator('dd').evaluateAll(cells => cells.every(n => n.scrollWidth <= n.clientWidth)));
-        await entries.nth(2).locator('summary').focus();
-        await page.keyboard.press('Enter');
-        const calls = fixtureState.runs.length;
-        await page.evaluate(() => window.refreshStats());
-        await page.waitForFunction(() => document.querySelector('#report').getAttribute('aria-busy') === 'false');
-        assert.equal(await entries.nth(2).locator('dl').isVisible(), true);
-        assert.equal(await entries.nth(2).locator('summary').evaluate(n => n === document.activeElement), true);
-        assert.equal(fixtureState.runs.length, calls);
-      }
-      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+      const summary = page.getByRole('region', {name: '结局统计'});
+      assert.equal(await summary.locator('tbody tr').count(), 7);
+      assert.equal(await page.locator('#runs').count(), 0);
+      assert.equal(await page.locator('#balance').innerText(), '-1.25 元');
+      assert.ok(await summary.evaluate(n => n.scrollWidth <= n.clientWidth));
       if (process.env.SCREENSHOT_DIR) await page.screenshot({fullPage: true, path: path.join(process.env.SCREENSHOT_DIR, 'wake-stats-' + width + '.png')});
-      await runs.getByText('下一页', {exact: true}).click();
-      await runs.getByText('第 2 / 2 页').waitFor();
-      assert.equal(await rows.count(), 1);
-      assert.deepEqual(await rows.first().locator('td').allTextContents(), runValues(10));
+      fixtureState.summary = smallSample(0);
       fixtureState.count = 0;
       await page.locator('#range').selectOption('all');
-      await runs.getByText('所选时段暂无游玩记录。').waitFor();
+      await page.locator('#turn').getByText('—', {exact: true}).waitFor();
+      assert.deepEqual(await summary.locator('tbody tr td:last-child').allTextContents(), Array(7).fill('—'));
       await page.locator('#feedback-status').getByText('所选时段暂无结局标题与留言。').waitFor();
       assert.equal(await page.locator('#feedback-list details').count(), 0);
       assert.equal(await page.locator('#feedback-pages').isVisible(), false);
-      assert.deepEqual(fixtureState.runs.at(-1), {range: 'all', page: 1});
+      fixtureState.summary = smallSample(1);
       fixtureState.count = 1;
       fixtureState.silent = true;
       await page.locator('#range').selectOption('24h');
-      await runs.locator('#run-data').waitFor();
+      await page.locator('#turn').getByText('样本不足').waitFor();
+      assert.deepEqual(await summary.locator('dd').allTextContents(), Array(3).fill('样本不足'));
       await page.locator('#feedback-list summary').waitFor();
       assert.equal(await page.locator('#feedback-list details').count(), 1);
       assert.equal(await page.locator('#feedback-pages').isVisible(), false);
-      assert.equal(await rows.count(), 1);
-      assert.equal(await runs.locator('nav').isVisible(), false);
       const single = page.locator('#feedback-list details');
       await single.locator('summary').click();
       assert.equal(await single.locator('strong').innerText(), title + '0');
       assert.equal(await single.locator('p').count(), 0);
+      fixtureState.summary = multiple;
       fixtureState.count = 11;
       fixtureState.silent = false;
       await page.locator('#range').selectOption('1h');
@@ -348,10 +310,19 @@ async function browserTests() {
       const download = page.waitForEvent('download');
       await page.locator('#export').click();
       const csv = await download;
-      assert.equal(csv.suggestedFilename(), 'wake-runs.csv');
-      const [header, record] = fs.readFileSync(await csv.path(), 'utf8').trimEnd().split('\r\n');
-      assert.deepEqual(header.split(','), await runs.locator('thead th').allTextContents());
-      assert.deepEqual(record.split(','), await rows.first().locator('td').allTextContents());
+      assert.equal(csv.suggestedFilename(), 'Wake-统计汇总-1h.csv');
+      const csvRows = fs.readFileSync(await csv.path(), 'utf8').trimEnd().split('\r\n').map(r => r.split(','));
+      assert.deepEqual(csvRows.shift(), ['统计时段', '指标', '统计值', '占已结束局比例']);
+      const display = await page.evaluate(() => {
+        const metrics = [...document.querySelectorAll('.metrics > div')].map(n => [n.firstElementChild.innerText, n.lastElementChild.innerText, '']);
+        const table = [...document.querySelectorAll('#endings tr, #milestones tr')].map(tr => [...tr.cells].map(c => c.innerText));
+        const averages = [...document.querySelectorAll('.averages > div')].map(n => {
+          const [value, unit] = n.lastElementChild.innerText.split(' ');
+          return [n.firstElementChild.innerText + '（' + unit + '）', value, ''];
+        });
+        return [...metrics, ...table, ...averages];
+      });
+      assert.deepEqual(csvRows, display.map(row => ['1 小时', ...row]));
       await page.close();
     }
   } finally { await browser.close(); }

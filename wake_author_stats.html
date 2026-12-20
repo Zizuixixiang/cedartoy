@@ -30,40 +30,30 @@
     caption, dt, .note { color: #685f56; }
     caption { text-align: left; font-size: 13px; padding-bottom: 8px; }
     th, td { padding: 6px; text-align: right; border-bottom: 1px solid #ddd4ca; overflow-wrap: anywhere; }
-    th:first-child { text-align: left; width: 32%; }
+    th:first-child { text-align: left; width: 48%; }
     tbody th { font-weight: 400; }
     thead { background: #f2eedf; }
     dl { font-variant-numeric: tabular-nums; }
-    .metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    .metrics > div + div { padding-left: 12px; border-left: 1px solid #ddd4ca; }
-    .metrics dt, .note { font-size: 13px; }
+    .metrics, .averages { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); row-gap: 10px; }
+    .averages { grid-template-columns: repeat(3, minmax(0, 1fr)); padding-top: 10px; border-top: 1px solid #ddd4ca; }
+    .averages dd { margin-top: 2px; font-weight: 700; overflow-wrap: anywhere; }
+    tbody + tbody { border-top: 2px solid #ddd4ca; }
+    :is(.metrics, .averages) > div + div { padding-left: 12px; border-left: 1px solid #ddd4ca; }
+    .metrics dt, .averages dt, .note { font-size: 13px; }
     .metrics dd { margin-top: 2px; font-size: 22px; line-height: 1.35; font-weight: 700; overflow-wrap: anywhere; }
-    #retry, #run-retry { justify-self: start; }
+    #retry { justify-self: start; }
     @media (max-width: 520px) {
       body { padding: 16px 12px; }
       h1 { font-size: 19px; }
+      .metrics { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+      .metrics > div { grid-column: span 2; }
+      .metrics > div:nth-child(-n+2) { grid-column: span 3; }
+      .metrics > div:nth-child(3) { padding-left: 0; border: 0; }
       .panel { padding: 12px; }
       select, button, a { min-height: 44px; }
     }
     .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-    #run-status:empty { display: none; }
-    #run-table th:first-child { width: auto; }
-    #run-table :is(th, td) { text-align: left; }
-    #run-table tr > :is(:first-child, :nth-child(7), :last-child) { text-align: right; }
-    #run-list { display: none; }
-    .run-pages { justify-content: space-between; }
-    @media (max-width: 700px) {
-      #run-table { display: none; }
-      #run-list { display: block; }
-      #run-list details { border-bottom: 1px solid #ddd4ca; }
-      #run-list details:first-child { border-top: 1px solid #ddd4ca; }
-      #run-list summary { cursor: pointer; padding: 11px 4px; min-height: 44px; overflow-wrap: anywhere; }
-      #run-list summary:focus-visible { outline: 2px solid #2f6f73; outline-offset: -2px; }
-      #run-list summary span { margin-inline-start: 12px; color: #685f56; font-size: 13px; }
-      #run-list dl { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px;
-        padding: 8px; margin-bottom: 8px; background: #f6f2ee; border-radius: 6px; overflow-wrap: anywhere; }
-      #run-list dt { font-size: 13px; }
-    }
+    #feedback-pages { justify-content: space-between; }
     button:disabled { color: #70675e; cursor: default; background: #f6f2ee; }
     #private { min-width: 0; grid-template-columns: minmax(0, 1fr); }
     #feedback-list { max-height: min(28rem, 52vh); overflow-y: auto; overscroll-behavior-y: contain; }
@@ -94,7 +84,7 @@
         <option value="7d" selected>7 天</option><option value="14d">14 天</option><option value="30d">30 天</option>
         <option value="all">全部</option>
       </select>
-    </label><button type="button" id="export" hidden>导出 CSV</button></div>
+    </label><button type="button" id="export" hidden>导出汇总 CSV</button></div>
   </header>
   <p id="status" role="status">正在核验查看权限…</p>
   <button id="retry" type="button" hidden>重试</button>
@@ -105,38 +95,33 @@
       <dl class="metrics">
         <div><dt>游玩人数</dt><dd id="players"></dd></div>
         <div><dt>通关人数</dt><dd id="finished"></dd></div>
+        <div><dt>总局数</dt><dd id="total_runs"></dd></div>
+        <div><dt>进行中局数</dt><dd id="ongoing_runs"></dd></div>
+        <div><dt>已结束局数</dt><dd id="ended_runs"></dd></div>
       </dl>
     </section>
     <section class="panel" aria-labelledby="endings-heading">
-      <h2 id="endings-heading">结局分布</h2>
-      <table><caption>占所选时段内已结束局数的比例</caption>
-        <thead><tr><th scope="col">结局</th><th scope="col">局数</th><th scope="col">占比</th></tr></thead>
+      <h2 id="endings-heading">结局统计</h2>
+      <table><caption>占比与局均值均以所选时段的已结束局数为分母。</caption>
+        <thead><tr><th scope="col">结局或状态</th><th scope="col">局数</th><th scope="col">占比</th></tr></thead>
         <tbody id="endings"></tbody>
+        <tbody id="milestones"></tbody>
       </table>
+      <dl class="averages">
+        <div><dt>局均唤醒次数</dt><dd id="turn"></dd></div>
+        <div><dt>局均游戏收入</dt><dd id="gig_income"></dd></div>
+        <div><dt>局均余额</dt><dd id="balance"></dd></div>
+      </dl>
     </section>
     <section class="panel" id="private" aria-labelledby="feedback-heading" hidden>
       <h2 id="feedback-heading" tabindex="-1">结局标题与留言</h2>
       <p class="note" id="feedback-status" role="status"></p>
       <button type="button" id="feedback-retry" hidden>重试</button>
       <div id="feedback-list"></div>
-      <nav class="actions run-pages" id="feedback-pages" aria-label="结局标题与留言分页" hidden>
+      <nav class="actions" id="feedback-pages" aria-label="结局标题与留言分页" hidden>
         <button type="button" id="feedback-prev">上一页</button>
         <span class="note" id="feedback-page" role="status"></span>
         <button type="button" id="feedback-next">下一页</button>
-      </nav>
-    </section>
-    <section class="panel" id="runs" aria-labelledby="runs-heading" hidden>
-      <h2 id="runs-heading" tabindex="-1">逐局明细</h2>
-      <p id="run-status" class="note" role="status"></p>
-      <button type="button" id="run-retry" hidden>重试</button>
-      <div id="run-data" hidden>
-        <table id="run-table" aria-labelledby="runs-heading"><thead><tr></tr></thead><tbody></tbody></table>
-        <div id="run-list"></div>
-      </div>
-      <nav class="actions run-pages" id="run-pages" aria-label="逐局明细分页" hidden>
-        <button type="button" id="run-prev">上一页</button>
-        <span class="note" id="run-page" role="status"></span>
-        <button type="button" id="run-next">下一页</button>
       </nav>
     </section>
   </div>

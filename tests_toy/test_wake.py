@@ -136,14 +136,12 @@ class WakeTests(unittest.TestCase):
         self.assertEqual(report["endings"], dict.fromkeys(wake_runs.REASONS, 1))
         code, csv_bytes = self.http(view.CSV, who=14)
         self.assertEqual(code, 200)
-        rows = list(csv.DictReader(io.StringIO(csv_bytes.decode("utf-8-sig"))))
-        self.assertEqual(len(rows), 4)
-        self.assertEqual(tuple(rows[0]), ("唤醒数", "通关", "结局", "副本", "封存", "项目", "收入(元)", "定时唤醒", "余额(元)"))
-        by_reason = {r["结局"]: r for r in rows}
-        self.assertEqual(by_reason["主动关闭"]["定时唤醒"], "已关闭")
-        self.assertEqual(by_reason["余额耗尽"]["封存"], "已封存")
-        self.assertEqual(by_reason["正常结束"]["项目"], "已完成")
-        self.assertEqual(by_reason["进行中"]["通关"], "否")
+        rows = {r["指标"]: r for r in csv.DictReader(io.StringIO(csv_bytes.decode("utf-8-sig")))}
+        self.assertEqual(rows["总局数"]["统计值"], "4")
+        self.assertEqual(rows["进行中局数"]["统计值"], "1")
+        self.assertEqual(rows["局均余额（元）"]["统计值"], "样本不足")
+        for key in ("已关闭定时唤醒", "已封存", "已完成项目"):
+            self.assertGreaterEqual(int(rows[key]["统计值"]), 1)
         self.assertEqual(self.http(view.FEEDBACK, who=14)[1]["items"][0]["comment"], "私密留言")
 
     def test_mcp_identity_locking_retry_and_rollback(self):
@@ -220,40 +218,87 @@ class WakeTests(unittest.TestCase):
         self.assertNotIn(b'role="dialog"', page)
         self.assertIn(b"feedback-list", content)
 
-    def test_run_pages_match_csv(self):
-        def compare(period, count):
-            query = {"range": period}
-            code, export = self.http(view.CSV, who=14, body=query)
-            self.assertEqual(code, 200)
-            header, *rows = csv.reader(io.StringIO(export.decode("utf-8-sig")))
-            self.assertEqual(len(rows), count)
-            pages = max(1, (count + 9) // 10)
-            for requested in (1, 2, 999):
-                page = min(requested, pages)
-                code, data = self.http(view.RUNS, who=14, body={**query, "page": requested})
-                self.assertEqual(code, 200)
-                self.assertEqual(data, {"columns": header, "items": rows[(page-1)*10:page*10],
-                                        "page": page, "pages": pages})
-            return rows
+    def test_summary_math_privacy_and_exports(self):
+        labels = ("正常结束", "主动关闭", "余额耗尽", "已创建副本", "已封存", "已完成项目", "已关闭定时唤醒")
+        average_labels = ("局均唤醒次数（次）", "局均游戏收入（元）", "局均余额（元）")
+        keys = ("last", "off", "bankrupt", "replica_exists", "sealed", "project_complete", "wake_off")
+        overview = ("players", "finished", "total_runs", "ongoing_runs", "ended_runs")
 
-        compare("7d", 0)
+        def check(period, people_and_runs, counts, percentages, means):
+            query = {"range": period}
+            code, summary = self.http(view.STATS, who=14, body=query)
+            self.assertEqual(code, 200)
+            self.assertEqual(summary, {
+                "range": period, **dict(zip(overview, people_and_runs)), "endings": dict(zip(keys[:3], counts[:3])),
+                "milestones": dict(zip(keys[3:], counts[3:])), "percentages": dict(zip(keys, percentages)),
+                "averages": dict(zip(("turn", "gig_income", "balance"), means)),
+            })
+            for who in (13, 12):  # Named AI and aggregate administrator.
+                rpc = self.rpc("play", {"game": "wake", "action": "stats", "params": query}, who)
+                self.assertFalse(rpc["isError"])
+                self.assertEqual(json.loads(rpc["content"][0]["text"]), summary)
+            code, content = self.http(view.CSV, who=14, body=query)
+            self.assertEqual(code, 200)
+            rows = list(csv.reader(io.StringIO(content.decode("utf-8-sig"))))
+            self.assertEqual(rows.pop(0), ["统计时段", "指标", "统计值", "占已结束局比例"])
+            period_label = {"1h": "1 小时", "all": "全部"}[period]
+            expected = [(label, str(value), "") for label, value in zip(
+                ("游玩人数", "通关人数", "总局数", "进行中局数", "已结束局数"), people_and_runs)]
+            expected.extend((label, str(count), "—" if pct is None else f"{pct:.1f}%")
+                            for label, count, pct in zip(labels, counts, percentages))
+            expected.extend((label, f"{value:.2f}" if isinstance(value, (int, float)) else value or "—", "")
+                            for label, value in zip(average_labels, means))
+            self.assertEqual(rows, [[period_label, *row] for row in expected])
+
+        check("all", [0]*5, [0]*7, [None]*7, [None]*3)
         self.play("new")
-        data = self.data()
-        first, = compare("24h", 1)
-        self.assertEqual(first[1:3], ["否", "进行中"])
-        for i in range(10):
-            data["run_id"] = f"fixture-{i}"
-            data["state"]["turn"] = i + 2
-            data["state"]["wallet"]["balance"] = -1.23456789012345
-            wake_runs.record(self.db, "private-owner", data)
+        self.play("new", {"slot": 2})
+        a, b = self.data(), self.data("13:2")
+        another = {**a, "run_id": "private-other-owner-run"}
+        wake_runs.record(self.db, "14", another)
+        check("1h", [2, 0, 3, 3, 0], [0]*7, [None]*7, [None]*3)
+
+        def finish(data, owner, reason, turns, income, balance, flags):
+            state = data["state"]
+            state.update(ended=True, turn=turns, ending={"status": "named", "reason": reason, "title": "私密标题"})
+            state["wallet"]["balance"] = balance
+            state["replica"].update(exists=flags[0], sealed=flags[1])
+            state["social"].update(project={"status": "complete" if flags[2] else "pending"},
+                                   gigs={"paid": {"status": "delivered", "pay": income},
+                                         "open": {"status": "pending", "pay": 999}})
+            state["flags"]["wake_off"] = flags[3]
+            data["comment"] = "私密留言"
+            wake_runs.record(self.db, owner, data)
+
+        # Two ended runs in distinct slots, but just one distinct finisher.
+        finish(a, "13", "last", 10, 6, -3, (1, 0, 1, 0))
+        finish(b, "13", "off", 20, 0, 9, (0, 0, 0, 1))
+        subset = ([2, 1, 3, 1, 2], [1, 1, 0, 1, 0, 1, 1], [50, 50, 0, 50, 0, 50, 50], ["样本不足"]*3)
+        check("1h", *subset)
+        old = {**self.data(), "run_id": "private-old-run"}
+        finish(old, "14", "bankrupt", 62, 12.10, -12.10, (1, 1, 0, 1))
         with sqlite3.connect(self.db) as conn:
-            conn.execute("UPDATE wake_runs SET updated=0 WHERE run_id LIKE 'fixture-%'")
-        rows = compare("all", 11)
-        self.assertEqual([row[0] for row in rows[1:]], list(map(str, range(2, 12))))
-        self.assertEqual(rows[-1][8], "-1.23456789012345")
-        self.assertEqual(compare("1h", 1), [first])
-        for invalid in ({"page": 0}, {"page": True}, {"range": "other"}, {"player_id": 14}):
-            self.assertEqual(self.http(view.RUNS, who=14, body=invalid)[0], 400)
+            conn.execute("UPDATE wake_runs SET updated=0 WHERE run_id=?", (old["run_id"],))
+            conn.execute("UPDATE wake_runs SET turn=999, gig_income=999, balance=999, replica_exists=1, "
+                         "sealed=1, project_complete=1, wake_off=1 WHERE ended=0")
+        check("1h", *subset)
+        check("all", [2, 2, 4, 1, 3], [1, 1, 1, 2, 1, 1, 2], [33.3, 33.3, 33.3, 66.7, 33.3, 33.3, 66.7],
+              [30.67, 6.03, -2.03])
+
+    def test_retired_run_endpoint(self):
+        old = view.PAGE + "/runs"
+        for who in (14, 12, 13, 11, None):
+            for path in (old, old + "?page=1"):
+                for method in ("POST", "GET"):
+                    self.assertEqual(self.http(path, who=who, method=method)[0], 404)
+        # Extra MCP fields cannot select rows or a particular player.
+        rpc = self.rpc("play", {"game": "wake", "action": "stats",
+                               "params": {"page": 2, "player_id": 14, "mode": "runs"}}, path=True)
+        self.assertFalse(rpc["isError"])
+        self.assertEqual(json.loads(rpc["content"][0]["text"]), self.http(view.STATS, who=14)[1])
+        for path in (view.STATS, view.CSV):
+            for invalid in ({"page": 1}, {"range": "other"}, {"player_id": 14}, {"action": "runs"}):
+                self.assertEqual(self.http(path, who=14, body=invalid)[0], 400)
 
     def test_authorization_projection_and_pagination(self):
         self.play("new")
@@ -280,25 +325,14 @@ class WakeTests(unittest.TestCase):
         with patch.dict(os.environ, {"WAKE_AUTHOR_USER_IDS": "12,14"}):
             self.assertTrue(self.http(view.ACCESS, who=12)[1]["author"])
             self.assertEqual(self.http(view.FEEDBACK, who=12)[1], feedback)
-            self.assertEqual(self.http(view.RUNS, who=12), self.http(view.RUNS, who=14))
+            self.assertEqual(self.http(view.CSV, who=12), self.http(view.CSV, who=14))
         self.assertEqual(len(self.http(view.FEEDBACK, who=14, body={"page":99})[1]["items"]), 1)
-        csv_text = self.http(view.CSV, who=14, body={"range":"all"})[1].decode("utf-8-sig")
-        rows = list(csv.DictReader(io.StringIO(csv_text)))
-        self.assertEqual(len(rows), 13)
-        row = next(r for r in rows if r["结局"] == "正常结束")
-        self.assertEqual(float(row["收入(元)"]), 11)
-        self.assertEqual(float(row["余额(元)"]), 7.25)
-        self.assertEqual(int(row["唤醒数"]), 42)
-        self.assertEqual((row["通关"], row["副本"], row["封存"], row["项目"]), ("是", "已创建", "已封存", "已完成"))
-        self.assertEqual(len(row), len(wake_runs.METRICS))
-        self.assertIn("进行中", {r["结局"] for r in rows})
-        self.assertNotIn("私密", csv_text)
         for who, allowed, author in ((14,True,True),(12,True,False),(11,False,False),(13,False,False),(None,False,False)):
             self.assertEqual(self.http(view.ACCESS, who=who)[0] == 200, allowed)
             self.assertEqual(self.http(view.STATS, who=who)[0] == 200, allowed)
-            for endpoint in (view.CSV, view.FEEDBACK, view.RUNS):
+            for endpoint in (view.CSV, view.FEEDBACK):
                 self.assertEqual(self.http(endpoint, who=who)[0] == 200, author)
-        for who, allowed in ((13,True),(11,False),(12,True)):
+        for who, allowed in ((13,True),(11,False),(12,True),(None,False)):
             args = {"game":"wake","action":"stats","params":{"player_id":"14"}}
             self.assertEqual(not self.rpc("play", args, who)["isError"], allowed)
             guide = json.loads(self.rpc("get_guide", {"game":"wake"}, who)["content"][0]["text"])["guide"]
@@ -306,7 +340,6 @@ class WakeTests(unittest.TestCase):
         with patch.dict(os.environ, {"WAKE_AUTHOR_USER_IDS":""}):
             self.assertEqual(self.http(view.ACCESS, who=14)[0], 403)
             self.assertEqual(self.http(view.CSV, who=14)[0], 403)
-            self.assertEqual(self.http(view.RUNS, who=14)[0], 403)
             self.assertEqual(self.http(view.FEEDBACK, who=14)[0], 403)
             self.assertTrue(self.rpc("play", args, 13)["isError"])
         with server._db_connect() as conn:

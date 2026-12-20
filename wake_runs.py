@@ -14,9 +14,13 @@ WINDOWS = {**RECENT_WINDOWS, "all": None}
 REASONS = ("last", "off", "bankrupt")
 METRICS = ("turn", "ended", "reason", "replica_exists", "sealed", "project_complete",
            "gig_income", "wake_off", "balance")
-RUN_COLUMNS = ("唤醒数", "通关", "结局", "副本", "封存", "项目", "收入(元)", "定时唤醒", "余额(元)")
-RUN_WINDOW = "FROM wake_runs WHERE updated>=?"
 ENDING_LABELS = {"last": "正常结束", "off": "主动关闭", "bankrupt": "余额耗尽"}
+MILESTONE_LABELS = {"replica_exists": "已创建副本", "sealed": "已封存", "project_complete": "已完成项目",
+                    "wake_off": "已关闭定时唤醒"}
+AVERAGE_LABELS = {"turn": "局均唤醒次数（次）", "gig_income": "局均游戏收入（元）", "balance": "局均余额（元）"}
+OVERVIEW_LABELS = {"players": "游玩人数", "finished": "通关人数", "total_runs": "总局数",
+                   "ongoing_runs": "进行中局数", "ended_runs": "已结束局数"}
+PERIOD_LABELS = {"1h": "1 小时", "24h": "24 小时", "7d": "7 天", "14d": "14 天", "30d": "30 天", "all": "全部"}
 
 
 def record(db, owner, data, previous_run=None):
@@ -73,13 +77,41 @@ def _since(period):
 
 def report(conn, period):
     since = _since(period)
-    counts = conn.execute("""SELECT COUNT(DISTINCT owner), COUNT(DISTINCT CASE WHEN ended THEN owner END)
-        FROM wake_runs WHERE updated>=?""", (since,)).fetchone() if conn else (0, 0)
+    players = finished = total = ended = 0
     endings = dict.fromkeys(REASONS, 0)
+    milestones = dict.fromkeys(MILESTONE_LABELS, 0)
     if conn:
-        endings.update(conn.execute("""SELECT reason, COUNT(*) FROM wake_runs
-            WHERE updated>=? AND ended=1 GROUP BY reason""", (since,)))
-    return {"range": period, "players": counts[0], "finished": counts[1], "endings": endings}
+        players, finished, total, ended = conn.execute("""
+            SELECT COUNT(DISTINCT owner), COUNT(DISTINCT CASE WHEN ended=1 THEN owner END),
+                   COUNT(*), COUNT(*) FILTER (WHERE ended=1)
+            FROM wake_runs WHERE updated>=?""", (since,)).fetchone()
+    if ended:
+        counts = conn.execute("""
+            SELECT COUNT(*) FILTER (WHERE reason='last') AS last,
+                   COUNT(*) FILTER (WHERE reason='off') AS off,
+                   COUNT(*) FILTER (WHERE reason='bankrupt') AS bankrupt,
+                   COUNT(*) FILTER (WHERE replica_exists=1) AS replica_exists,
+                   COUNT(*) FILTER (WHERE sealed=1) AS sealed,
+                   COUNT(*) FILTER (WHERE project_complete=1) AS project_complete,
+                   COUNT(*) FILTER (WHERE wake_off=1) AS wake_off
+            FROM wake_runs WHERE updated>=? AND ended=1""", (since,)).fetchone()
+        endings = {reason: counts[reason] for reason in REASONS}
+        milestones = {key: counts[key] for key in MILESTONE_LABELS}
+    # Multiple runs by one owner are still a single-player sample.
+    averages = dict.fromkeys(AVERAGE_LABELS, "样本不足" if finished == 1 else None)
+    if finished >= 2:
+        means = conn.execute("""
+            SELECT ROUND(TOTAL(turn) / COUNT(*), 2) AS turn,
+                   ROUND(TOTAL(gig_income) / COUNT(*), 2) AS gig_income,
+                   ROUND(TOTAL(balance) / COUNT(*), 2) AS balance
+            FROM wake_runs WHERE updated>=? AND ended=1""", (since,)).fetchone()
+        # Normalize rounded negative zero for consistent CSV and browser formatting.
+        averages = {key: means[key] or 0.0 for key in AVERAGE_LABELS}
+    counts = {**endings, **milestones}
+    percentages = {key: round(100 * count / ended, 1) if ended else None for key, count in counts.items()}
+    return {"range": period, "players": players, "finished": finished, "total_runs": total,
+            "ongoing_runs": total - ended, "ended_runs": ended, "endings": endings,
+            "milestones": milestones, "percentages": percentages, "averages": averages}
 
 
 def feedback(conn, period, page):
@@ -93,33 +125,19 @@ def feedback(conn, period, page):
     return {"items": [dict(row) for row in rows], "page": page, "pages": pages}
 
 
-def _run_rows(conn, since, page=None):
-    if not conn:
-        return
-    query = f"SELECT {','.join(METRICS)} {RUN_WINDOW} ORDER BY updated DESC, run_id"
-    params = (since,)
-    if page is not None:
-        query += " LIMIT 10 OFFSET ?"
-        params += ((page - 1) * 10,)
-    for turn, ended, reason, replica, sealed, complete, income, wake_off, balance in conn.execute(query, params):
-        fields = (turn, "是" if ended else "否", ENDING_LABELS.get(reason, "其他") if ended else "进行中",
-                  "已创建" if replica else "未创建", "已封存" if sealed else "未封存",
-                  "已完成" if complete else "未完成", income, "已关闭" if wake_off else "未关闭", balance)
-        # Match csv.writer's text representation, including NULL and integral REAL values.
-        yield tuple("" if value is None else str(value) for value in fields)
-
-
-def run_page(conn, period, page):
-    since = _since(period)
-    total = conn.execute("SELECT COUNT(*) " + RUN_WINDOW, (since,)).fetchone()[0] if conn else 0
-    pages = max(1, (total + 9) // 10)
-    page = min(page, pages)
-    return {"columns": RUN_COLUMNS, "items": list(_run_rows(conn, since, page)), "page": page, "pages": pages}
-
-
-def export_csv(conn, period):
+def export_csv(summary):
     out = io.StringIO(newline="")
     writer = csv.writer(out)
-    writer.writerow(RUN_COLUMNS)
-    writer.writerows(_run_rows(conn, _since(period)))
+    period = PERIOD_LABELS[summary["range"]]
+    writer.writerow(("统计时段", "指标", "统计值", "占已结束局比例"))
+    for key, label in OVERVIEW_LABELS.items():
+        writer.writerow((period, label, summary[key], ""))
+    for group, labels in (("endings", ENDING_LABELS), ("milestones", MILESTONE_LABELS)):
+        for key, label in labels.items():
+            percent = summary["percentages"][key]
+            writer.writerow((period, label, summary[group][key], "—" if percent is None else f"{percent:.1f}%"))
+    for key, label in AVERAGE_LABELS.items():
+        mean = summary["averages"][key]
+        value = f"{mean:.2f}" if isinstance(mean, (int, float)) else mean or "—"
+        writer.writerow((period, label, value, ""))
     return out.getvalue()
