@@ -366,7 +366,7 @@
     .ops-headlines { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); }
     .ops-headlines > div { min-width: 0; padding: 0 12px; border-left: 1px solid var(--line); }
     .ops-headlines > div:first-child { padding-left: 0; border-left: 0; }
-    .ops-headlines strong { display: block; font-size: 23px; color: var(--accent-dark); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+    .ops-headlines strong { display: block; font-size: 23px; color: var(--accent-dark); font-variant-numeric: tabular-nums; white-space: nowrap; }
     .ops-headlines small, .ops-list small { display: block; font-size: 12px; color: var(--muted); line-height: 1.45; }
     .ops-list { margin: 0; }
     .ops-list > div { display: grid; grid-template-columns: minmax(0,1.35fr) minmax(0,1fr); gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); align-items: baseline; }
@@ -724,7 +724,7 @@
       .ops-controls .ticket-kind-switch button { flex: 1; padding: 5px 4px; }
       #opsDates { grid-column: 1 / -1; grid-row: 2; }
       #opsDates label { flex: 1; }
-      .ops-headlines > div { padding: 0 7px; }
+      .ops-headlines > div { padding: 0 0 0 7px; }
       .ops-headlines strong { font-size: 19px; }
       .ops-headlines small { font-size: 11.5px; }
       .ops-actions button { min-height: 34px; padding: 5px 7px; }
@@ -778,6 +778,17 @@
       .modal { align-items: end; padding: 10px; }
     }
     @media (max-width: 420px) {
+      .ops-headlines { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 8px; }
+      .ops-headlines > div:last-child {
+        grid-column: 1 / -1;
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 8px;
+        border-left: 0;
+        border-top: 1px solid var(--line);
+        padding: 6px 0 0;
+      }
       .shell { width: calc(100vw - 12px); }
       .topbar { padding: 10px; }
       .section-head .section-note, .subsection-head .section-note { width: 100%; }

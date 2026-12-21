@@ -61,9 +61,33 @@ const html = fs.readFileSync(path.join(__dirname, "../admin.html"), "utf8");
           assert.ok(await page.locator("#opsSummary").isVisible());
           assert.equal(await page.locator(".ops-bars span").count(), 7);
           assert.ok(requests.every(q => q.includes("section=overview")));
-          const metrics = await page.locator(".ops-headlines > div").evaluateAll(cards =>
-            cards.map(el => ({width: el.clientWidth, scroll: el.scrollWidth})));
-          assert.ok(metrics.every(metric => metric.width >= metric.scroll));
+          await page.selectOption("#dashboardRange", "all");
+          await page.waitForFunction(() => document.querySelector(".ops-headlines > :last-child strong")?.textContent === "1,657,879");
+          const measureHeadlines = (values, probe) => values.map(value => {
+            const text = value.textContent;
+            if (probe) value.textContent = probe;
+            const range = document.createRange();
+            range.selectNodeContents(value);
+            const cell = value.parentElement.getBoundingClientRect();
+            const box = value.getBoundingClientRect();
+            const glyphs = range.getBoundingClientRect();
+            const metric = {
+              text: value.textContent, lines: range.getClientRects().length,
+              fits: glyphs.left >= Math.max(0, cell.left, box.left)
+                && glyphs.right <= Math.min(innerWidth, cell.right, box.right),
+            };
+            if (probe) value.textContent = text;
+            return metric;
+          });
+          const headlines = page.locator(".ops-headlines strong");
+          const metrics = await headlines.evaluateAll(measureHeadlines);
+          assert.deepEqual(metrics.map(m => m.text), ["12,345,678", "1,234,567", "1,657,879"]);
+          const eightDigits = await headlines.evaluateAll(measureHeadlines, "88,888,888");
+          for (const metric of [...metrics, ...eightDigits]) {
+            assert.equal(metric.lines, 1, `${width}px: ${metric.text} wrapped`);
+            assert.ok(metric.fits, `${width}px: ${metric.text} exceeds its column`);
+          }
+          assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
         }
         if (process.env.SCREENSHOT_DIR) {
           fs.mkdirSync(process.env.SCREENSHOT_DIR, {recursive: true});

@@ -23,11 +23,12 @@ function activityFixture(url) {
     date: query.get("grain") === "month" ? `2026-0${i+1}` : `2026-12-${i+10}`,
     human: 300 + i, ai: 1200 + i, operations: [9834, 17560, 13394, 11750, 15000, 14300, 17620][i], registrations: 34 + i,
   }));
+  const all = section === "overview" && query.get("range") === "all";
   const rows = [
-    {label: "区间活跃账号", value: 4245, key: "active", detail: "人类 1,340 · 小机 2,905"},
-    {label: "区间有效游戏操作", value: 239722, key: "operations"},
+    {label: "区间活跃账号", value: all ? 1234567 : 4245, key: "active", detail: all ? "人类 400,000 · 小机 834,567" : "人类 1,340 · 小机 2,905"},
+    {label: "区间有效游戏操作", value: all ? 1657879 : 239722, key: "operations"},
   ];
-  if (section === "overview") rows.unshift({label: "累计注册（可核实下限）", value: 16483, key: "registered", detail: "快照 2026-12-16 18:40，含可核实注销"});
+  if (section === "overview") rows.unshift({label: "累计注册（可核实下限）", value: all ? 12345678 : 16483, key: "registered", detail: "快照 2026-12-16 18:40，含可核实注销"});
   if (section === "overview") rows.push({label: "现存账号", value: 15541, detail: "人类 6,318 · 小机 9,223"}, {label: "次日留存", value: null, detail: "等待完整周期"});
   if (game === "duel") {
     const kinds = ["ordinary","invite","unknown"], outcomes = ["normal","resign","forfeit","other"];

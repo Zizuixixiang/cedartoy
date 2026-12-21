@@ -3,12 +3,13 @@ import json
 import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
+from importlib import import_module
 from pathlib import Path
 from unittest.mock import Mock, patch
 
 import httpx
 import duel_async_gateway as edge
-import server
 from cedar_backend import statistics_tech as tech
 
 
@@ -20,7 +21,7 @@ class TechRollupTests(unittest.TestCase):
         self.addCleanup(self.db.close)
         tech.init(self.db)
         self.costs = Path(self.tmp.name) / 'cost.db'
-        server.api_costs.initialize(self.costs)
+        import_module('turtle-soup.backend.api_costs').initialize(self.costs)
         self.midnight = tech._day(1_780_000_000)
 
     def summary(self, a, b):
@@ -133,6 +134,68 @@ class TechRollupTests(unittest.TestCase):
             tech.collect(writer,cost_path=self.costs,now=t+3600)
             self.assertEqual(writer.execute('SELECT COUNT(*) FROM tech_host_gaps').fetchone()[0],1)
 
+    def test_wal_writer_commits_after_cursor_read(self):
+        # A real WAL commit invalidates the collector's snapshot just before
+        # its first write. A competing collector can also advance the cursor.
+        path = Path(self.tmp.name) / 'stats.db'
+        self.assertEqual(self.db.execute('PRAGMA journal_mode=WAL').fetchone()[0], 'wal')
+        t = self.midnight
+        insert = 'INSERT INTO tech_intervals(a,b,ok) VALUES(?,?,?)'
+        interval = (t * tech.US, t * tech.US + 1000, 1)
+        with closing(sqlite3.connect(path, timeout=0)) as writer:
+            with writer:
+                writer.execute(insert, interval)
+            existing = tech._existing
+            cursors = []
+
+            def after_read(conn, metric):
+                result = existing(conn, metric)
+                if metric == 'mcp' and conn is self.db:
+                    cursors.append(result[0] if result else 0)
+                    if len(cursors) == 1:
+                        with writer:
+                            writer.execute(insert, interval)
+                            tech._roll_calls(writer, t + 60)
+                        with writer:
+                            writer.execute(insert, interval)
+                return result
+
+            with patch.object(tech, '_existing', side_effect=after_read):
+                self.assertEqual(tech.collect(self.db, cost_path=self.costs, now=t+60), {})
+            self.assertEqual(cursors, [0, 2])
+            for _ in range(2):
+                self.assertEqual(tech.collect(self.db, cost_path=self.costs, now=t+60), {})
+                self.assertEqual(existing(self.db, 'mcp')[0], 3)
+                result = self.summary(t, t+60)
+                self.assertEqual((result['MCP 工具调用'], result['峰值 QPS'], result['最大并发调用']), (3, 3, 3))
+
+    def test_persistent_wal_conflict_is_bounded_and_isolated(self):
+        self.db.execute('PRAGMA journal_mode=WAL')
+        timeout = self.db.execute('PRAGMA busy_timeout').fetchone()
+        path = Path(self.tmp.name) / 'stats.db'
+        t = self.midnight
+        existing = tech._existing
+        with closing(sqlite3.connect(path, timeout=0)) as writer:
+            def invalidate_snapshot(conn, metric):
+                result = existing(conn, metric)
+                if metric == 'mcp':
+                    with writer:
+                        writer.execute('INSERT INTO tech_intervals(a,b,ok) VALUES(?,?,1)',
+                                       (t * tech.US, t * tech.US + 1000))
+                return result
+
+            with patch.object(tech, '_existing', side_effect=invalidate_snapshot):
+                self.assertEqual(tech.collect(self.db, cost_path=self.costs, now=t+60),
+                                 {'mcp': 'OperationalError'})
+        self.assertEqual(self.db.execute('PRAGMA busy_timeout').fetchone(), timeout)
+        self.assertFalse(self.db.in_transaction)
+        self.assertIsNotNone(existing(self.db, 'host'))
+        self.assertIsNone(existing(self.db, 'mcp'))
+        self.assertEqual(self.db.execute('SELECT count(*) FROM tech_latency').fetchone()[0], 0)
+        self.assertEqual(self.db.execute('SELECT count(*) FROM tech_intervals').fetchone()[0], 3)
+        self.assertEqual(tech.collect(self.db, cost_path=self.costs, now=t+60), {})
+        self.assertEqual(self.summary(t, t+60)['MCP 工具调用'], 3)
+
     def test_rollback_replays_batches(self):
         self.db.commit()
         self.db.execute('INSERT INTO tech_intervals(a,b,ok) VALUES(1000,1100,1)')
@@ -147,6 +210,8 @@ class TechRollupTests(unittest.TestCase):
 
 class IngressTests(unittest.IsolatedAsyncioTestCase):
     def main_response(self, payload, headers):
+        import server
+
         raw = json.dumps(payload).encode()
         handler = object.__new__(server.CedarToyHandler)
         handler.record_tool_statistics = True
@@ -200,7 +265,7 @@ class IngressTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(backend),2)
 
     async def test_switch_retry_and_exhaustion(self):
-        costs = server.api_costs
+        costs = import_module('turtle-soup.backend.api_costs')
         @costs.count_pool_switches
         async def call(nodes, success):
             for node in nodes:

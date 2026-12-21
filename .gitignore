@@ -50,6 +50,7 @@ backups/
 /data/*.jsonl
 /data/*.jsonl.*
 /data/*diagnostics*_activation.json
+/data/.statistics-key
 /data/*.db-shm
 /data/*.db-wal
 /server.py.orig

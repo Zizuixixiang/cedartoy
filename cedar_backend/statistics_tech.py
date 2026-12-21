@@ -291,9 +291,7 @@ def _roll_calls(conn, now):
             cell[1] += ok
             cell[2] += us
         dirty.update(range(a // MIN, max(a, b-1) // MIN + 1))
-    conn.executemany("""INSERT INTO tech_latency VALUES(?,?,?,?,?,?,?) ON CONFLICT(day,ts,wait,bucket)
-        DO UPDATE SET n=n+excluded.n,ok=ok+excluded.ok,us=us+excluded.us""",
-        ((*key, *value) for key, value in latency.items()))
+    peaks_to_save = []
     # Merge starts/ends across *all* ingress processes, including requests that
     # span minute boundaries. Recompute only hours touched by a new completion.
     for hour in sorted({m // 60 for m in dirty}):
@@ -327,9 +325,14 @@ def _roll_calls(conn, now):
                 peaks[2] = max(peaks[2], waiting)
         for minute in dirty.intersection(minute_peaks):
             for ts, day in _points(minute * 60):
-                conn.execute("""INSERT INTO tech_peaks VALUES(?,?,?,?,?) ON CONFLICT(day,ts)
-                    DO UPDATE SET qps=MAX(qps,excluded.qps),concurrent=MAX(concurrent,excluded.concurrent),
-                    waiting=MAX(waiting,excluded.waiting)""", (ts, day, *minute_peaks[minute]))
+                peaks_to_save.append((ts, day, *minute_peaks[minute]))
+    # Finish the snapshot reads and peak calculations before taking a write lock.
+    conn.executemany("""INSERT INTO tech_latency VALUES(?,?,?,?,?,?,?) ON CONFLICT(day,ts,wait,bucket)
+        DO UPDATE SET n=n+excluded.n,ok=ok+excluded.ok,us=us+excluded.us""",
+        ((*key, *value) for key, value in latency.items()))
+    conn.executemany("""INSERT INTO tech_peaks VALUES(?,?,?,?,?) ON CONFLICT(day,ts)
+        DO UPDATE SET qps=MAX(qps,excluded.qps),concurrent=MAX(concurrent,excluded.concurrent),
+        waiting=MAX(waiting,excluded.waiting)""", peaks_to_save)
     if first is not None or prev:
         _mark(conn, 'mcp', cursor, first // US if first is not None else now, now, 'outer-rpc-v1')
     conn.execute('DELETE FROM tech_intervals WHERE id<=? AND b<?', (cursor, (now - OVERLAP_SECONDS) * US))
@@ -474,22 +477,63 @@ def _host_sample(conn, now):
     _mark(conn, 'host', total, now, now, str(idle))
 
 
+def _is_lock_conflict(exc):
+    code = getattr(exc, 'sqlite_errorcode', None)
+    if code is not None:
+        return (code & 0xff) in (5, 6)  # SQLITE_BUSY (including BUSY_SNAPSHOT) / SQLITE_LOCKED
+    # Python 3.10 does not expose SQLite result codes.
+    message = str(exc).split(':', 1)[0]
+    return message in ('database is locked', 'database is busy', 'database table is locked',
+                       'database schema is locked')
+
+
+@contextmanager
+def _source_transaction(conn):
+    conn.execute('SAVEPOINT tech_source')
+    try:
+        yield
+        conn.execute('RELEASE tech_source')
+    except BaseException:
+        # ROLLBACK TO alone retains the read snapshot. RELEASE ends the
+        # transaction when this savepoint is outermost (the scheduled path).
+        conn.execute('ROLLBACK TO tech_source')
+        conn.execute('RELEASE tech_source')
+        raise
+
+
+def _collect_source(conn, collector):
+    # Never end a transaction owned by our caller. Its snapshot can only
+    # be refreshed by that caller, so retry only an outermost savepoint.
+    delays = () if conn.in_transaction else (0.02, 0.05)
+    for attempt in range(len(delays) + 1):
+        try:
+            with _source_transaction(conn):
+                collector()
+            return
+        except sqlite3.OperationalError as exc:
+            if attempt == len(delays) or not _is_lock_conflict(exc):
+                raise
+            time.sleep(delays[attempt])
+
+
 def collect(conn, *, cost_path=None, now=None):
-    """Caller owns the stats DB transaction. Return isolated source errors."""
+    """Commit each source independently or nest within a caller-owned transaction."""
     init(conn)
     now = time.time() if now is None else now
     errors = {}
-    for name, collector in [('mcp', lambda: _roll_calls(conn, now)),
-                            ('models', lambda: _roll_models(conn, cost_path or os.getenv('API_COST_DB', ROOT/'data/api_costs.db'), now)),
-                            ('host', lambda: _host_sample(conn, now))]:
-        conn.execute('SAVEPOINT tech_source')
-        try:
-            collector()
-        except (OSError, sqlite3.Error, ValueError, ArithmeticError) as exc:
-            conn.execute('ROLLBACK TO tech_source')
-            errors[name] = type(exc).__name__
-        finally:
-            conn.execute('RELEASE tech_source')
+    timeout = conn.execute('PRAGMA busy_timeout').fetchone()[0]
+    conn.execute(f'PRAGMA busy_timeout={min(timeout, 200)}')
+    try:
+        for name, collector in [('mcp', lambda: _roll_calls(conn, now)),
+                                ('models', lambda: _roll_models(conn, cost_path or os.getenv('API_COST_DB', ROOT/'data/api_costs.db'), now)),
+                                ('host', lambda: _host_sample(conn, now))]:
+            try:
+                _collect_source(conn, collector)
+            except (OSError, sqlite3.Error, ValueError, ArithmeticError) as exc:
+                errors[name] = type(exc).__name__
+                logger.warning('Statistics collector %s unavailable (%s)', name, errors[name])
+    finally:
+        conn.execute(f'PRAGMA busy_timeout={timeout}')
     return errors
 
 
