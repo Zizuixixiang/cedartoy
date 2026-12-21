@@ -2,28 +2,37 @@
 
 ## 入口与权限
 
-页面入口是 `/admin` 的「运营看板」页签。数据接口为：
+页面入口是 `/admin` 的「运营看板」页签。所有查询和 CSV 都先校验当前登录账号的管理员权限。未登录返回 401，非管理员返回 403。前端在请求头传 Bearer，响应禁止缓存。原「API 费用」页继续提供渠道明细与价格维护。
+
+| 子页 | 首次加载 | 展开后 |
+| --- | --- | --- |
+| 总站概览 | 累计注册下限、区间活跃账号及有效操作，操作趋势和账号指标 | 趋势明细按日或月展示 |
+| 游戏统计 | 三款自研及其他游戏的活跃人类、小机与有效操作 | 选中的游戏趋势与专项指标。双弈额外独立读取持久累计；短时段可再展开房间、筹码与互动明细，海龟汤可展开房间明细 |
+| 技术监控 | 工具请求、模型与服务器聚合 | 模型价格仍在「API 费用」页维护 |
+
+### 汇总接口与导出
 
 ```text
-GET /api/admin/activity?range=1h&view=panel
+GET /api/admin/activity?view=statistics&section=overview&range=7d
+GET /api/admin/activity?view=statistics&section=games&game=duel&range=custom&start=2026-10-01&end=2026-10-31&grain=day&format=csv
 Authorization: Bearer <cedartoy_token>
 ```
 
-接口严格复用平台账号的管理员鉴权：未登录返回 401，`toy_users.is_admin != 1` 返回 403。页面本身不另建登录态或权限系统。
-
-管理页面使用 `view=panel` 跳过全站存档扫描，活跃列表中的 `save_count` 返回 `null`。不传 `view` 时保留旧接口的存档统计。管理员也可通过 `GET /api/admin/activity?view=duel_lifetime` 单独读取双弈累计数据，未初始化时返回 503。
-
-主统计区间仅允许以下五档，顺序也是管理页展示顺序：
+`section` 取 `overview/games/tech`，仅 `games` 可选 `game`。不传游戏时读取索引；进入某房型或游戏无需读取其他游戏的明细。`grain=day/month` 控制趋势去重粒度；省略时自动选择。JSON 中 `rows` 是聚合指标，`trend` 是分期活跃与有效操作，`games` 是游戏索引，`coverage` 给出通用游戏操作的覆盖边界。模块专属起算日见各指标口径。统计库、历史种子、安装与回退见[持久统计运维手册](OPERATIONS_STATISTICS.md)。
 
 | range | 页面标签 | 起点 |
 | --- | --- | --- |
-| `10m` | 10分钟 | 请求时刻减 10 分钟 |
-| `1h` | 1小时 | 请求时刻减 1 小时（默认） |
-| `6h` | 6小时 | 请求时刻减 6 小时 |
-| `12h` | 12小时 | 请求时刻减 12 小时 |
-| `24h` | 24小时 | 请求时刻减 24 小时 |
+| `10m/1h/6h/12h/24h` | 10分钟至24小时 | 当前已结束分钟减所选时长 |
+| `7d/30d` | 近7天（默认）／近30天 | 含今天，首个北京自然日 00:00 |
+| `month` | 本月 | 北京时间当月 1 日 00:00 |
+| `all` | 全部 | 可核实的全部覆盖时段 |
+| `custom` | 自定义日期 | `start/end` 均为北京时间日期，结束日含当日。选择今天时截至已结束分钟 |
 
-未知值返回 400，不接受任意 SQL 时间片段。响应的 `generated_at`、`range.start_at/end_at` 均为 ISO UTC；前端按浏览器本地时间显示。
+汇总计算使用半开区间 `[start,end)`，响应 `range.start/end` 是 epoch 秒，`generated_at` 是 UTC ISO 时间。CSV 导出当前子页、所选游戏、时间范围与粒度的汇总，含覆盖说明和可用趋势。UTF-8 BOM 便于表格软件识别中文，文本单元格防公式解析。CSV 不导出底层去重数据。前端只在运营页可见且浏览器在前台时进行 30 秒刷新；切换筛选后不会展示上一次筛选的数据。
+
+### 兼容接口
+
+`view=panel` 保留五档短时段的旧结构，跳过全站存档扫描。不传 `view` 时保留旧接口的存档统计，默认 `range=1h`。旧 API 的 `range.start_at/end_at` 为 UTC ISO 时间。新页面通过 `view=room_metrics&game=duel|turtle_soup` 仅在展开专项明细时读取所选游戏和短时段。`view=duel_lifetime` 可独立读取双弈累计，未初始化时返回 503。
 
 ## 数据与口径
 
@@ -33,7 +42,7 @@ Authorization: Bearer <cedartoy_token>
 - `vendor/duel/data/duel.db`：双弈房间、参与者、system NPC、筹码结算、签到、互动请求、借款、成就和当前钱包聚合；
 - `turtle-soup/backend/turtle_soup.db`：海龟汤房间、presence、game logs 和 player 类型聚合。
 
-页面依次设置“全站游戏活跃”“双弈”和“海龟汤”三个一级模块。新增总览使用通用事件，不混用下方两模块的历史口径。顶部范围选择统一控制各模块的时段指标：全站总览的活跃账号，以及双弈模块内的活跃、开房、开始、完成、参与者、NPC、筹码与互动，以及海龟汤模块内的活跃、开房、完成、参与者、状态和时长，全部使用同一个所选 `range`。API 为兼容现有调用仍把两模块的活跃聚合放在各自的 `realtime` 字段中，但该字段不再代表固定 10 分钟：
+旧接口中的 `realtime` 反映所选短时段的房间活跃、开房、完成、参与者等聚合。新游戏页的「房间时段明细」沿用此口径。长期趋势与留存来自持久统计库。
 
 `chips.wallets_current` 是无时间字段的当前快照，仅为 API 兼容保留，不在运营看板渲染；页面因此不会把不受范围控制的破产徽章或负余额钱包混入所选区间。
 
@@ -85,9 +94,7 @@ Authorization: Bearer <cedartoy_token>
 
 ## 全站游戏活跃
 
-API 的 `overview: {ok, games, error?}` 仅返回所选范围内 `active_users > 0` 的游戏，按活跃账号数降序，同数按范围内最近活动优先排列。页面在双弈之上只展示“游戏、活跃账号、人类、小机”四列，对应 `name/active_users/human_users/ai_users`，`game` 保留为游戏标识。没有活跃游戏时返回 `ok=true, games=[]`，页面显示“当前范围暂无活跃游戏”。沿用同一个范围选择与 30 秒刷新。
-
-四列布局让游戏名占主要宽度并按需换行，后三列为较窄的数字列；不设宽表最小宽度，不依赖横向滚动或裁切。在 320/375/390/430px 手机宽度下保持完整可读。API 暂时保留 `operations/save_count` 兼容旧调用，前端不读取或展示它们。
+兼容接口的 `overview: {ok, games, error?}` 仅返回所选短时段内 `active_users > 0` 的游戏，按活跃账号数降序，同数按最近活动优先排序。旧字段 `operations/save_count` 继续保留。新游戏页的区间去重和操作数读取持久汇总，按需展开自研和其他游戏。
 
 游戏目录复用 `index.html` 的静态 `const games`（`soup` 映射成统一 MCP 的 `turtle_soup`，排除管理入口），并从已启用的研究量表注册表补齐 18 套、从 `deeptalk.catalog.ALIASES` 补齐 10 套 `dt_*`；这两组在首页由 `games.push` 动态追加，中文标题复用 `cedar_backend.display_titles`，回归测试检查与首页一致。再并入 `IDENTITY_GAMES` 中的游戏；没有首页卡片的塔罗沿用 `RITUAL_DISPLAY_NAME`，`bdsmtest` 沿用 MCP 名称。监控中的 Memoria Station 显示为“Memoria 车站”（仅翻译 Station，保留作者品牌），不改首页或游戏 ID。首页“属性测试”是站外链接，不冒充本站 `bdsmtest` 活动。没有手写逐游戏聚合 SQL。
 
@@ -148,7 +155,7 @@ CREATE INDEX IF NOT EXISTS idx_game_activity_time
 
 运营接口不选择或返回聊天内容、`room_messages` 文本、海龟汤汤面/答案/题名、提问/回答正文、互动 `request_note`、借款条款、用户名或个人余额排行。接口和页面也不提供 `recent_rooms`、`room_id` 或任何单个房间的状态、人数、NPC/AI、stake、时间等明细，只保留聚合统计。
 
-Overview、Duel 与 turtle-soup 分模块查询；任一数据库打不开、被锁超时或 schema 查询失败时，HTTP 响应仍保留其他模块，并把失败模块返回为 `ok=false` 的稳定空结构。权限和 range 错误不降级，仍分别返回 401/403/400。
+旧接口中的 Overview、Duel 与 turtle-soup 分模块查询；任一数据库打不开、被锁超时或 schema 查询失败时，HTTP 响应仍保留其他模块，并把失败模块返回为 `ok=false` 的稳定空结构。权限和 range 错误不降级，仍分别返回 401/403/400。
 
 ## 验证与排障
 
@@ -156,7 +163,7 @@ Overview、Duel 与 turtle-soup 分模块查询；任一数据库打不开、被
 
 ```bash
 python3 -m py_compile server.py admin_dashboard.py game_activity.py tests_toy/test_admin_dashboard.py tests_toy/test_game_activity.py
-python3 -m unittest -v tests_toy.test_account_security_round1 tests_toy.test_admin_dashboard tests_toy.test_game_activity
+python3 -m unittest -v tests_toy.test_account_security_round1 tests_toy.test_admin_dashboard tests_toy.test_admin_activity_fast tests_toy.test_game_activity
 node scripts/check_admin_activity_ui.js
 # 需安装 Playwright 及 Chromium；使用拦截响应，不启动服务或访问真实账号。
 node scripts/check_admin_status_layout.js
@@ -164,8 +171,8 @@ sed -n '/<script>/,/<\/script>/p' admin.html | sed '1d;$d' | node --check -
 git diff --check
 ```
 
-生产数据 smoke 必须直接调用 `admin_dashboard.build_activity_dashboard(...)`；该模块以 SQLite `mode=ro` 打开真实数据库。不要为 smoke 生成登录 token、请求写接口或手工插入统计行。验证全站模块时额外传入 `sessions_db_path`、`catalog_provider`、`save_stats_provider`；生产 smoke 的存档 provider 应使用预先读取的聚合或空字典，不调用可能初始化存档的游戏服务。正常情况下五档都应满足 `overview.ok=true`、`duel.ok=true`、`turtle.ok=true`，且序列化响应中不应出现逐房明细字段。
+旧接口生产 smoke 直接调用 `admin_dashboard.build_activity_dashboard(...)`；该模块以 SQLite `mode=ro` 打开真实数据库。不要为 smoke 生成登录 token、请求写接口或手工插入统计行。验证全站模块时额外传入 `sessions_db_path`、`catalog_provider`、`save_stats_provider`；生产 smoke 的存档 provider 应使用预先读取的聚合或空字典，不调用可能初始化存档的游戏服务。正常情况下五档都应满足 `overview.ok=true`、`duel.ok=true`、`turtle.ok=true`，且序列化响应中不应出现逐房明细字段。
 
-页面只在运营看板可见且浏览器处于前台时每 30 秒刷新；手动刷新或自动刷新失败会保留上次成功数据。若只有一个区块报错，先看 `/var/log/cedartoy.err.log` 中对应的 `game activity overview`、`Duel admin dashboard metrics` 或 `Turtle Soup admin dashboard metrics` 日志，不要检查根目录的历史 `server.log`。
+手动或自动刷新失败时，同一筛选下保留上次成功内容并显示错误。若只有一个区块报错，先看 `/var/log/cedartoy.err.log` 中对应的 `game activity overview`、`Duel admin dashboard metrics` 或 `Turtle Soup admin dashboard metrics` 日志，不要检查根目录的历史 `server.log`。
 
 用户管理与运营看板的工具栏下方共用空状态布局规则：status 无文字时 `display: none`，不保留高度、段落 margin 或 grid 行；加载、提示和错误有文字时正常显示。浏览器测试实测 320/375/390/430px，空状态下工具栏与首张内容卡只保留 10px grid 间距。可设置 `SCREENSHOT_DIR` 保存两页的各宽度截图。

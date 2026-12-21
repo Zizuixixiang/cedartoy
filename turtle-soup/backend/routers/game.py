@@ -5,6 +5,7 @@ import logging
 from fastapi import APIRouter, Body, Depends, HTTPException
 
 import judge
+from soup_statistics import activity
 from auth_utils import authenticated_player, current_player
 from room_access import require_room_access
 from database import execute, fetch_all, fetch_one, get_db, get_setting
@@ -393,6 +394,8 @@ async def _ask_impl(body: ContentBody, player: dict) -> tuple[dict, asyncio.Task
             raise
         finally:
             await db.close()
+        if not result.get("content_override"):
+            await activity(player, "ask")
         payload = await _log_payload(log_id)
         await broadcast(body.room_id, "new_log", payload)
         if clue_id is not None:
@@ -489,6 +492,8 @@ async def guess(body: GuessBody, player: dict = Depends(current_player)):
         raise
     finally:
         await db.close()
+    if not result.get("error"):
+        await activity(player, "guess")
     payload = await _log_payload(log_id)
     result_payload = await _log_payload(result_id)
     await broadcast(body.room_id, "new_log", payload)
@@ -517,7 +522,7 @@ async def reveal_answer(body: RevealAnswerBody, player: dict = Depends(current_p
         if not rows:
             raise HTTPException(status_code=404, detail="房间不存在")
         _ensure_active(rows[0])
-        await db.execute(
+        cursor = await db.execute(
             "INSERT OR IGNORE INTO room_answer_reveals (room_id, player_id) VALUES (?, ?)",
             (body.room_id, player["id"]),
         )
@@ -527,6 +532,8 @@ async def reveal_answer(body: RevealAnswerBody, player: dict = Depends(current_p
         raise
     finally:
         await db.close()
+    if cursor.rowcount:
+        await activity(player, "reveal_answer")
     await touch_room(body.room_id, player["id"])
     return {"answer": reveal_answer_text, "answer_revealed": True}
 
@@ -541,6 +548,7 @@ async def hint_request(body: HintRequestBody, player: dict = Depends(current_pla
     payload = await _offer_hint(room, ask_count, manual=True, player=player)
     if payload is None:
         raise HTTPException(status_code=503, detail="暂时无法生成提示，请稍后再试")
+    await activity(player, "hint_request")
     return payload
 
 
@@ -574,6 +582,7 @@ async def hint_respond(body: HintResponseBody, player: dict = Depends(current_pl
         raise
     finally:
         await db.close()
+    await activity(player, "hint_respond")
     data = {"log_id": body.log_id, "accept": body.accept}
     if body.accept:
         data["hint_text"] = hint["hint_text"]

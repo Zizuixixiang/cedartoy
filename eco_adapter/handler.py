@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 
 import announcements
 from command_text import normalize_command_spaces
+from cedar_backend.statistics_games import eco_change
 from eco import engine
 from eco_adapter import capacity_alerts
 
@@ -294,6 +295,7 @@ def eco_new(arguments):
                     """,
                     (player_id, save_data, ts, ts),
                 )
+                eco_change(conn, player_id, now, new=True)
 
         final_count = conn.execute("SELECT COUNT(*) FROM eco_sessions").fetchone()[0]
         capacity_alert = capacity_alerts.update_alert_state(conn, final_count)
@@ -589,8 +591,10 @@ def _run_player_command(player_id, command):
         except (json.JSONDecodeError, ValueError) as exc:
             raise JsonRpcError(-32603, f"存档解析失败：{exc}")
 
-        text, new_save_data = _engine_run(state, command)
+        text, new_save_data, steps = _engine_run(state, command)
         game_activity.observe_change(json.loads(save_data), json.loads(new_save_data))
+        for step in steps:
+            eco_change(conn, player_id, now, **step)
 
         conn.execute(
             "UPDATE eco_sessions SET save_data = ?, last_active = ? WHERE player_id = ?",
@@ -637,6 +641,7 @@ def human_action(player_id, action, payload=None):
                 "UPDATE eco_sessions SET save_data = ?, last_active = ? WHERE player_id = ?",
                 (save_data, _now_iso(now), player_id),
             )
+            eco_change(conn, player_id, now, assist=True)
         final_count = conn.execute("SELECT COUNT(*) FROM eco_sessions").fetchone()[0]
         capacity_alerts.rearm_after_count_drop(conn, final_count)
     return result
@@ -658,19 +663,67 @@ def _engine_new(seed):
     return save_data, intro
 
 
+_NEW_VERBS = {"new", "reset", "新游戏", "重开"}
+_IMPORT_VERBS = {"import", "import_save", "导入"}
+_READ_VERBS = set(engine.PENDING_OK_VERBS) - _NEW_VERBS - _IMPORT_VERBS - {"name", "取名", "命名"}
+_READ_VERBS.update(("status", "状态", "面板"))
+
+
 def _engine_run(state, command):
-    """装载存档 -> 执行指令 -> 取回新存档；返回 (结果文字, 序列化存档)。"""
+    """Use the original parser; observe individual steps only for mixed resets/imports."""
+    verbs = [part.split()[0].lower() for part in re.split(r"[;；]", command) if part.strip()]
+    boundary = any(v in _NEW_VERBS or v in _IMPORT_VERBS for v in verbs)
+    mixed = boundary and len(verbs) > 1
     with _ENGINE_LOCK:
         engine._migrate(state)
         engine._STATE = state
+        execute = engine._exec_one
+        steps = []
+
+        def observe(target, part):
+            # In a legacy batch, the parser may still reference the old state
+            # after reset. Count only actions that mutate the active pond.
+            live = target is engine._STATE
+            verb = part.split()[0].lower()
+            previous = engine._STATE
+            turn = target["turn"]
+            populations = target["populations"]
+            mutable = live and verb not in _READ_VERBS and verb not in _NEW_VERBS and verb not in _IMPORT_VERBS
+            before = json.dumps(target) if mutable else None
+            text = execute(target, part)
+            if engine._STATE is not previous:
+                steps.append({"new": True})
+            elif live and verb in _IMPORT_VERBS and target["populations"] is not populations:
+                steps.append({"imported": True})
+            elif mutable and (target["turn"] != turn or json.dumps(target) != before):
+                steps.append({"days": max(0, target["turn"]-turn), "active": True})
+            return text
+
         try:
+            if mixed:
+                engine._exec_one = observe
+            populations = state["populations"]
+            # Only committed commands after engine migration count. The engine
+            # consumes pending notices before executing the first parser step.
+            ordinary_write = not boundary and any(v not in _READ_VERBS for v in verbs)
+            old_turn = state["turn"]
+            before = (json.dumps(dict(state, pending_human_notices=[]), ensure_ascii=False)
+                      if ordinary_write else None)
             text = engine.cmd(command)
-            # cmd 内遇 new/reset 会把 _STATE 换成全新对象，故执行后重新取回。
-            new_state = engine._STATE
-            save_data = json.dumps(new_state, ensure_ascii=False)
+            new_save_data = json.dumps(engine._STATE, ensure_ascii=False)
+            if not mixed:
+                if engine._STATE is not state:
+                    steps.append({"new": True})
+                elif boundary and state["populations"] is not populations:
+                    steps.append({"imported": True})
+                elif ordinary_write and before != new_save_data:
+                    steps.append({"days": max(0, state["turn"] - old_turn), "active": True})
+
         finally:
+            if mixed:
+                engine._exec_one = execute
             engine._STATE = None
-    return text, save_data
+    return text, new_save_data, steps
 
 
 def _load_player_state_readonly(player_id):

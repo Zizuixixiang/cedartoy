@@ -18,8 +18,10 @@ import threading
 import time
 import uuid
 from contextlib import closing
+from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+from functools import wraps
 from pathlib import Path
 
 DB_PATH = Path(os.getenv('API_COST_DB', Path(__file__).resolve().parents[2] / 'data/api_costs.db'))
@@ -41,6 +43,11 @@ CREATE TABLE IF NOT EXISTS events (
  price_snapshot TEXT, cost TEXT, cost_state TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS events_time ON events(started);
+CREATE TABLE IF NOT EXISTS pool_switch_counts (
+ minute INTEGER PRIMARY KEY, attempts INTEGER NOT NULL, recovered INTEGER NOT NULL,
+ revision INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS pool_switch_revision ON pool_switch_counts(revision);
 '''
 
 
@@ -356,6 +363,7 @@ def write_event(event, path=None):
 _pending = queue.Queue(maxsize=10000)
 _worker_lock = threading.Lock()
 _worker_thread = None
+_attempts = ContextVar('cost_pool_attempts', default=None)
 
 
 def _worker():
@@ -367,7 +375,14 @@ def _worker():
                 if not ready:
                     initialize()
                     ready = True
-                write_event(event)
+                if event.get('type') == 'switch':
+                    with closing(connect()) as db, db:
+                        db.execute('''INSERT INTO pool_switch_counts VALUES (?,1,?,
+                            (SELECT COALESCE(MAX(revision),0)+1 FROM pool_switch_counts))
+                            ON CONFLICT(minute) DO UPDATE SET attempts=attempts+1,
+                            recovered=recovered+excluded.recovered,revision=excluded.revision''', (event['minute'], event['recovered']))
+                else:
+                    write_event(event)
                 break
             except Exception:
                 # Never log exception contents: upstream content/keys are not telemetry.
@@ -379,10 +394,9 @@ def _worker():
         _pending.task_done()
 
 
-def record(cfg, pool, started, response=None):
+def _enqueue(event):
     global _worker_thread
     try:
-        event = make_event(cfg, pool, started, response)
         with _worker_lock:
             if _worker_thread is None or not _worker_thread.is_alive():
                 _worker_thread = threading.Thread(target=_worker, name='api-cost-writer', daemon=True)
@@ -390,6 +404,35 @@ def record(cfg, pool, started, response=None):
         _pending.put_nowait(event)
     except Exception:
         logger.error('API cost event not queued; billing statistics incomplete')
+
+
+def record(cfg, pool, started, response=None):
+    try:
+        seen = _attempts.get()
+        if seen is not None and cfg.get('id') is not None:
+            seen.add(cfg['id'])
+        _enqueue(make_event(cfg, pool, started, response))
+    except Exception:
+        logger.error('API cost event not queued; billing statistics incomplete')
+
+
+def count_pool_switches(fn):
+    """One denominator per completed pool call with sends to 2+ distinct nodes."""
+    @wraps(fn)
+    async def observed(*args, **kwargs):
+        seen = set()
+        token = _attempts.set(seen)
+        recovered = False
+        try:
+            result = await fn(*args, **kwargs)
+            recovered = True
+            return result
+        finally:
+            _attempts.reset(token)
+            if len(seen) > 1:
+                _enqueue({'type': 'switch', 'minute': int(time.time()) // 60 * 60,
+                          'recovered': int(recovered)})
+    return observed
 
 
 def _drain():

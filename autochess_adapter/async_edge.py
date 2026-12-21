@@ -80,7 +80,7 @@ async def handle(request, payload, edge):
                     if not done: yield b' \n'
                 completed=await internal('finalize',{'ticket':ticket,'completion':await task})
                 lease.closed=True
-                yield json.dumps(completed['body'],ensure_ascii=False).encode()
+                yield edge._json_bytes(completed['body'])
             except (httpx.HTTPError, RuntimeError, KeyError):
                 yield json.dumps(edge._gateway_tool_error(rid,'AutoChess 网关暂不可用；重试保持相同 requestId'),ensure_ascii=False).encode()
             finally:

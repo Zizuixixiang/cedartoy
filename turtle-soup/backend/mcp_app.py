@@ -8,7 +8,7 @@ import re
 import secrets
 import time
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, model_validator
 
 from auth_utils import hash_password
@@ -96,7 +96,9 @@ class PlayBody(BaseModel):
 
 
 @router.post("/play")
-async def play(body: PlayBody):
+async def play(body: PlayBody, response: Response = None):
+    if response is not None:
+        response.headers["X-Cedar-Soup-Activity"] = "1"
     # Validate before authentication/gameplay can mutate state or call the judge.
     if body.log_limit is not None and body.log_limit <= 0:
         raise HTTPException(status_code=400, detail="log_limit 必须为正整数，不能用 0 关闭共享记录；省略则返回完整历史。")

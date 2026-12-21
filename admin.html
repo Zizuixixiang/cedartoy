@@ -356,6 +356,47 @@
       gap: 14px;
       min-width: 0;
     }
+    #dashboardPanel [hidden] { display: none; }
+    .ops-controls { min-width: 0; padding: 10px; }
+    .ops-controls .ticket-kind-switch { margin: 0 0 8px; flex-wrap: wrap; }
+    .ops-controls .dashboard-toolbar { padding: 0; }
+    .ops-actions, #opsDates { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+    #opsDates label { min-width: 0; display: grid; gap: 3px; color: var(--muted); font-size: 12px; }
+    #opsDates input { min-width: 0; min-height: 34px; }
+    .ops-headlines { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); }
+    .ops-headlines > div { min-width: 0; padding: 0 12px; border-left: 1px solid var(--line); }
+    .ops-headlines > div:first-child { padding-left: 0; border-left: 0; }
+    .ops-headlines strong { display: block; font-size: 23px; color: var(--accent-dark); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+    .ops-headlines small, .ops-list small { display: block; font-size: 12px; color: var(--muted); line-height: 1.45; }
+    .ops-list { margin: 0; }
+    .ops-list > div { display: grid; grid-template-columns: minmax(0,1.35fr) minmax(0,1fr); gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); align-items: baseline; }
+    .ops-list dt { font-size: 14px; }
+    .ops-list dd { margin: 0; text-align: right; color: var(--accent-dark); font-weight: 650; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+    .ops-data-note { margin: 0; }
+    .ops-trend { margin: 0; }
+    .ops-bars { display: flex; gap: 2px; align-items: end; height: 65px; border-bottom: 1px solid var(--line); }
+    .ops-bars span { flex: 1; background: linear-gradient(to right, transparent 10%, var(--accent) 10% 90%, transparent 90%); }
+    .ops-trend figcaption { display: flex; justify-content: space-between; gap: 8px; }
+    .ops-trend figcaption small { color: var(--muted); font-size: 12px; font-weight: normal; }
+    #opsGameDetail > #opsGrainLabel { justify-self: start; }
+    .ops-room-details[open] > summary { margin-bottom: 6px; }
+    .ops-axis { display: flex; justify-content: space-between; gap: 8px; }
+    .ops-trend summary, .ops-room-details > summary { color: var(--accent-dark); cursor: pointer; padding: 7px 0; font-size: 14px; }
+    .ops-trend-lines { font-variant-numeric: tabular-nums; }
+    .ops-trend-line { display: grid; grid-template-columns: minmax(6em,1.4fr) repeat(4,minmax(0,1fr)); gap: 4px; padding: 6px 0; border-top: 1px solid var(--line); font-size: 12px; }
+    .ops-matrix { min-width: 0; font-size: 13px; font-variant-numeric: tabular-nums; }
+    .ops-matrix [role=row] { display: grid; grid-template-columns: minmax(4.6em,1.2fr) repeat(5,minmax(0,1fr)); align-items: baseline; border-bottom: 1px solid var(--line); gap: 3px; padding: 7px 0; }
+    .ops-matrix [role=row] > span { min-width: 0; text-align: right; overflow-wrap: anywhere; }
+    .ops-matrix [role=row] > span:first-child { text-align: left; }
+    .ops-matrix [role=row]:first-child, .ops-matrix [role=row]:last-child { font-weight: 650; }
+    .ops-trend-line[data-cols="4"] { grid-template-columns: minmax(6em,1.4fr) repeat(3,minmax(0,1fr)); }
+    .ops-trend-line > span:not(:first-child) { text-align: right; overflow-wrap: anywhere; }
+    .ops-game > summary { min-height: 42px; }
+    .ops-game > summary small { color: var(--muted); font-size: 12px; }
+    .ops-game[open] > summary { color: var(--accent-dark); }
+    #opsGameDetail { padding-bottom: 12px; }
+    #opsOtherGames .ops-game { margin-left: 8px; }
+    #opsGameCoverage:empty { display: none; }
     .dashboard-toolbar {
       padding: 10px;
       display: flex;
@@ -390,25 +431,6 @@
       gap: 12px;
       min-width: 0;
     }
-    .game-overview { width: 100%; min-width: 0; border: 2px solid var(--text); }
-    .game-overview-row {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) 4.75em repeat(2, 4.25em);
-      min-width: 0;
-      align-items: center;
-      border-bottom: 1px solid #ddd;
-      font-size: 13px;
-    }
-    .game-overview-row:last-child { border-bottom: 0; }
-    .game-overview-row > span {
-      min-width: 0;
-      padding: 8px 4px;
-      text-align: right;
-      overflow-wrap: anywhere;
-      font-variant-numeric: tabular-nums;
-    }
-    .game-overview-row > span:first-child { text-align: left; }
-    .game-overview-header { font-weight: bold; background: #f2eedf; }
     .section-head {
       display: flex;
       align-items: baseline;
@@ -698,6 +720,14 @@
         gap: 7px;
         padding: 8px;
       }
+      .ops-controls .ticket-kind-switch { gap: 5px; }
+      .ops-controls .ticket-kind-switch button { flex: 1; padding: 5px 4px; }
+      #opsDates { grid-column: 1 / -1; grid-row: 2; }
+      #opsDates label { flex: 1; }
+      .ops-headlines > div { padding: 0 7px; }
+      .ops-headlines strong { font-size: 19px; }
+      .ops-headlines small { font-size: 11.5px; }
+      .ops-actions button { min-height: 34px; padding: 5px 7px; }
       .dashboard-control {
         display: grid;
         grid-template-columns: auto minmax(0, 1fr);
@@ -881,41 +911,59 @@
     </div>
 
     <div class="tab-panel" id="dashboardPanel" role="tabpanel" aria-labelledby="dashboardTab" hidden>
-      <section class="panel dashboard-toolbar" aria-label="运营看板工具栏">
-        <label class="dashboard-control" for="dashboardRange">
-          统计范围
-          <select id="dashboardRange">
-            <option value="10m">10分钟</option>
-            <option value="1h" selected>1小时</option>
-            <option value="6h">6小时</option>
-            <option value="12h">12小时</option>
-            <option value="24h">24小时</option>
-          </select>
-        </label>
-        <button id="dashboardRefreshBtn" type="button">立即刷新</button>
-        <span class="last-refresh" id="dashboardLastRefresh">尚未刷新 · 看板可见时每30秒自动刷新</span>
+      <section class="panel ops-controls" aria-label="运营看板工具栏">
+        <div class="ticket-kind-switch" aria-label="运营子页">
+          <button type="button" data-section="overview" aria-pressed="true" class="primary">总站概览</button>
+          <button type="button" data-section="games" aria-pressed="false">游戏统计</button>
+          <button type="button" data-section="tech" aria-pressed="false">技术监控</button>
+        </div>
+        <div class="dashboard-toolbar">
+          <label class="dashboard-control" for="dashboardRange">统计范围
+            <select id="dashboardRange">
+              <option value="10m">10分钟</option><option value="1h">1小时</option>
+              <option value="6h">6小时</option><option value="12h">12小时</option><option value="24h">24小时</option>
+              <option value="7d" selected>近7天</option><option value="30d">近30天</option>
+              <option value="month">本月</option><option value="all">全部</option><option value="custom">自定义日期</option>
+            </select>
+          </label>
+          <div id="opsDates" hidden>
+            <label>开始日期（北京时间）<input type="date" id="opsStart"></label>
+            <label>结束日期<input type="date" id="opsEnd"></label>
+          </div>
+          <div class="ops-actions"><button id="dashboardRefreshBtn" type="button">刷新</button>
+            <button id="opsExport" type="button">导出 CSV</button></div>
+          <span class="last-refresh" id="dashboardLastRefresh">前台每30秒刷新</span>
+        </div>
       </section>
-
       <p class="status" id="dashboardStatus" aria-live="polite"></p>
-
-      <section class="panel dashboard-section" id="gameOverview" aria-labelledby="gameOverviewTitle">
-        <div class="section-head">
-          <h2 id="gameOverviewTitle">全站游戏活跃</h2>
-          <span class="section-note" id="gameOverviewRangeLabel"></span>
+      <section class="panel dashboard-section" id="opsSummary" aria-labelledby="opsTitle">
+        <div class="section-head"><h2 id="opsTitle">账号与活跃</h2>
+          <label class="dashboard-control" id="opsGrainLabel">趋势<select id="opsGrain"><option value="">自动</option><option value="day">按日</option><option value="month">按月</option></select></label>
         </div>
-        <p class="section-note">仅显示所选范围内有活跃账号的游戏，按活跃账号数排序。通用活跃从上线后积累，不含围观与状态刷新；部分人类入口尚未接入。</p>
-        <div id="gameOverviewContent"><div class="dashboard-empty">切换到运营看板后加载</div></div>
+        <div id="opsSummaryContent" class="dashboard-content"></div>
       </section>
-
-      <section class="panel dashboard-section" id="duelDashboard" aria-labelledby="duelTitle">
-        <div class="section-head">
-          <h2 id="duelTitle">双弈</h2>
-        </div>
-        <div class="dashboard-subsection" aria-labelledby="duelLifetimeTitle">
+      <section class="panel dashboard-section" id="gameOverview" aria-labelledby="gameOverviewTitle" hidden>
+        <div class="section-head"><h2 id="gameOverviewTitle">各游戏活跃与操作</h2></div>
+        <div id="opsGamesFeatured"></div>
+        <details id="opsOtherGames" class="cost-row"><summary><strong class="cost-identity">其他游戏</strong></summary>
+          <div id="opsGamesOther"></div>
+        </details>
+        <p id="opsGameCoverage" class="section-note"></p>
+      </section>
+      <div id="opsGameDetail" class="dashboard-content" hidden>
+        <div class="dashboard-subsection" id="opsDuelLifetime" aria-labelledby="duelLifetimeTitle" hidden>
           <div class="subsection-head">
-            <h3 id="duelLifetimeTitle">双弈 · 累计统计</h3>
+            <h3 id="duelLifetimeTitle">房间累计</h3>
           </div>
           <div id="duelLifetimeContent"><div class="dashboard-empty">切换到运营看板后加载</div></div>
+        </div>
+        <div id="opsGameReport" class="dashboard-content"></div>
+        <p id="opsRoomHint" class="section-note ops-data-note" hidden></p>
+        <details class="ops-room-details" id="opsRoomDetails" hidden>
+          <summary>房间时段明细</summary>
+      <section class="panel dashboard-section" id="duelDashboard" hidden aria-labelledby="duelTitle">
+        <div class="section-head">
+          <h2 id="duelTitle">双弈</h2>
         </div>
         <div class="dashboard-subsection" aria-labelledby="duelActivityTitle">
           <div class="subsection-head">
@@ -940,7 +988,7 @@
         </div>
       </section>
 
-      <section class="panel dashboard-section" id="turtleDashboard" aria-labelledby="turtleTitle">
+      <section class="panel dashboard-section" id="turtleDashboard" hidden aria-labelledby="turtleTitle">
         <div class="section-head">
           <h2 id="turtleTitle">海龟汤</h2>
         </div>
@@ -959,6 +1007,8 @@
           <div class="dashboard-content" id="turtleContent"><div class="dashboard-empty">切换到运营看板后加载</div></div>
         </div>
       </section>
+        </details>
+      </div>
     </div>
   </main>
 
@@ -1001,7 +1051,14 @@
     let usersLoaded = false;
     let activeTab = "users";
     let dashboardData = null;
-    let dashboardLoading = false;
+    let dashboardSection = "overview";
+    let dashboardGame = "";
+    let dashboardGrain = "";
+    let dashboardRequest = 0;
+    let dashboardIndexKey = "";
+    let dashboardController = null;
+    let dashboardLoading = "";
+    const featuredGames = {turtle_soup: "海龟汤", eco: "瓶中生态", duel: "双弈"};
     let dashboardTimer = null;
     let dashboardLastLoadedAt = 0;
     const DASHBOARD_REFRESH_MS = 30000;
@@ -1049,6 +1106,7 @@
     const ADMIN_GAME_LABELS = Object.freeze({
       ...DUEL_GAME_LABELS,
       jungle: "雨林求生",
+      wake: "唤醒叙事",
       ai_life: "小机人生桌游",
       fishing: "小机钓鱼",
       workkk: "小机打工人",
@@ -1690,8 +1748,7 @@
       })), "label", "value");
     }
 
-    function renderDuel(data, rangeLabel) {
-      const lifetime = data?.lifetime;
+    function renderDuelLifetime(lifetime) {
       $("duelLifetimeContent").innerHTML = lifetime ? `
         <div class="metric-grid">
           ${metricCard("累计记录（含归档）", number(lifetime.total), "含可核实的已清理房间")}
@@ -1699,6 +1756,10 @@
           ${metricCard("已归档", number(lifetime.archived), "含未开局的超时房")}
           ${metricCard("进行中", number(lifetime.playing))}
         </div>` : '<div class="module-error">累计统计暂时不可用</div>';
+    }
+
+    function renderDuel(data, rangeLabel) {
+      if (data && Object.hasOwn(data, "lifetime")) renderDuelLifetime(data.lifetime);
       const activity = data?.realtime || {};
       $("duelActivityRangeLabel").textContent = rangeLabel;
       $("duelActivityMetrics").innerHTML = [
@@ -1827,66 +1888,288 @@
       `;
     }
 
-    function renderGameOverview(data, rangeLabel) {
-      $("gameOverviewRangeLabel").textContent = rangeLabel;
-      if (!data?.ok) {
-        $("gameOverviewContent").innerHTML = `<div class="module-error">${escapeHtml(data?.error || "全站游戏活跃数据暂时不可用")}</div>`;
-        return;
+    const shortRanges = new Set(["10m", "1h", "6h", "12h", "24h"]);
+    const reportValue = value => value == null ? "暂无数据" : typeof value === "number" ? number(value) : value;
+
+    function reportQuery(game = dashboardGame) {
+      const range = $("dashboardRange").value;
+      const query = new URLSearchParams({view: "statistics", section: dashboardSection, range});
+      if (range === "custom") {
+        const start = $("opsStart").value, end = $("opsEnd").value;
+        if (!start || !end || start > end || end > beijingDate()) throw Error("请选择有效的北京时间起止日期");
+        query.set("start", start);
+        query.set("end", end);
       }
-      const games = (data.games || []).filter((game) => Number(game.active_users) > 0);
-      if (!games.length) {
-        $("gameOverviewContent").innerHTML = '<div class="dashboard-empty">当前范围暂无活跃游戏</div>';
-        return;
-      }
-      const rows = games.map((game) => `
-        <div class="game-overview-row" role="row">
-          <span role="cell">${escapeHtml(gameLabel(game.game, game.name))}</span>
-          <span role="cell">${number(game.active_users)}</span>
-          <span role="cell">${number(game.human_users)}</span>
-          <span role="cell">${number(game.ai_users)}</span>
-        </div>`).join("");
-      $("gameOverviewContent").innerHTML = `<div class="game-overview" role="table" aria-label="全站游戏活跃统计">
-        <div class="game-overview-row game-overview-header" role="row">
-          ${["游戏", "活跃账号", "人类", "小机"].map((label) => `<span role="columnheader">${label}</span>`).join("")}
-        </div>${rows}</div>`;
+      if (dashboardSection !== "tech" && dashboardGrain) query.set("grain", dashboardGrain);
+      if (dashboardSection === "games" && game) query.set("game", game);
+      return query;
     }
 
-    function renderDashboard(data) {
-      const rangeLabel = `${data.range?.label || "所选范围"} · ${formatApiDateTime(data.range?.start_at)} 至 ${formatApiDateTime(data.range?.end_at)}`;
-      renderGameOverview(data.overview, rangeLabel);
-      renderDuel(data.duel, rangeLabel);
-      renderTurtle(data.turtle, rangeLabel);
-      renderChips(data.duel, rangeLabel);
+    function beijingDate(date = new Date()) {
+      return new Date(date.getTime() + 8 * 3600000).toISOString().slice(0, 10);
+    }
+
+    function reportList(rows) {
+      return '<dl class="ops-list">' + rows.map(row =>
+        `<div><dt>${escapeHtml(row.label)}${row.detail ? `<small>${escapeHtml(row.detail)}</small>` : ""}</dt>
+         <dd>${escapeHtml(reportValue(row.value))}</dd></div>`).join("") + "</dl>";
+    }
+
+    function activityTrend(trend) {
+      if (!trend.length) return '<p class="dashboard-empty">所选范围暂无趋势数据</p>';
+      const observed = trend.filter(day => day.operations != null);
+      const bars = observed.slice(-30);
+      const peak = Math.max(1, ...bars.map(day => day.operations || 0));
+      const cols = [["date", "日期"], ["human", "人类"], ["ai", "小机"], ["operations", "操作"], ["registrations", "新增"]];
+      if (!trend.some(row => Object.hasOwn(row, "registrations"))) cols.pop();
+      const line = (cells, header) => `<div class="ops-trend-line" data-cols="${cols.length}" role="row">${cells.map(v =>
+        `<span role="${header ? "columnheader" : "cell"}">${escapeHtml(v)}</span>`).join("")}</div>`;
+      const monthly = String(trend[0].date).length === 7;
+      return `<figure class="ops-trend"><figcaption class="cost-section-title">有效操作趋势 · ${observed.length > bars.length ? "最近30" + (monthly ? "个月" : "个有记录日") : (monthly ? "按月" : "按日")}<small>${bars.length ? "峰值 " + number(Math.max(...bars.map(day => day.operations))) : "操作暂无数据"}</small></figcaption>
+        <div class="ops-bars" aria-hidden="true" ${bars.length <= 1 ? "hidden" : ""}>${bars.map(day =>
+          `<span title="${escapeHtml(day.date)} · ${escapeHtml(reportValue(day.operations))}" style="height:${Math.min(100, 100 * (Number(day.operations) || 0) / peak)}%"></span>`).join("")}</div>
+        <div class="ops-axis section-note"><span>${escapeHtml(bars[0]?.date || "")}</span><span>${bars.length <= 1 ? "" : escapeHtml(bars.at(-1).date)}</span></div>
+        <details data-remember="trend"><summary>查看全部${monthly ? "月" : "日"}度明细</summary>
+        <div role="table" aria-label="分期活跃与操作" class="ops-trend-lines">${line(cols.map(c => c[1]), true)}
+        ${trend.map(item => line(cols.map(c => reportValue(item[c[0]])), false)).join("")}</div></details></figure>`;
+    }
+
+    function duelOutcomes(rows) {
+      const kinds = {ordinary:"普通房", invite:"邀请房", unknown:"未知房型", total:"合计"};
+      const outcomes = {normal:"完赛", resign:"认输", forfeit:"弃权", other:"其他", total:"合计"};
+      const cells = new Map(rows.map(row => [row.kind + "/" + row.outcome, row.value]));
+      const header = ["房型", ...Object.values(outcomes)].map(label => `<span role="columnheader">${label}</span>`).join("");
+      const body = Object.entries(kinds).map(([kind, name]) => {
+        const values = Object.keys(outcomes).map(outcome => {
+          const value = cells.get(kind + "/" + outcome);
+          return `<span role="cell">${value == null ? "—" : escapeHtml(reportValue(value))}</span>`;
+        }).join("");
+        return `<div role="row"><span role="rowheader">${name}</span>${values}</div>`;
+      }).join("");
+      const detail = rows.find(row => row.detail)?.detail || "";
+      return `<div><h3 class="cost-section-title">各房型结束方式</h3><div class="ops-matrix" role="table" aria-label="各房型结束方式">
+        <div role="row">${header}</div>${body}</div>${detail ? `<small class="section-note">${escapeHtml(detail)}</small>` : ""}</div>`;
+    }
+
+    function renderReport(host, data, section) {
+      const opened = Array.from(host.querySelectorAll("details[open][data-remember]"), e => e.dataset.remember);
+      let rows = data.rows || [], html = "";
+      if (section === "overview") {
+        const headlines = {registered: "累计注册（可核实下限）", active: "区间活跃账号", operations: "区间有效游戏操作"};
+        const keys = Object.keys(headlines);
+        const main = keys.map(key => rows.find(row => row.key === key) || {key, label: headlines[key], value: null});
+        html += '<div class="ops-headlines">' + main.map(row =>
+          `<div><small>${escapeHtml(({registered:"累计注册下限",active:"区间活跃账号",operations:"区间有效操作"})[row.key] || row.label)}</small><strong>${escapeHtml(reportValue(row.value))}</strong>
+          ${row.detail ? `<small>${escapeHtml(row.detail)}</small>` : ""}</div>`).join("") + "</div>";
+        rows = rows.filter(row => !keys.includes(row.key));
+      }
+      if (section !== "tech") html += activityTrend(data.trend || []);
+      const outcomes = rows.filter(row => row.matrix === "duel_outcomes");
+      if (outcomes.length) {
+        html += duelOutcomes(outcomes);
+        rows = rows.filter(row => row.matrix !== "duel_outcomes");
+      }
+      if (section === "tech" && rows.some(row => row.group)) {
+        const groups = new Map();
+        for (const row of rows) {
+          const label = row.group || "其他指标";
+          if (!groups.has(label)) groups.set(label, []);
+          groups.get(label).push(row);
+        }
+        for (const [label, items] of groups) html += `<div><h3 class="cost-section-title">${escapeHtml(label)}</h3>${reportList(items)}</div>`;
+      } else if (rows.length) html += reportList(rows);
+      if (!rows.length && !data.trend?.length && section === "tech") html += '<div class="dashboard-empty">所选范围暂无技术监控数据</div>';
+      if (data.coverage) html += `<p class="ops-data-note section-note">${escapeHtml(data.coverage)}</p>`;
+      host.innerHTML = html;
+      for (const details of host.querySelectorAll("[data-remember]")) details.open = opened.includes(details.dataset.remember);
+    }
+
+    function renderGames(data) {
+      const games = new Map((data.games || []).map(item => [item.game, item]));
+      const ids = new Set([...Object.keys(featuredGames), ...games.keys(), ...Object.keys(data.catalog || {})]);
+      const existing = new Map(Array.from($("gameOverview").querySelectorAll("details[data-game]"), el => [el.dataset.game, el]));
+      for (const id of ids) {
+        const game = games.get(id);
+        const name = Object.hasOwn(featuredGames, id) ? featuredGames[id] : gameLabel(id, game?.name || data.catalog?.[id]);
+        let item = existing.get(id);
+        if (!item) {
+          item = document.createElement("details");
+          item.className = "ops-game cost-row";
+          item.dataset.game = id;
+          item.innerHTML = '<summary><span class="cost-identity"><strong></strong><small></small></span></summary>';
+          item.addEventListener("toggle", () => {
+            if (item.open && dashboardGame !== id) {
+              dashboardGame = id;
+              $("opsRoomDetails").open = false;
+              for (const other of $("gameOverview").querySelectorAll("details[data-game][open]")) {
+                if (other !== item) other.open = false;
+              }
+              item.append($("opsGameDetail"));
+              loadDashboard();
+            } else if (!item.open && dashboardGame === id) {
+              dashboardGame = "";
+              $("opsGameDetail").hidden = true;
+              loadDashboard();
+            }
+          });
+          $(Object.hasOwn(featuredGames, id) ? "opsGamesFeatured" : "opsGamesOther").append(item);
+        }
+        item.querySelector("summary strong").textContent = name;
+        const active = game?.human != null && game.ai != null ? game.human + game.ai : null;
+        item.querySelector("summary small").textContent = game
+          ? `活跃 ${reportValue(active)}（人 ${reportValue(game.human)} / 机 ${reportValue(game.ai)}） · 操作 ${reportValue(game.operations)}` : Array.isArray(data.games) ? "所选范围暂无记录" : "统计暂不可用";
+      }
+      for (const [id, element] of existing) {
+        if (!ids.has(id) && id !== dashboardGame) element.remove();
+      }
+      $("opsGameCoverage").textContent = data.coverage || "";
+    }
+
+    function showDashboardView() {
+      const games = dashboardSection === "games";
+      const short = shortRanges.has($("dashboardRange").value);
+      $("opsSummary").hidden = games;
+      $("gameOverview").hidden = !games;
+      $("opsTitle").textContent = dashboardSection === "tech" ? "技术监控指标" : "账号与活跃";
+      $("opsGameDetail").hidden = !games || !dashboardGame;
+      $("opsDuelLifetime").hidden = !games || dashboardGame !== "duel";
+      $("opsRoomDetails").hidden = !games || !short || !["duel", "turtle_soup"].includes(dashboardGame);
+      $("opsRoomDetails").querySelector("summary").textContent = dashboardGame === "duel" ? "房间、筹码与互动明细" : "房间时段明细";
+      $("duelDashboard").hidden = !games || dashboardGame !== "duel";
+      $("opsRoomHint").hidden = !games || short || !["duel", "turtle_soup"].includes(dashboardGame);
+      $("opsRoomHint").textContent = dashboardGame === "duel" ? "选择10分钟至24小时可查看房间、筹码与互动明细。" : "选择10分钟至24小时可查看房间与参与者明细。";
+      $("turtleDashboard").hidden = !games || dashboardGame !== "turtle_soup" || !short;
+      $("opsGrainLabel").hidden = dashboardSection === "tech" || (games && !dashboardGame);
+      // Keep the control outside dynamically rendered report content.
+      if (games && dashboardGame) $("opsGameReport").before($("opsGrainLabel"));
+      else $("opsTitle").parentElement.append($("opsGrainLabel"));
+      $("opsDates").hidden = $("dashboardRange").value !== "custom";
+      for (const btn of document.querySelectorAll("[data-section]")) {
+        btn.setAttribute("aria-pressed", String(btn.dataset.section === dashboardSection));
+        btn.classList.toggle("primary", btn.dataset.section === dashboardSection);
+      }
     }
 
     async function loadDashboard({silent = false} = {}) {
-      if (dashboardLoading) return;
-      if (!token()) {
-        setDashboardStatus("请先在开始页登录管理员账号", true);
+      showDashboardView();
+      let query;
+      try { query = reportQuery(); } catch (error) {
+        dashboardRequest++;
+        dashboardController?.abort();
+        dashboardLoading = "";
+        dashboardData = null;
+        $("dashboardRefreshBtn").disabled = false;
+        $("opsExport").disabled = true;
+        $("opsSummaryContent").replaceChildren();
+        $("opsGameReport").replaceChildren();
+        $("gameOverview").hidden = true;
+        setDashboardStatus(error.message, true);
         return;
       }
-      dashboardLoading = true;
+      if (!token()) { setDashboardStatus("请先在开始页登录管理员账号", true); return; }
+      const section = dashboardSection, game = dashboardGame;
+      const roomsOpen = !$("opsRoomDetails").hidden && $("opsRoomDetails").open;
+      const key = String(query) + "|" + roomsOpen;
+      if (dashboardLoading === key) return;
+      const version = ++dashboardRequest;
+      dashboardController?.abort();
+      dashboardController = new AbortController();
+      const signal = dashboardController.signal;
+      const current = () => version === dashboardRequest && activeTab === "dashboard";
+      const changed = dashboardData !== key;
+      dashboardLoading = key;
       $("dashboardRefreshBtn").disabled = true;
-      if (!silent) setDashboardStatus("看板加载中...");
-      const requestedRange = $("dashboardRange").value;
-      try {
-        const data = await request(`/api/admin/activity?range=${encodeURIComponent(requestedRange)}&view=panel`);
-        dashboardData = data;
-        dashboardLastLoadedAt = Date.now();
-        renderDashboard(data);
-        $("dashboardLastRefresh").textContent = `最后刷新：${formatApiDateTime(data.generated_at)} · 看板可见时每30秒自动刷新`;
-        const moduleErrors = [data.overview, data.duel, data.turtle].filter((module) => module && !module.ok).map((module) => module.error);
-        setDashboardStatus(moduleErrors.length ? `部分数据不可用：${moduleErrors.join("；")}` : "", moduleErrors.length > 0);
-      } catch (err) {
-        const suffix = dashboardData ? "；已保留上次成功数据" : "";
-        setDashboardStatus(`刷新失败：${err.message}${suffix}`, true);
-      } finally {
-        dashboardLoading = false;
-        $("dashboardRefreshBtn").disabled = false;
-        if (activeTab === "dashboard" && $("dashboardRange").value !== requestedRange) {
-          loadDashboard();
+      $("opsExport").disabled = true;
+      if (!silent || changed) setDashboardStatus("看板加载中…");
+      if (changed) {
+        $("opsGameReport").replaceChildren();
+        $("opsSummaryContent").replaceChildren();
+        $("dashboardLastRefresh").textContent = "前台每30秒刷新";
+        if (section === "games" && dashboardIndexKey !== String(reportQuery(""))) {
+          $("gameOverview").querySelectorAll("summary small").forEach(el => { el.textContent = ""; });
+          $("opsGameCoverage").textContent = "";
         }
       }
+      const errors = [];
+      async function load(url, render, fail) {
+        try {
+          const data = await request(url, {signal});
+          if (current()) render(data);
+        } catch (error) {
+          if (!current()) return;
+          errors.push(error.message);
+          if (changed && fail) fail(error.message);
+        }
+      }
+      const url = q => "/api/admin/activity?" + q.toString();
+      const tasks = [];
+      let hasReport = false;
+      const host = section === "games" ? $("opsGameReport") : $("opsSummaryContent");
+      const indexQuery = reportQuery("");
+      const needIndex = !changed || !game || dashboardIndexKey !== String(indexQuery);
+      if (section === "games" && needIndex) {
+        tasks.push(load(url(indexQuery), data => {
+          dashboardIndexKey = String(indexQuery);
+          renderGames(data);
+          if (!game) hasReport = true;
+        }, error => { renderGames({coverage: error}); }));
+      }
+      if (section !== "games" || game) {
+        tasks.push(load(url(query), data => {
+          hasReport = true;
+          renderReport(host, data, section);
+        }, message => { host.innerHTML = `<div class="module-error">${escapeHtml(message)}</div>`; }));
+      }
+      const range = $("dashboardRange").value;
+      const rangeLabel = $("dashboardRange").selectedOptions[0].textContent;
+      if (section === "games" && game === "duel") {
+        if (changed) $("duelLifetimeContent").textContent = "读取中…";
+        tasks.push(load("/api/admin/activity?view=duel_lifetime", data => renderDuelLifetime(data.lifetime), () => renderDuelLifetime(null)));
+      }
+      if (roomsOpen) {
+        const draw = data => {
+          if (game === "duel") { renderDuel(data, rangeLabel); renderChips(data, rangeLabel); }
+          else renderTurtle(data, rangeLabel);
+        };
+        if (changed) draw({ok: false, error: "读取中…"});
+        tasks.push(load(url(new URLSearchParams({view: "room_metrics", game, range})), draw, message => draw({ok: false, error: message})));
+      }
+      await Promise.all(tasks);
+      if (version === dashboardRequest) {
+        dashboardLoading = "";
+        $("dashboardRefreshBtn").disabled = false;
+        if (!current()) return;
+        if (hasReport) {
+          dashboardData = key;
+          dashboardLastLoadedAt = Date.now();
+          $("dashboardLastRefresh").textContent = `刷新于 ${formatApiDateTime(new Date())} · 前台每30秒刷新`;
+        } else if (changed) {
+          dashboardData = null;
+          dashboardLastLoadedAt = 0;
+        } else if (errors.length) {
+          errors.push("保留上次成功数据");
+        }
+        $("opsExport").disabled = !hasReport;
+        setDashboardStatus([...new Set(errors)].join(" · "), errors.length > 0);
+      }
+    }
+
+    async function exportDashboard() {
+      const btn = $("opsExport");
+      btn.disabled = true;
+      try {
+        const query = reportQuery();
+        query.set("format", "csv");
+        const res = await fetch("/api/admin/activity?" + query, {headers: headers(), cache: "no-store"});
+        if (!res.ok) throw Error(apiError(await res.json().catch(() => ({})), "导出失败"));
+        const href = URL.createObjectURL(await res.blob());
+        const link = document.createElement("a");
+        link.href = href;
+        link.download = `cedartoy-${query.get("section")}-${query.get("range")}.csv`;
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(href), 1000);
+      } catch (error) { setDashboardStatus(error.message, true); }
+      finally { btn.disabled = false; }
     }
 
     function updateDashboardTimer() {
@@ -2101,6 +2384,12 @@
         $(name + "Panel").hidden = activeTab !== name;
         $(name + "Tab").setAttribute("aria-selected", String(activeTab === name));
       }
+      if (previousTab === "dashboard" && activeTab !== "dashboard") {
+        dashboardRequest++;
+        dashboardController?.abort();
+        dashboardLoading = "";
+        $("dashboardRefreshBtn").disabled = false;
+      }
       history.replaceState(null, "", "#" + activeTab);
       if (activeTab === "dashboard") {
         if (!dashboardData || Date.now() - dashboardLastLoadedAt >= DASHBOARD_REFRESH_MS) loadDashboard();
@@ -2246,7 +2535,34 @@
     $("recoveryTab").addEventListener("click", () => switchTab("recovery"));
     $("dashboardTab").addEventListener("click", () => switchTab("dashboard"));
     $("dashboardRefreshBtn").addEventListener("click", () => loadDashboard());
-    $("dashboardRange").addEventListener("change", () => loadDashboard());
+    $("dashboardRange").addEventListener("change", () => {
+      if ($("dashboardRange").value === "custom") {
+        $("opsStart").max = $("opsEnd").max = beijingDate();
+        if (!$("opsEnd").value) $("opsEnd").value = beijingDate();
+        if (!$("opsStart").value) $("opsStart").value = beijingDate(new Date(Date.now() - 6 * 86400000));
+      }
+      loadDashboard();
+    });
+    $("opsRoomDetails").addEventListener("toggle", () => {
+      if (dashboardSection === "games" && !$("opsRoomDetails").hidden) loadDashboard();
+    });
+    $("opsOtherGames").addEventListener("toggle", () => {
+      if (!$("opsOtherGames").open) {
+        const openGame = $("opsGamesOther").querySelector("details[open]");
+        if (openGame) openGame.open = false;
+      }
+    });
+    $("opsExport").addEventListener("click", exportDashboard);
+    $("opsGrain").addEventListener("change", () => {
+      dashboardGrain = $("opsGrain").value;
+      loadDashboard();
+    });
+    for (const input of [$("opsStart"), $("opsEnd")]) input.addEventListener("change", () => loadDashboard());
+    for (const btn of document.querySelectorAll("[data-section]")) btn.addEventListener("click", () => {
+      if (dashboardSection === btn.dataset.section) return;
+      dashboardSection = btn.dataset.section;
+      loadDashboard();
+    });
     $("searchInput").addEventListener("input", () => {
       clearTimeout(searchTimer);
       searchTimer = setTimeout(() => {

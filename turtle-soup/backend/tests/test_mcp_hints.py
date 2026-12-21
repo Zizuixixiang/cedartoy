@@ -20,6 +20,32 @@ class McpHintsTests(unittest.IsolatedAsyncioTestCase):
     create = fixtures.LockedRoomsTests.create
     mcp = fixtures.LockedRoomsTests.mcp
 
+    async def test_statistics_verified_actors_and_final_judge_outcome(self):
+        from cedar_backend.statistics_games import install
+        sessions = Path(self.tmp.name) / 'session-events.db'
+        with sqlite3.connect(database.DB_PATH) as db:
+            install(db, "turtle_soup")
+        with patch.dict(os.environ, {"SESSIONS_DB": str(sessions)}):
+            rid = await self.create()
+            with patch.object(game.judge, '_chat_validated', AsyncMock(side_effect=['不是', None, '是'])), \
+                    patch.object(game, '_maybe_auto_hint_safely', AsyncMock(return_value=None)):
+                response = await self.mcp('ask', rid, 102, content='问题')
+                self.assertEqual(response.headers.get('X-Cedar-Soup-Activity'), '1')
+                self.assertEqual(response.status_code, 200)
+                # Final validation failure produces a playable fallback but no active operation.
+                self.assertEqual((await self.mcp('ask', rid, 102, content='另一题')).status_code, 200)
+                response = await self.client.post('/soup/api/game/ask', headers=self.headers(0),
+                                                  json={'room_id':rid, 'content':'游客问题'})
+                self.assertEqual(response.status_code, 200)
+            await self.status(rid)
+            with sqlite3.connect(sessions) as db:
+                events = db.execute("SELECT identity_type,identity_id,action FROM game_activity_events").fetchall()
+                self.assertEqual(events, [('human','101','create_room'), ('ai','102','ask')])
+            with sqlite3.connect(database.DB_PATH) as db:
+                counts = dict(db.execute("SELECT metric,SUM(n) FROM stat_game_bins GROUP BY metric"))
+                self.assertEqual(counts['judged'],3)
+                self.assertEqual(counts['judge_failed'],1)
+
     async def seed_asks(self, rid, count):
         db = await database.get_db()
         try:

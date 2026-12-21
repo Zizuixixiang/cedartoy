@@ -33,6 +33,8 @@ import duel_wait_control
 
 import account_deletion
 import admin_dashboard
+from cedar_backend import statistics_tech
+from cedar_backend import operations_dashboard
 import admin_recovery_mcp
 import admin_feedback_mcp
 from cedar_backend import feedback_tickets, favorites
@@ -243,6 +245,7 @@ LEGACY_AI_JWT_COMPAT_ENABLED = os.getenv(
 BINDING_TOKEN_SECONDS = 10 * 60
 TURTLE_DB_PATH = Path(os.getenv("TURTLE_SOUP_DB", Path(__file__).resolve().parent / "turtle-soup" / "backend" / "turtle_soup.db"))
 SESSIONS_DB_PATH = Path(os.getenv("SESSIONS_DB", Path(__file__).resolve().parent / "data" / "sessions.db"))
+STATISTICS_DB_PATH = Path(os.getenv("STATISTICS_DB", Path(__file__).resolve().parent / "data" / "statistics.db"))
 GAME_PLAYER_ID_RE = re.compile(r"^[a-zA-Z0-9]{1,10}$")
 GUIDE_DIR = Path(__file__).resolve().parent / "turtle-soup" / "backend" / "guides"
 MEMORIA_HUMAN_GUIDE_DIR = Path(__file__).resolve().parent / "vendor" / "Memoria-Station" / "攻略（给人看的）"
@@ -4326,9 +4329,10 @@ def _finalize_play_response(
     anti_context,
     announce_player_id,
     activity_params=None,
+    activity_recorded=False,
 ):
     return mcp_dispatch._finalize_play_response(
-        response, game=game, action=action, account_user=account_user, account_player_id=account_player_id, guest_player_id=guest_player_id, slot=slot, anti_context=anti_context, announce_player_id=announce_player_id, activity_params=activity_params,
+        response, game=game, activity_recorded=activity_recorded, action=action, account_user=account_user, account_player_id=account_player_id, guest_player_id=guest_player_id, slot=slot, anti_context=anti_context, announce_player_id=announce_player_id, activity_params=activity_params,
         ANTI_ADDICTION_TEST_GAMES=ANTI_ADDICTION_TEST_GAMES,
         PERSISTENT_SAVE_GAMES=PERSISTENT_SAVE_GAMES,
         SESSIONS_DB_PATH=SESSIONS_DB_PATH,
@@ -4933,6 +4937,13 @@ def _duel_proxy_allowed(method, public_path):
 class CedarToyHandler(BaseHTTPRequestHandler):
     server_version = "CedarToy/1.0"
     protocol_version = "HTTP/1.1"
+    record_tool_statistics = False
+
+    def _start_tool_statistics(self):
+        peer = self.client_address[0] if getattr(self, "client_address", None) else ""
+        self._stats_forward = statistics_tech.forwarded(self.headers, peer, DUEL_GATEWAY_SHARED_SECRET)
+        if self.record_tool_statistics and not self._stats_forward:
+            self._stats_pair = statistics_tech.begin()
 
     def _start_mcp_diagnostic(self, path_token=None):
         if not hasattr(self, "command"):
@@ -4953,6 +4964,8 @@ class CedarToyHandler(BaseHTTPRequestHandler):
         if detroit_extras_web.handles(self.path):
             return detroit_extras_web.serve(self)
         self._mcp_diagnostic = None
+        self._stats_forward = False
+        self._stats_pair = None
         outcome = "completed"
         try:
             return self._do_POST()
@@ -4963,6 +4976,10 @@ class CedarToyHandler(BaseHTTPRequestHandler):
             outcome = "exception"
             raise
         finally:
+            if self._stats_pair is not None:
+                statistics_tech.end(self._stats_pair, outcome == "completed")
+                self._stats_pair = None
+            self._stats_forward = False
             if self._mcp_diagnostic is not None:
                 self._mcp_diagnostic.finish(outcome)
             self._mcp_diagnostic = None
@@ -7062,6 +7079,41 @@ a{{color:#c9afff}}
                 _, _, query_string = self.path.partition("?")
                 params = urllib.parse.parse_qs(query_string, keep_blank_values=True)
             view = (params.get("view") or [""])[0]
+            if view == "statistics":
+                fmt = params.get("format", ["json"])[0]
+                if fmt not in ("json", "csv"):
+                    raise ValueError("导出格式无效")
+                try:
+                    data = operations_dashboard.read_report(STATISTICS_DB_PATH, params, _activity_catalog)
+                except (sqlite3.Error, OSError):
+                    logger.warning("Operations statistics unavailable", exc_info=True)
+                    return self._send_json({"error": "运营汇总暂不可用"}, status=503, extra_headers=headers)
+                if fmt == "csv":
+                    body = operations_dashboard.report_csv(data)
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/csv; charset=utf-8")
+                    self.send_header("Content-Disposition", 'attachment; filename="cedartoy-statistics.csv"')
+                    self.send_header("Content-Length", str(len(body)))
+                    self.send_header("Cache-Control", headers["Cache-Control"])
+                    self.send_header("X-Content-Type-Options", "nosniff")
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
+                return self._send_json(data, extra_headers=headers)
+            if view == "room_metrics":
+                game = params.get("game", [""])[0]
+                if game not in ("duel", "turtle_soup"):
+                    raise ValueError("房间统计仅支持双弈或海龟汤")
+                window = admin_dashboard.range_window(params.get("range", ["1h"])[0])
+                try:
+                    if game == "duel":
+                        data = admin_dashboard._collect_duel(DUEL_DB_PATH, window)
+                    else:
+                        data = admin_dashboard._collect_turtle(TURTLE_DB_PATH, window)
+                except sqlite3.Error:
+                    logger.warning("Room statistics unavailable", exc_info=True)
+                    return self._send_json({"error": "房间时段统计暂不可用"}, status=503, extra_headers=headers)
+                return self._send_json(data, extra_headers=headers)
             if view == "duel_lifetime":
                 try:
                     lifetime = admin_dashboard._duel_lifetime(DUEL_DB_PATH)
@@ -8122,6 +8174,11 @@ a{{color:#c9afff}}
         return super().send_response(code, message)
 
     def _send_json(self, payload, status=200, extra_headers=None):
+        if getattr(self, "_stats_forward", False):
+            valid = 200 <= status < 300 and statistics_tech.succeeded(payload)
+            extra_headers = {**(extra_headers or {}), statistics_tech.OUTCOME: str(int(valid))}
+        elif getattr(self, "_stats_pair", None):
+            self._stats_pair[0].ok = 200 <= status < 300 and statistics_tech.succeeded(payload)
         trace = getattr(self, "_mcp_diagnostic", None)
         if trace is not None:
             trace.response(payload)
@@ -9123,6 +9180,7 @@ class ThreadPoolHTTPServer(HTTPServer):
 
 
 def main():
+    CedarToyHandler.record_tool_statistics = True
     return http_server.main(
         CedarToyHandler=CedarToyHandler,
         HOST=HOST,

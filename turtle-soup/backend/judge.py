@@ -17,6 +17,7 @@ from urllib.parse import urlsplit
 import httpx
 import api_costs
 from pool_order import priority_sql
+from soup_statistics import measure_judge
 from fastapi import HTTPException
 
 from database import DEFAULT_SETTINGS, fetch_all, fetch_one
@@ -955,6 +956,7 @@ async def _chat(
         _priority_waiters -= 1
 
 
+@api_costs.count_pool_switches
 async def _chat_from_pool(
     messages: list[dict[str, str]],
     temperature: float,
@@ -1478,6 +1480,7 @@ def _extract_legacy_clue_segment(clue_text: str) -> str:
     return "\n".join(clue_lines).strip()
 
 
+@measure_judge
 async def judge_ask(
     surface: str, answer: str, question: str, history: list[str] | None = None
 ) -> dict[str, str | None]:
@@ -1656,6 +1659,7 @@ def _is_local_question_guess(guess: str) -> bool:
     return any(word in text for word in question_words)
 
 
+@measure_judge
 async def judge_guess(surface: str, answer: str, guess: str) -> dict[str, Any]:
     if _is_local_question_guess(guess):
         return {

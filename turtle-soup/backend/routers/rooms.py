@@ -1,5 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException
 
+from soup_statistics import activity
 from auth_utils import authenticated_player, current_player
 from database import execute, fetch_all, fetch_one, get_setting
 from room_access import require_room_access, room_read_access_mode, verified_account
@@ -245,6 +246,7 @@ async def create_room(body: RoomCreateBody, player: dict = Depends(current_playe
         "INSERT INTO game_logs (room_id, player_id, type, content) VALUES (?, ?, 'system', ?)",
         (rid, player["id"], "游戏开始"),
     )
+    await activity(player, "create_room")
     return {"room_id": rid}
 
 
@@ -329,10 +331,12 @@ async def close_room(room_id: NormalizedRoomId, player: dict = Depends(current_p
     await require_room_access(room_id, player, room=room)
     if room["created_by"] != player["id"] and not player.get("is_admin"):
         raise HTTPException(status_code=403, detail="只能关闭自己的房间")
-    await execute(
+    changed = await execute(
         f"UPDATE rooms SET status = 'finished', finished_at = {SQL_NOW} WHERE id = ? AND status IN ('waiting', 'playing')",
-        (room_id,),
+        (room_id,), changed_rows=True,
     )
+    if changed:
+        await activity(player, "close_room")
     return {"ok": True}
 
 

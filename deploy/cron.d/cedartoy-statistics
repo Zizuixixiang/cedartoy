@@ -1,0 +1,4 @@
+SHELL=/bin/sh
+PATH=/usr/local/bin:/usr/bin:/bin
+# All timestamps and rollup boundaries are handled in the collector (UTC+8).
+*/5 * * * * root cd /opt/cedartoy && /usr/bin/flock -n /run/lock/cedartoy-statistics.lock /usr/bin/python3 -m scripts.operations_statistics update >> /var/log/cedartoy-statistics.log 2>&1

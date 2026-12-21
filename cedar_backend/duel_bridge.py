@@ -671,8 +671,10 @@ def _play_duel(arguments, trusted_opponent_id, force_opponent, trusted_player_id
         **({"trusted_avatar": trusted_avatar} if trusted_avatar is not None else {}),
     )
     duel_wait_control.begin(payload)
+    from .statistics_tech import measuring_wait
     try:
-        response = _request_duel_backend(payload)
+        with measuring_wait(str(payload.get("wait")).lower() == "true"):
+            response = _request_duel_backend(payload)
     except Exception:
         cancelled = duel_wait_control.finish(payload)
         if cancelled is not None:

@@ -71,12 +71,12 @@ async def fetch_all(query: str, params: Iterable[Any] = ()) -> list[dict[str, An
         await db.close()
 
 
-async def execute(query: str, params: Iterable[Any] = ()) -> int:
+async def execute(query: str, params: Iterable[Any] = (), *, changed_rows: bool = False) -> int:
     db = await get_db()
     try:
         cur = await db.execute(query, tuple(params))
         await db.commit()
-        return int(cur.lastrowid or 0)
+        return cur.rowcount if changed_rows else int(cur.lastrowid or 0)
     finally:
         await db.close()
 

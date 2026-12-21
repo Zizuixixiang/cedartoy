@@ -296,6 +296,10 @@ def do_POST(
         self._send_empty(status=202)
         return
 
+    if payload.get("method") == "tools/call" and "id" in payload:
+        start = getattr(self, "_start_tool_statistics", None)
+        if start is not None:
+            start()
     rate_identity = self._request_rate_limit_identity(path_token, client_ip)
     rate_limit_max = REQUEST_RATE_LIMIT_MAX
     if _is_duel_play_payload(payload):

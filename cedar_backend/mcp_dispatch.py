@@ -532,6 +532,8 @@ def _tool_play_inner(arguments, path_token, *, defer_duel, authenticated_account
             code = -32001 if resp.status_code == 401 else -32602
             raise _McpError(code, _soup_error_message(resp))
         response = resp.json()
+        # During a rolling upgrade the old soup service still relies on this recorder.
+        soup_activity_forwarded = getattr(resp, "headers", {}).get("X-Cedar-Soup-Activity") == "1"
     elif game == "mbti":
         response = _play_mbti(merged_arguments)
     elif game == "enneagram":
@@ -700,6 +702,7 @@ def _tool_play_inner(arguments, path_token, *, defer_duel, authenticated_account
         anti_context=anti_context,
         announce_player_id=announce_player_id,
         activity_params={**merged_arguments, **(params or {})},
+        **({"activity_recorded": True} if game == "turtle_soup" and soup_activity_forwarded else {}),
     )
     return json.dumps(response, ensure_ascii=False)
 
@@ -716,16 +719,17 @@ def _finalize_play_response(response, *, game, action, account_user, account_pla
     _replace_play_storage_identity,
     _stamp_save_owner,
     _storage_identity_line,
-    game_activity,
+    game_activity, activity_recorded=False,
 ):
     if game == "duel" and isinstance(response, dict) and response.get("status") == "wait_cancelled":
         # Stopping a tool chain is not gameplay; do not append unrelated prompts
         # or consume announcements while telling the caller to stop.
         return response
-    game_activity.record(
-        SESSIONS_DB_PATH, game, action, account_user, response,
-        params=activity_params, changed=game_activity.observed_change(),
-    )
+    if not activity_recorded:
+        game_activity.record(
+            SESSIONS_DB_PATH, game, action, account_user, response,
+            params=activity_params, changed=game_activity.observed_change(),
+        )
     succeeded = True
     if isinstance(response, dict):
         result = response.get("result")

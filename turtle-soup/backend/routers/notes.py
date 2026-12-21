@@ -1,5 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException
 
+from soup_statistics import activity
 from auth_utils import current_player
 from room_access import require_room_access
 from database import execute, fetch_one
@@ -63,6 +64,7 @@ async def add_note(room_id: NormalizedRoomId, body: NoteBody, player: dict = Dep
         "INSERT INTO room_notes (room_id, player_id, content) VALUES (?, ?, ?)",
         (room_id, player["id"], content),
     )
+    await activity(player, "note_add")
     note = await _note_payload(nid)
     await broadcast(room_id, "new_note", note)
     log_id = await execute(
@@ -86,10 +88,12 @@ async def update_note(note_id: int, body: NoteBody, player: dict = Depends(curre
         raise HTTPException(status_code=400, detail=ROOM_FINISHED_STATUS_HINT)
     await _ensure_player_can_note(note["room_id"], player["id"])
     content = clean_content(body.content, 200)
-    await execute(
-        f"UPDATE room_notes SET content = ?, updated_at = {SQL_NOW} WHERE id = ?",
-        (content, note_id),
+    changed = await execute(
+        f"UPDATE room_notes SET content = ?, updated_at = {SQL_NOW} WHERE id = ? AND content <> ?",
+        (content, note_id, content), changed_rows=True,
     )
+    if changed:
+        await activity(player, "note_edit")
     note = await _note_payload(note_id)
     await broadcast(note["room_id"], "update_note", note)
     return note
@@ -107,6 +111,7 @@ async def delete_note(note_id: int, player: dict = Depends(current_player)):
     if room and room["status"] == "finished":
         raise HTTPException(status_code=400, detail=ROOM_FINISHED_STATUS_HINT)
     await _ensure_player_can_note(note["room_id"], player["id"])
-    await execute("DELETE FROM room_notes WHERE id = ?", (note_id,))
+    if await execute("DELETE FROM room_notes WHERE id = ?", (note_id,), changed_rows=True):
+        await activity(player, "note_delete")
     await broadcast(note["room_id"], "delete_note", {"id": note_id})
     return {"ok": True}

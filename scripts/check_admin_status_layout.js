@@ -4,13 +4,16 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const {chromium} = require("playwright");
+const activityFixture = require("./admin_activity_fixture.js");
 const html = fs.readFileSync(path.join(__dirname, "../admin.html"), "utf8");
 
 (async () => {
   const browser = await chromium.launch({headless: true, args: ["--no-sandbox"]});
   try {
     const page = await browser.newPage();
-    const errors = [];
+    await page.clock.setFixedTime(new Date("2026-12-21T15:30:00Z"));
+    const errors = [], requests = [];
+    let failRoom = false;
     page.on("pageerror", error => errors.push(error.message));
     await page.addInitScript(() => localStorage.setItem("cedartoy_token", "fixture-only"));
     await page.route("**/*", route => {
@@ -19,23 +22,12 @@ const html = fs.readFileSync(path.join(__dirname, "../admin.html"), "utf8");
       if (url.pathname === "/api/admin/users") return route.fulfill({json: {
         users: [{id: 1, username: "布局测试", is_ai: false}], total: 1, page: 1, page_size: 50,
       }});
-      if (url.pathname === "/api/admin/activity") return route.fulfill({json: {
-        range: {label: "1小时"}, overview: {ok: true, games: [
-          {game: "rnss", name: "你在人际关系中的需求被满足了吗？", active_users: 2, human_users: 1, ai_users: 1},
-          {game: "dt_know100", name: "关于你，我还想知道100件事", active_users: 1, human_users: 1, ai_users: 0},
-          {game: "deeptalk", name: "DeepTalk（旧记录未细分）", active_users: 1, human_users: 0, ai_users: 1},
-          {game: "gem_merchant", name: "gem_merchant", active_users: 1, human_users: 0, ai_users: 1},
-          {game: "memoria", name: "Memoria 车站", active_users: 1, human_users: 0, ai_users: 1},
-          {game: "aidep", name: "学习时，你有多依赖 AI？", active_users: 1, human_users: 1, ai_users: 0},
-        ]}, duel: {ok: true, lifetime: {total: 12345, finished: 10000, archived: 2300, playing: 45}, range: {game_distribution: [
-          {game_type: "gem_merchant", rooms: 7},
-          {game_type: "monopoly_plus", rooms: 3},
-          {game_type: "uno", rooms: 2},
-          {game_type: "four_color_qunhu", rooms: 2},
-          {game_type: "four_color_tenhu", rooms: 1},
-          {game_type: "four_color_jiuzhi", rooms: 1},
-        ]}}, turtle: {ok: true},
-      }});
+      if (url.pathname === "/api/admin/activity") {
+        requests.push(url.searchParams.toString());
+        if (url.searchParams.get("format") === "csv") return route.fulfill({contentType:"text/csv", body:"指标,数值"});
+        if (failRoom && url.searchParams.get("view") === "room_metrics") return route.fulfill({status:503,json:{error:"测试读取失败"}});
+        return route.fulfill({json: activityFixture(url)});
+      }
       return route.abort();
     });
     await page.goto("https://toy.cedarstar.org/admin");
@@ -65,23 +57,13 @@ const html = fs.readFileSync(path.join(__dirname, "../admin.html"), "utf8");
         assert.equal(empty.gap, empty.gridGap, "empty status must not leave a grid row or margins");
         assert.equal(empty.pageWidth, width, "page must not overflow horizontally");
         if (tab === "dashboard") {
-          const lifetimeCards = page.locator("#duelLifetimeContent .metric-card");
-          const positions = await lifetimeCards.evaluateAll(cards => cards.map(card => {
-            if (card.scrollWidth > card.clientWidth) throw Error("累计卡片溢出");
-            return card.getBoundingClientRect().top;
-          }));
-          assert.equal(positions.length, 4);
-          assert.equal(new Set(positions).size, width <= 760 ? 2 : 1);
-          const cells = await page.locator('#gameOverviewContent [role="cell"]').evaluateAll(elements =>
-            elements.map(el => ({text: el.textContent, width: el.clientWidth, scroll: el.scrollWidth})));
-          assert.equal(cells.length, 24);
-          assert.ok(cells.every(cell => cell.scroll <= cell.width), "long titles and counts must wrap without clipping");
-          assert.ok(cells.some(cell => cell.text === "宝石商人"));
-          assert.ok(cells.some(cell => cell.text === "记忆车站"));
-          assert.ok(cells.some(cell => cell.text === "深聊问答（旧记录未细分）"));
-          assert.deepEqual(await page.locator("#duelContent .bar-label").allTextContents(), ["宝石商人", "大富翁·改", "优诺牌", "四色牌·群胡", "四色牌·十胡", "四色牌·九支十仔"]);
-          assert.equal(await page.locator("#duelContent .bar-row").first().getAttribute("title"), "宝石商人: 7");
-          assert.doesNotMatch(await page.locator("#dashboardPanel").innerText(), /gem_merchant|monopoly_plus|UNO|Memoria|DeepTalk/);
+          assert.equal(await page.locator(".ops-headlines strong").count(), 3);
+          assert.ok(await page.locator("#opsSummary").isVisible());
+          assert.equal(await page.locator(".ops-bars span").count(), 7);
+          assert.ok(requests.every(q => q.includes("section=overview")));
+          const metrics = await page.locator(".ops-headlines > div").evaluateAll(cards =>
+            cards.map(el => ({width: el.clientWidth, scroll: el.scrollWidth})));
+          assert.ok(metrics.every(metric => metric.width >= metric.scroll));
         }
         if (process.env.SCREENSHOT_DIR) {
           fs.mkdirSync(process.env.SCREENSHOT_DIR, {recursive: true});
@@ -102,6 +84,55 @@ const html = fs.readFileSync(path.join(__dirname, "../admin.html"), "utf8");
         console.log(`${width}px ${tab}: empty status 0px; toolbar/card gap ${empty.gap}px; loading, notice and error visible`);
       }
     }
+    const loaded = () => page.waitForFunction(() => !document.getElementById("dashboardRefreshBtn").disabled);
+    await page.locator('[data-section="games"]').click();
+    await loaded();
+    assert.equal(await page.locator("#opsGamesFeatured > details").count(), 3);
+    assert.ok(requests.every(q => !q.includes("view=room_metrics") && !q.includes("view=duel_lifetime")));
+    await page.locator('details[data-game="duel"] > summary').click();
+    await page.waitForSelector("#duelLifetimeContent .metric-value");
+    assert.ok(requests.every(q => !q.includes("view=room_metrics")));
+    await page.selectOption("#dashboardRange", "1h");
+    await page.locator("#opsRoomDetails > summary").click();
+    await page.waitForSelector("#duelContent .bar-row");
+    assert.equal(await page.locator("#duelContent .bar-row").first().getAttribute("title"), "宝石商人: 7");
+    assert.ok(requests.every(q => !q.includes("view=room_metrics&game=turtle_soup")));
+    for (const width of [360,430,1280]) {
+      await page.setViewportSize({width,height:844});
+      assert.equal(await page.locator('.ops-matrix [role="row"]').count(), 5);
+      const tops = await page.locator("#duelLifetimeContent .metric-card").evaluateAll(els => els.map(el => el.getBoundingClientRect().top));
+      assert.equal(new Set(tops).size, width <= 760 ? 2 : 1);
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+      if (process.env.SCREENSHOT_DIR) await page.screenshot({path:path.join(process.env.SCREENSHOT_DIR, `ops-game-${width}.png`), fullPage:true});
+    }
+    failRoom = true;
+    await page.selectOption("#dashboardRange", "6h");
+    await page.waitForFunction(() => document.getElementById("dashboardStatus").textContent.includes("测试读取失败"));
+    assert.equal(await page.locator("#duelLifetimeContent .metric-value").first().textContent(), "127");
+    assert.match(await page.locator("#opsGameReport").innerText(), /有效游戏操作/);
+    failRoom = false;
+    await page.locator('[data-section="tech"]').click();
+    await loaded();
+    assert.ok(await page.getByText("CPU 峰值").isVisible());
+    assert.ok(!await page.locator("#opsGameDetail").isVisible());
+    await page.selectOption("#dashboardRange", "custom");
+    await loaded();
+    await page.locator("#opsStart").fill("2026-10-14");
+    await page.locator("#opsEnd").fill("2026-10-31");
+    await loaded();
+    assert.ok(requests.at(-1).includes("section=tech&range=custom&start=2026-10-14&end=2026-10-31"));
+    await page.setViewportSize({width:360,height:800});
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 360);
+    if (process.env.SCREENSHOT_DIR) await page.screenshot({path:path.join(process.env.SCREENSHOT_DIR, "ops-tech-custom.png"),fullPage:true});
+    const download = page.waitForEvent("download");
+    await page.locator("#opsExport").click();
+    assert.equal((await download).suggestedFilename(), "cedartoy-tech-custom.csv");
+    await page.locator("#opsEnd").fill("2026-10-01");
+    await page.waitForFunction(() => document.getElementById("opsExport").disabled);
+    assert.match(await page.locator("#dashboardStatus").textContent(), /有效/);
+    await page.selectOption("#dashboardRange", "month");
+    await loaded();
+    assert.equal(await page.locator("#dashboardStatus").textContent(), "");
     assert.deepEqual(errors, []);
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

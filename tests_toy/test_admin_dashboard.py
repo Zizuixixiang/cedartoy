@@ -647,7 +647,7 @@ class AdminDashboardFixtureTests(unittest.TestCase):
             'id="dashboardTab"',
             'id="dashboardPanel"',
             'id="dashboardRange"',
-            "/api/admin/activity?range=",
+            "/api/admin/activity?",
             "DASHBOARD_REFRESH_MS = 30000",
             'document.addEventListener("visibilitychange"',
         ):
@@ -669,9 +669,11 @@ class AdminDashboardFixtureTests(unittest.TestCase):
                 ("6h", "6小时"),
                 ("12h", "12小时"),
                 ("24h", "24小时"),
+                ("7d", "近7天"), ("30d", "近30天"), ("month", "本月"),
+                ("all", "全部"), ("custom", "自定义日期"),
             ],
         )
-        self.assertIn("selected", options[1][1])
+        self.assertIn("selected", options[5][1])
         self.assertNotIn('id="realtimeTitle"', html)
         self.assertNotIn('id="realtimeMetrics"', html)
         self.assertNotIn("近10分钟实时总览", html)
@@ -679,7 +681,7 @@ class AdminDashboardFixtureTests(unittest.TestCase):
         self.assertNotIn("function renderRealtime", html)
         self.assertNotIn('id="chipsDashboard"', html)
         dashboard_html = html.split('id="dashboardPanel"', 1)[1].split("</main>", 1)[0]
-        self.assertEqual(dashboard_html.count('<section class="panel dashboard-section"'), 3)
+        self.assertEqual(dashboard_html.count('<section class="panel dashboard-section"'), 4)
 
         duel_section = re.search(
             r'<section class="panel dashboard-section" id="duelDashboard".*?</section>',

@@ -11,7 +11,7 @@ import logging
 import os
 import sys
 from pathlib import Path
-from cedar_backend import mcp_diagnostics
+from cedar_backend import mcp_diagnostics, statistics_tech
 from autochess_adapter import async_edge as autochess_edge
 from contextlib import asynccontextmanager
 
@@ -124,30 +124,14 @@ def _is_root_mcp_path(path):
     )
 
 
-def _duel_rpc_payload(raw_body, path):
-    if not _is_root_mcp_path(path):
-        return None
-    try:
-        payload = json.loads(raw_body.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
-        return None
-    if not isinstance(payload, dict) or payload.get("method") != "tools/call":
-        return None
-    params = payload.get("params")
-    if not isinstance(params, dict) or params.get("name") != "play":
-        return None
-    arguments = params.get("arguments")
-    if not isinstance(arguments, dict) or arguments.get("game") != "duel":
-        return None
-    return payload
-
-
 def _forward_request_headers(request):
     headers = [
         (key, value)
         for key, value in request.headers.raw
-        if key.lower() not in HOP_BY_HOP_HEADERS | mcp_diagnostics.TRACE_HEADERS
+        if key.lower() not in HOP_BY_HOP_HEADERS | mcp_diagnostics.TRACE_HEADERS | {statistics_tech.HOP.lower().encode(), statistics_tech.OUTCOME.lower().encode()}
     ]
+    if request.scope.get("measure_tool") and request.app.state.shared_secret:
+        headers.append((statistics_tech.HOP.encode(), statistics_tech.hop_proof(request.app.state.shared_secret).encode()))
     trace = request.scope.get("mcp_diagnostic")
     if trace is not None:
         headers.extend((key.encode(), value.encode()) for key, value in
@@ -214,6 +198,7 @@ def _raw_response(status_code, headers, body):
 
 
 def _json_response(body, status_code=200):
+    statistics_tech.answer(body)
     if body is None:
         return Response(
             status_code=status_code,
@@ -297,11 +282,25 @@ async def _proxy_to_cedartoy(request, body):
             pass
     # Internal correlation is never reflected to clients, including forged
     # headers from an upstream. Payload and ordinary response headers are intact.
-    headers = [(key, value) for key, value in headers if key.lower() not in mcp_diagnostics.TRACE_HEADERS]
+    outcome = statistics_tech.OUTCOME.lower().encode()
+    if request.scope.get("measure_tool"):
+        marker = next((v for k,v in headers if k.lower() == outcome), None)
+        if marker is not None:
+            request.scope["statistics_call"].ok = marker == b"1"
+        else:
+            # Mixed-version rollout. The regular path receives the main handler's
+            # outcome flag and needs no second parse of the response body.
+            try:
+                statistics_tech.answer(await asyncio.to_thread(json.loads, raw))
+            except (ValueError, UnicodeError):
+                pass
+    headers = [(key, value) for key, value in headers
+               if key.lower() not in mcp_diagnostics.TRACE_HEADERS | {outcome, statistics_tech.HOP.lower().encode()}]
     return _raw_response(status, headers, raw)
 
 
 def _json_bytes(body):
+    statistics_tech.answer(body)
     return json.dumps(body, ensure_ascii=False).encode("utf-8")
 
 
@@ -513,6 +512,8 @@ async def _duel_response_stream(
     next_keepalive = loop.time() + application.state.keepalive_seconds
     wait_slot_retry_seconds = WAIT_SLOT_RETRY_SECONDS
 
+    wait_context = statistics_tech.measuring_wait(auto_wait)
+    wait_context.__enter__()
     try:
         while True:
             if (
@@ -585,6 +586,8 @@ async def _duel_response_stream(
             else:
                 wait_slot_retry_seconds = WAIT_SLOT_RETRY_SECONDS
 
+        wait_context.__exit__(None, None, None)
+        wait_context = None
         try:
             async with application.state.internal_slots:
                 finalized = await _internal_json_call(
@@ -616,6 +619,8 @@ async def _duel_response_stream(
                 body = finalized["body"]
         yield _json_bytes(body)
     finally:
+        if wait_context is not None:
+            wait_context.__exit__(None, None, None)
         await _cancel_backend_task(backend_task)
         await lease.release()
 
@@ -712,6 +717,7 @@ def create_app(
     max_wait_seconds=None,
     keepalive_seconds=None,
     diagnostics=False,
+    statistics=False,
 ):
     if http_client is not None:
         if cedartoy_client is not None or duel_client is not None:
@@ -779,6 +785,8 @@ def create_app(
         openapi_url=None,
         lifespan=lifespan,
     )
+    if statistics:
+        application.add_middleware(statistics_tech.EdgeTracking, candidate=_is_root_mcp_path)
     if diagnostics:
         application.add_middleware(
             mcp_diagnostics.Middleware, sink=mcp_diagnostics.EDGE_SINK,
@@ -804,18 +812,24 @@ def create_app(
         del path
         raw_body = await request.body()
         trace = request.scope.get("mcp_diagnostic")
-        if trace is not None and len(raw_body) <= 65536:
-            try:
-                await asyncio.to_thread(trace.payload, json.loads(raw_body))
-            except Exception:
-                pass
-        auto_payload = autochess_edge.candidate(raw_body, request.url.path, sys.modules[__name__])
-        if auto_payload is not None:
+        try:
+            payload = json.loads(raw_body)
+        except (ValueError, UnicodeError):
+            payload = None
+        if trace is not None and len(raw_body) <= 65536 and isinstance(payload, dict):
+            await asyncio.to_thread(trace.payload, payload)
+        is_call = isinstance(payload, dict) and payload.get("method") == "tools/call"
+        params = payload.get("params") if is_call else None
+        args = params.get("arguments") if isinstance(params, dict) and params.get("name") == "play" else None
+        game = args.get("game") if isinstance(args, dict) and _is_root_mcp_path(request.url.path) else None
+        # Without a shared hop proof ordinary proxied calls are counted by main.
+        request.scope["measure_tool"] = ("statistics_call" in request.scope and is_call and "id" in payload
+            and (bool(request.app.state.shared_secret) or game in ("autochess", "duel")))
+        if game == "autochess":
             if trace is not None:
                 await asyncio.to_thread(trace.emit, "autochess_dispatch")
-            return await autochess_edge.handle(request, auto_payload, sys.modules[__name__])
-        duel_payload = _duel_rpc_payload(raw_body, request.url.path)
-        if duel_payload is None:
+            return await autochess_edge.handle(request, payload, sys.modules[__name__])
+        if game != "duel":
             if trace is not None:
                 await asyncio.to_thread(trace.emit, "proxy_dispatch")
             try:
@@ -829,9 +843,9 @@ def create_app(
                 )
         if trace is not None:
             await asyncio.to_thread(trace.emit, "duel_dispatch")
-        return await _handle_duel(request, duel_payload)
+        return await _handle_duel(request, payload)
 
     return application
 
 
-app = create_app(diagnostics=True)
+app = create_app(diagnostics=True, statistics=True)
