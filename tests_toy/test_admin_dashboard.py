@@ -681,7 +681,11 @@ class AdminDashboardFixtureTests(unittest.TestCase):
         self.assertNotIn("function renderRealtime", html)
         self.assertNotIn('id="chipsDashboard"', html)
         dashboard_html = html.split('id="dashboardPanel"', 1)[1].split("</main>", 1)[0]
-        self.assertEqual(dashboard_html.count('<section class="panel dashboard-section"'), 4)
+        self.assertEqual(dashboard_html.count('<section class="panel dashboard-section"'), 5)
+        self.assertIn('data-section="live"', dashboard_html)
+        self.assertIn('id="liveGameOverview"', dashboard_html)
+        for shared in ("duelDashboard", "duelLifetimeContent", "chipsContent", "turtleDashboard"):
+            self.assertEqual(dashboard_html.count(f'id="{shared}"'), 1)
 
         duel_section = re.search(
             r'<section class="panel dashboard-section" id="duelDashboard".*?</section>',

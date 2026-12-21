@@ -6,6 +6,23 @@ function activityFixture(url) {
   const duel = {ok: true, range: {invite_rooms: 7, started_invite_rooms: 3, game_distribution: [
     {game_type: "gem_merchant", rooms: 7}, {game_type: "monopoly_plus", rooms: 3},
   ]}};
+  if (query.get("view") === "panel") {
+    const range = query.get("range");
+    const hours = {"10m": "10分钟", "1h": "1小时", "6h": "6小时", "12h": "12小时", "24h": "24小时"};
+    if (!Object.hasOwn(hours, range)) throw Error("invalid live range");
+    return {
+      generated_at: "2026-12-21T15:30:00Z",
+      range: {label: hours[range], start_at: "2026-12-21T14:30:00Z", end_at: "2026-12-21T15:30:00Z"},
+      overview: {ok: true, games: [
+        {game:"eco", name:"瓶中生态", active_users:3, human_users:1, ai_users:2},
+        {game:"memoria", active_users:0, human_users:0, ai_users:0},
+        {game:"duel", name:"双弈", active_users:12, human_users:5, ai_users:7},
+      ]},
+      duel: {...duel, realtime:{active_rooms:9}, lifetime:{total:143, finished:105, archived:32, playing:6},
+        chips:{exchange:{requests:14, items:[{item_key:"sample", item_title:"测试商品", requests:13}]}}},
+      turtle: {ok:true, realtime:{active_rooms:4}, range:{question_count:81, solved_rooms:7}},
+    };
+  }
   if (query.get("view") === "duel_lifetime") return {lifetime: {total: 127, finished: 100, archived: 21, playing: 6}};
   if (query.get("view") === "room_metrics") return query.get("game") === "duel" ? duel : {ok: true};
   if (query.get("view") !== "statistics") throw Error("unexpected view " + url);

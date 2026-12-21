@@ -6,17 +6,19 @@ const {JSDOM} = require("jsdom");
 
 const html = fs.readFileSync(path.join(__dirname, "../admin.html"), "utf8");
 const activityFixture = require("./admin_activity_fixture.js");
-const requests = [], timers = [];
+const requests = [], timers = new Map();
+let nextTimer = 0;
+let activityResponse = url => ({ok:true, json:async () => activityFixture(url)});
 const dom = new JSDOM(html, {
   url: "https://toy.cedarstar.org/admin#dashboard", runScripts: "dangerously", pretendToBeVisual: true,
   beforeParse(window) {
     window.localStorage.setItem("cedartoy_token", "fixture-admin-token");
-    window.setInterval = (callback, delay) => { timers.push(delay); return 1; };
-    window.clearInterval = () => {};
+    window.setInterval = (callback, delay) => { timers.set(++nextTimer, {callback, delay}); return nextTimer; };
+    window.clearInterval = id => timers.delete(id);
     window.fetch = async url => {
       if (!url.startsWith("/api/admin/activity?")) return {ok:true,json:async () => ({})};
       requests.push(url);
-      return {ok: true, json: async () => activityFixture(url)};
+      return activityResponse(url);
     };
   },
 });
@@ -115,10 +117,110 @@ const dom = new JSDOM(html, {
   for (const bar of document.querySelectorAll("#duelContent .bar-row")) {
     assert.equal(bar.title, `${bar.querySelector(".bar-label").textContent}: 2`);
   }
-  assert.ok(timers.includes(30000));
+  assert.ok([...timers.values()].some(timer => timer.delay === 30000));
   window.renderReport(document.querySelector("#opsSummaryContent"), {rows:[{label:"<script>label</script>",value:"<img src=x>",detail:"<&>"}]}, "tech");
   assert.equal(document.querySelector("#opsSummaryContent script, #opsSummaryContent img"), null);
   assert.match(document.querySelector("#opsSummaryContent").textContent, /<script>label/);
+  const section = name => document.querySelector(`[data-section="${name}"]`).click();
+  const changeRange = (input, value) => {
+    input.value = value;
+    input.dispatchEvent(new window.Event("change"));
+  };
+  const live = document.getElementById("liveRange");
+  const liveUrl = range => "/api/admin/activity?range=" + range + "&view=panel";
+  const tableRows = () => Array.from(document.querySelectorAll("#livePanel [role=row]"), row =>
+    Array.from(row.children, cell => cell.textContent));
+  const mark = requests.length;
+  section("live");
+  await settle();
+  assert.deepEqual(requests.slice(mark), [liveUrl("1h")]);
+  assert.deepEqual(Array.from(live.options, o => o.value), ["10m","1h","6h","12h","24h"]);
+  assert.deepEqual(tableRows(), [["游戏","活跃账号","人类","小机"],["双弈","12","5","7"],["瓶中生态","3","1","2"]]);
+  assert.equal(window.location.hash, "#dashboard-live");
+  assert.ok(document.getElementById("dashboardLastRefresh").textContent.includes(window.formatApiDateTime("2026-12-21T15:30:00Z")));
+  const translatedInput = Object.freeze(translatedGames.map(([game, name]) =>
+    Object.freeze({game, name, active_users:3, human_users:1, ai_users:2})));
+  window.renderGameOverview({ok:true, games:translatedInput}, "1小时");
+  assert.deepEqual(tableRows().slice(1), translatedGames.map(([, , label]) => [label, "3", "1", "2"]));
+  window.renderGameOverview({ok:true, games:[]}, "1小时");
+  assert.match(document.getElementById("gameOverviewContent").textContent, /暂无活跃游戏/);
+  for (const range of ["10m","6h","12h","24h"]) {
+    changeRange(live, range);
+    await settle();
+    assert.equal(requests.at(-1), liveUrl(range));
+    for (const id of ["gameOverviewRangeLabel", "duelActivityRangeLabel", "duelRangeLabel", "chipsRangeLabel", "turtleActivityRangeLabel", "turtleRangeLabel"]) {
+      assert.ok(document.getElementById(id).textContent.startsWith(live.selectedOptions[0].textContent));
+    }
+  }
+  const beforeRefresh = requests.length;
+  document.getElementById("dashboardRefreshBtn").click();
+  await settle();
+  assert.equal(timers.size, 1);
+  const tick = [...timers.values()][0];
+  assert.equal(tick.delay, 30000);
+  tick.callback();
+  await settle();
+  assert.deepEqual(requests.slice(beforeRefresh), [liveUrl("24h"), liveUrl("24h")]);
+
+  // Ignore a late response even from a transport which does not honor abort.
+  const original = activityResponse;
+  activityResponse = () => ({ok:false, status:503, json:async () => ({error:"临时不可用"})});
+  document.getElementById("dashboardRefreshBtn").click();
+  await settle();
+  assert.match(document.getElementById("dashboardStatus").textContent, /保留上次成功数据/);
+  assert.equal(document.querySelector("#duelLifetimeContent .metric-value").textContent, "143");
+  changeRange(live, "1h");
+  await settle();
+  assert.equal(tableRows().length, 0);
+  assert.match(document.getElementById("turtleContent").textContent, /临时不可用/);
+  let finishOld;
+  activityResponse = url => url === liveUrl("10m") ? new Promise(resolve => { finishOld = resolve; }) : original(url);
+  changeRange(live, "10m");
+  changeRange(live, "12h");
+  await settle();
+  finishOld({ok:false, status:401, json:async () => ({error:"滞后错误"})});
+  await settle();
+  assert.equal(document.getElementById("dashboardStatus").textContent, "");
+  assert.match(document.getElementById("turtleRangeLabel").textContent, /12小时/);
+
+  activityResponse = url => {
+    if (url !== liveUrl("6h")) return original(url);
+    const data = activityFixture(url);
+    data.duel = {ok:false, error:"双弈读取失败"};
+    return {ok:true, json:async () => data};
+  };
+  changeRange(live, "6h");
+  await settle();
+  assert.match(document.getElementById("duelLifetimeContent").textContent, /暂时不可用/);
+  assert.match(document.getElementById("duelContent").textContent, /双弈读取失败/);
+  assert.equal(tableRows().length, 3);
+  assert.match(document.getElementById("turtleContent").textContent, /81/);
+  activityResponse = url => url === liveUrl("10m") ? new Promise(resolve => { finishOld = resolve; }) : original(url);
+  changeRange(live, "10m");
+  section("games");
+  await settle();
+  finishOld(original(liveUrl("10m")));
+  await settle();
+  assert.equal(select.value, "1h");
+  assert.equal(document.querySelector("#duelLifetimeContent .metric-value").textContent, "127");
+  assert.ok(document.querySelector('#opsRoomDetails[open] #duelDashboard'));
+  assert.ok(!document.getElementById("turtleDashboard").closest("#livePanel"));
+  activityResponse = original;
+  section("live");
+  await settle();
+  assert.equal(live.value, "10m");
+  const count = requests.length;
+  Object.defineProperty(document, "hidden", {configurable:true, value:true});
+  document.dispatchEvent(new window.Event("visibilitychange"));
+  tick.callback();
+  assert.equal(timers.size, 0);
+  assert.equal(requests.length, count);
+  document.getElementById("usersTab").click();
+  Object.defineProperty(document, "hidden", {configurable:true, value:false});
+  document.dispatchEvent(new window.Event("visibilitychange"));
+  tick.callback();
+  assert.equal(requests.length, count);
+  await settle();
   dom.window.close();
-  console.log("Admin activity UI: section loading, game expansion, ranges, labels, escaping and 30s refresh passed");
+  console.log("Admin activity UI: reports, live table, range isolation, late responses and foreground refresh passed");
 })().catch(error => { dom.window.close(); console.error(error); process.exitCode = 1; });

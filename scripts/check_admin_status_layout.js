@@ -154,9 +154,56 @@ const html = fs.readFileSync(path.join(__dirname, "../admin.html"), "utf8");
     await page.locator("#opsEnd").fill("2026-10-01");
     await page.waitForFunction(() => document.getElementById("opsExport").disabled);
     assert.match(await page.locator("#dashboardStatus").textContent(), /有效/);
+    await page.locator('[data-section="live"]').click();
+    await loaded();
+    assert.ok(await page.locator("#liveRange").isVisible());
+    assert.ok(await page.locator("#opsExport").isHidden());
+    assert.ok(await page.locator("#opsDates").isHidden());
+    await page.selectOption("#liveRange", "6h");
+    await loaded();
+    await page.locator('[data-section="tech"]').click();
+    await page.waitForFunction(() => document.getElementById("dashboardStatus").textContent.includes("有效"));
+    assert.equal(await page.inputValue("#dashboardRange"), "custom");
+    assert.equal(await page.inputValue("#opsEnd"), "2026-10-01");
     await page.selectOption("#dashboardRange", "month");
     await loaded();
     assert.equal(await page.locator("#dashboardStatus").textContent(), "");
+    // A fresh deep link requests only the legacy panel, with both games visible.
+    await page.goto("https://toy.cedarstar.org/admin?layout-test=setup");
+    const firstLive = requests.length;
+    await page.goto("https://toy.cedarstar.org/admin#dashboard-live");
+    await page.waitForSelector("#livePanel .game-overview-row");
+    assert.deepEqual(requests.slice(firstLive), ["range=1h&view=panel"]);
+    assert.equal(await page.locator('#dashboardRefreshBtn').innerText(), "立即刷新");
+    assert.deepEqual(await page.locator("#livePanel h2").allTextContents(), ["全站游戏活跃","双弈","海龟汤"]);
+    const liveSections = ["#liveGameOverview","#opsDuelLifetime","#duelActivityMetrics","#duelContent","#chipsContent","#turtleActivityMetrics","#turtleContent"];
+    for (const id of liveSections) assert.ok(await page.locator("#livePanel " + id).isVisible(), id);
+    assert.equal(await page.locator("#duelLifetimeTitle").innerText(), "双弈 · 累计统计");
+    assert.equal(await page.locator("#duelLifetimeContent .metric-value").first().textContent(), "143");
+    assert.equal(await page.locator("#duelActivityMetrics .metric-value").first().textContent(), "9");
+    assert.match(await page.locator("#duelContent").innerText(), /已开局 3/);
+    assert.equal(await page.locator("#duelContent .bar-row").first().getAttribute("title"), "宝石商人: 7");
+    assert.match(await page.locator("#chipsContent .aggregate-item").innerText(), /测试商品[\s\S]*13/);
+    assert.equal(await page.locator("#turtleActivityMetrics .metric-value").first().textContent(), "4");
+    assert.match(await page.locator("#turtleContent").innerText(), /提问次数\s*81/);
+    for (const width of [320,360,375,390,430,1280]) {
+      await page.setViewportSize({width,height:844});
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+      assert.ok(await page.locator("[data-section=live]").isVisible());
+      const navRows = await page.locator(".ops-controls [data-section]").evaluateAll(buttons =>
+        buttons.map(button => button.getBoundingClientRect().top));
+      assert.equal(new Set(navRows).size, 1, `${width}px: all four dashboard views should be on one row`);
+      const layout = await page.locator("#livePanel").evaluate((el, ids) => ({
+        sections: ids.map(id => el.querySelector(id).getBoundingClientRect().top),
+        columns: [...el.querySelectorAll(".game-overview-row")].map(row => [...row.children].map(cell => cell.getBoundingClientRect().left)),
+      }), liveSections);
+      assert.deepEqual(layout.sections, [...layout.sections].sort((a,b) => a-b));
+      assert.ok(layout.columns.every(columns => columns.length === 4 && columns.every((x,i) => x === layout.columns[0][i])));
+      if (process.env.SCREENSHOT_DIR && [360,430,1280].includes(width)) {
+        await page.locator(".ops-controls").scrollIntoViewIfNeeded();
+        await page.screenshot({path:path.join(process.env.SCREENSHOT_DIR, `live-${width}.png`)});
+      }
+    }
     assert.deepEqual(errors, []);
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });
