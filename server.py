@@ -32,6 +32,7 @@ import httpx
 import duel_wait_control
 
 import account_deletion
+import admin_dashboard
 import admin_recovery_mcp
 import admin_feedback_mcp
 from cedar_backend import feedback_tickets, favorites
@@ -1987,14 +1988,14 @@ def _require_admin_account(raw_token):
     )
 
 
-def _admin_activity(range_name="1h"):
+def _admin_activity(range_name="1h", *, include_save_stats=True):
     return build_activity_dashboard(
         DUEL_DB_PATH,
         TURTLE_DB_PATH,
         range_name or "1h",
         sessions_db_path=SESSIONS_DB_PATH,
         catalog_provider=_activity_catalog,
-        save_stats_provider=lambda: _public_game_stats(strict=True),
+        save_stats_provider=(lambda: _public_game_stats(strict=True)) if include_save_stats else None,
     )
 
 
@@ -7054,22 +7055,39 @@ a{{color:#c9afff}}
             self._send_json({"error": "费用统计暂时不可用，请稍后重试"}, status=503, extra_headers=headers)
 
     def _handle_admin_activity(self, params=None):
+        headers = {"Cache-Control": "no-cache, no-store"}
         try:
             _require_admin_account(_extract_bearer(self.headers))
             if params is None:
                 _, _, query_string = self.path.partition("?")
                 params = urllib.parse.parse_qs(query_string, keep_blank_values=True)
+            view = (params.get("view") or [""])[0]
+            if view == "duel_lifetime":
+                try:
+                    lifetime = admin_dashboard._duel_lifetime(DUEL_DB_PATH)
+                except Exception:
+                    logger.exception("Failed to collect Duel lifetime counts")
+                    lifetime = None
+                if lifetime is None:
+                    return self._send_json({"error": "双弈累计数据暂时不可用"}, status=503, extra_headers=headers)
+                return self._send_json({
+                    "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                    "lifetime": lifetime,
+                }, extra_headers=headers)
+            if view not in ("", "panel"):
+                raise ValueError("view 参数无效")
             range_name = (params.get("range") or ["1h"])[0]
             self._send_json(
-                _admin_activity(range_name),
-                extra_headers={"Cache-Control": "no-cache, no-store"},
+                _admin_activity(range_name, include_save_stats=view != "panel"),
+                extra_headers=headers,
             )
         except _McpError as exc:
-            self._send_json({"error": exc.message}, status=self._admin_error_status(exc))
+            self._send_json({"error": exc.message}, status=self._admin_error_status(exc), extra_headers=headers)
         except ValueError as exc:
-            self._send_json({"error": str(exc)}, status=400)
-        except Exception as exc:
-            self._send_json({"error": "server error", "detail": str(exc)}, status=500)
+            self._send_json({"error": str(exc)}, status=400, extra_headers=headers)
+        except Exception:
+            logger.exception("Failed to serve admin activity")
+            self._send_json({"error": "server error"}, status=500, extra_headers=headers)
 
     def _handle_admin_update_user(self, path):
         try:

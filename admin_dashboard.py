@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 import sqlite3
 import urllib.parse
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -365,6 +366,29 @@ def _collect_duel(path, window: dict) -> dict:
         return result
     finally:
         conn.close()
+
+
+def _duel_lifetime(path) -> dict | None:
+    with closing(_read_only_connect(path)) as conn:
+        conn.execute("BEGIN")
+        # A rooms schema rebuild can remove its triggers. Suppress stale totals
+        # until the operator reruns the installer. No DDL on the read path.
+        installed = conn.execute("""
+            SELECT COUNT(*) FROM sqlite_master WHERE
+                (type = 'table' AND name IN ('admin_duel_records', 'admin_duel_counts'))
+                OR (type = 'trigger' AND tbl_name = 'rooms'
+                    AND name IN ('admin_duel_room_insert', 'admin_duel_room_update'))
+                OR (type = 'trigger' AND tbl_name = 'admin_duel_records'
+                    AND name IN ('admin_duel_count_add', 'admin_duel_count_remove', 'admin_duel_count_move'))
+        """).fetchone()[0]
+        if installed != 7:
+            return None
+        counts = dict(conn.execute("SELECT state, rooms FROM admin_duel_counts"))
+        if counts.keys() != {"finished", "archived", "playing"}:
+            return None
+        if any(type(n) is not int or n < 0 for n in counts.values()):
+            return None
+        return {"total": sum(counts.values()), **counts}
 
 
 def _collect_chips(conn, result: dict, start: str, end: str) -> None:
@@ -780,6 +804,11 @@ def build_activity_dashboard(
     except Exception:
         logger.exception("Failed to collect Duel admin dashboard metrics")
         response["duel"] = _empty_duel("双弈与筹码数据暂时不可用")
+    try:
+        response["duel"]["lifetime"] = _duel_lifetime(duel_db_path)
+    except sqlite3.Error:
+        logger.exception("Failed to collect Duel lifetime counts")
+        response["duel"]["lifetime"] = None
     try:
         response["turtle"] = _collect_turtle(turtle_db_path, window)
     except Exception:

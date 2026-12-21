@@ -3,12 +3,14 @@ import re
 import sqlite3
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
 
 import admin_dashboard
 import server
+from scripts.init_duel_lifetime import initialize
 
 
 class AdminDashboardFixtureTests(unittest.TestCase):
@@ -61,6 +63,8 @@ class AdminDashboardFixtureTests(unittest.TestCase):
                     npc_persona_id TEXT,
                     join_status TEXT NOT NULL
                 );
+                CREATE TABLE achievement_matches (room_id TEXT PRIMARY KEY, terminal_reason TEXT);
+                CREATE TABLE notifications (reference_id TEXT, category TEXT, event_type TEXT, summary TEXT);
                 CREATE TABLE chip_wallets (
                     id INTEGER PRIMARY KEY,
                     subject_type TEXT NOT NULL,
@@ -72,7 +76,7 @@ class AdminDashboardFixtureTests(unittest.TestCase):
                     id INTEGER PRIMARY KEY,
                     wallet_id INTEGER NOT NULL,
                     transaction_type TEXT NOT NULL,
-                    created_at TEXT NOT NULL
+                    created_at TEXT NOT NULL, reference_type TEXT, reference_id TEXT
                 );
                 CREATE TABLE chip_settlement_batches (
                     idempotency_key TEXT PRIMARY KEY,
@@ -142,7 +146,7 @@ class AdminDashboardFixtureTests(unittest.TestCase):
                 [(1, "human", "h1", -5, 1), (2, "ai", "b2", 50, 0)],
             )
             conn.executemany(
-                "INSERT INTO chip_ledger VALUES (?,?,?,?)",
+                "INSERT INTO chip_ledger (id, wallet_id, transaction_type, created_at) VALUES (?,?,?,?)",
                 [
                     (1, 1, "daily_check_in", "2026-09-01T08:00:00+00:00"),
                     (2, 1, "daily_check_in", "2026-09-01T09:00:00+00:00"),
@@ -269,6 +273,116 @@ class AdminDashboardFixtureTests(unittest.TestCase):
             range_key,
             now=self.NOW,
         )
+
+    def test_lifetime_backfill_evidence_order_and_retention(self):
+        with sqlite3.connect(self.duel_db) as conn:
+            conn.executemany("INSERT INTO achievement_matches VALUES (?,?)", [
+                ("PENDING1", "normal"), ("ACTIVE01", "normal"), ("MATCH", "resignation"),
+                ("STALE", "stale_archive"), ("NSKWX001", "normal"),
+            ])
+            conn.executemany("INSERT INTO notifications VALUES (?,?,?,?)", [
+                ("MATCH", "game", "finished", "测试房间已结束"),
+                ("STALE", "game", "resigned", "测试认输"),
+                ("ARCHIVE", "game", "finished", "测试房间已结束"),
+                ("ARCHIVE", "game", "finished", "测试对局已结束"),
+                ("GAME", "game", "finished", "测试对局已结束"),
+                ("QUIT", "game", "left", "对方弃权离开了测试对局"),
+                ("RESIGN", "game", "resigned", "测试认输"),
+                ("LEFT", "game", "left", "对方离开了测试房间"),
+                ("OTHER", "exchange", "finished", "测试对局已结束"),
+                ("REJECT", "game", "invitation_rejected", "测试房间已结束"),
+                ("EXPIRED", "game", "invitation_expired", "测试房间已结束"),
+                ("UNKNOWN", "game", "finished", "其他通知"),
+                ("D29MJ001", "game", "resigned", "测试认输"),
+            ])
+            for room in ("ARCHIVE", "BATCH", "PENDING1"):
+                conn.execute("INSERT INTO chip_settlement_batches VALUES (?, 'duel_room', ?, '')", (room, room))
+            for room, kind, transaction in [
+                ("BATCH", "duel_room", "duel_win"), ("LEDGER", "duel_room", "duel_loss"),
+                ("OTHER", "exchange", "duel_win"), ("OTHER", "duel_room", "daily_check_in"),
+            ]:
+                conn.execute("""INSERT INTO chip_ledger
+                    (wallet_id, reference_type, reference_id, transaction_type, created_at)
+                    VALUES (1, ?, ?, ?, '')""", (kind, room, transaction))
+        expected = {"ACTIVE01": "playing", "OLDPLAY1": "playing", "FINISH01": "finished",
+                    "MATCH": "finished", "STALE": "archived", "ARCHIVE": "archived",
+                    "GAME": "finished", "QUIT": "finished", "RESIGN": "finished",
+                    "BATCH": "finished", "LEDGER": "finished"}
+        for _ in range(2):
+            self.assertEqual(initialize(self.duel_db), {"finished": 7, "archived": 2, "playing": 2})
+            with sqlite3.connect(self.duel_db) as conn:
+                self.assertEqual(dict(conn.execute("SELECT room_id, state FROM admin_duel_records")), expected)
+        # The stored terminal state survives cleanup and even loss of the
+        # original evidence. A stronger, newly available match corrects a fallback.
+        with sqlite3.connect(self.duel_db) as conn:
+            conn.execute("DELETE FROM rooms WHERE room_id = 'FINISH01'")
+            conn.execute("DELETE FROM notifications")
+            conn.execute("INSERT INTO achievement_matches VALUES ('LEDGER', 'stale_archive')")
+        self.assertEqual(initialize(self.duel_db), {"finished": 6, "archived": 3, "playing": 2})
+
+    def test_lifetime_install_racing_writers_and_repeated_transitions(self):
+        with ThreadPoolExecutor(max_workers=2) as pool, sqlite3.connect(self.duel_db) as conn:
+            # The install must see this commit or its trigger must see the change.
+            conn.execute("UPDATE rooms SET status='finished' WHERE room_id='ACTIVE01'")
+            installs = [pool.submit(initialize, self.duel_db) for _ in range(2)]
+            conn.commit()
+            for future in installs:
+                self.assertEqual(future.result(), {"finished": 2, "playing": 1, "archived": 0})
+
+            def insert_room(room, status, rev):
+                conn.execute("""INSERT INTO rooms VALUES (?, 'ka_wu_xing', ?, ?, 0, NULL, '', '', '')""",
+                             (room, rev, status))
+
+            insert_room("D29MJ001", "playing", 5)
+            insert_room("NSKWX001", "waiting", 0)
+            insert_room("NORMAL", "playing", 0)
+            insert_room("UNSTARTED", "waiting", 4)
+            insert_room("ATINSERT", "playing", 1)
+            conn.execute("UPDATE rooms SET revision=1, status='playing' WHERE room_id='NSKWX001'")
+            conn.commit()
+            self.assertEqual(admin_dashboard._duel_lifetime(self.duel_db)["total"], 4)
+            conn.execute("UPDATE rooms SET revision=1 WHERE room_id='NORMAL'")
+            self.assertEqual(admin_dashboard._duel_lifetime(self.duel_db)["total"], 4)
+            conn.rollback()
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM admin_duel_records WHERE room_id='NORMAL'").fetchone()[0], 0)
+            # Last state goes to exactly one bucket, even with repeated writers.
+            def finish():
+                with sqlite3.connect(self.duel_db) as writer:
+                    writer.execute("UPDATE rooms SET status='finished' WHERE room_id='NORMAL'")
+            writers = [pool.submit(finish) for _ in range(2)]
+            for future in writers:
+                future.result()
+            conn.execute("UPDATE rooms SET status='archived' WHERE room_id IN ('NORMAL', 'UNSTARTED')")
+            conn.execute("DELETE FROM rooms WHERE room_id IN ('UNSTARTED', 'NORMAL')")
+            conn.commit()
+            self.assertEqual(initialize(self.duel_db), {"finished": 2, "playing": 2, "archived": 2})
+            self.assertEqual(conn.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+
+    def test_lifetime_read_only_range_isolation_and_atomic_install_failure(self):
+        ranges = {}
+        for key in admin_dashboard.RANGE_LABELS:
+            before = self._dashboard(key)["duel"]
+            self.assertTrue(before["ok"])
+            self.assertIsNone(before.pop("lifetime"))
+            ranges[key] = before
+        with sqlite3.connect(self.duel_db) as conn:
+            self.assertFalse(conn.execute("SELECT name FROM sqlite_master WHERE name LIKE 'admin_duel_%'").fetchall())
+            conn.execute("ALTER TABLE chip_ledger RENAME COLUMN reference_id TO broken")
+        with self.assertRaises(sqlite3.OperationalError):
+            initialize(self.duel_db)
+        with sqlite3.connect(self.duel_db) as conn:
+            self.assertFalse(conn.execute("SELECT name FROM sqlite_master WHERE name LIKE 'admin_duel_%'").fetchall())
+            conn.execute("ALTER TABLE chip_ledger RENAME COLUMN broken TO reference_id")
+        initialize(self.duel_db)
+        for key, before in ranges.items():
+            after = self._dashboard(key)["duel"]
+            self.assertEqual(after.pop("lifetime"), {"total": 3, "playing": 2, "finished": 1, "archived": 0})
+            self.assertEqual(after, before)
+        with sqlite3.connect(self.duel_db) as conn:
+            conn.execute("DROP TRIGGER admin_duel_room_update")
+        degraded = self._dashboard()["duel"]
+        self.assertTrue(degraded["ok"])
+        self.assertIsNone(degraded["lifetime"])
 
     def test_duel_active_filter_npc_and_started_room_metrics(self):
         data = self._dashboard()["duel"]

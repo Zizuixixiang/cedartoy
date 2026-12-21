@@ -27,7 +27,7 @@ const html = fs.readFileSync(path.join(__dirname, "../admin.html"), "utf8");
           {game: "gem_merchant", name: "gem_merchant", active_users: 1, human_users: 0, ai_users: 1},
           {game: "memoria", name: "Memoria 车站", active_users: 1, human_users: 0, ai_users: 1},
           {game: "aidep", name: "学习时，你有多依赖 AI？", active_users: 1, human_users: 1, ai_users: 0},
-        ]}, duel: {ok: true, range: {game_distribution: [
+        ]}, duel: {ok: true, lifetime: {total: 12345, finished: 10000, archived: 2300, playing: 45}, range: {game_distribution: [
           {game_type: "gem_merchant", rooms: 7},
           {game_type: "monopoly_plus", rooms: 3},
           {game_type: "uno", rooms: 2},
@@ -65,6 +65,13 @@ const html = fs.readFileSync(path.join(__dirname, "../admin.html"), "utf8");
         assert.equal(empty.gap, empty.gridGap, "empty status must not leave a grid row or margins");
         assert.equal(empty.pageWidth, width, "page must not overflow horizontally");
         if (tab === "dashboard") {
+          const lifetimeCards = page.locator("#duelLifetimeContent .metric-card");
+          const positions = await lifetimeCards.evaluateAll(cards => cards.map(card => {
+            if (card.scrollWidth > card.clientWidth) throw Error("累计卡片溢出");
+            return card.getBoundingClientRect().top;
+          }));
+          assert.equal(positions.length, 4);
+          assert.equal(new Set(positions).size, width <= 760 ? 2 : 1);
           const cells = await page.locator('#gameOverviewContent [role="cell"]').evaluateAll(elements =>
             elements.map(el => ({text: el.textContent, width: el.clientWidth, scroll: el.scrollWidth})));
           assert.equal(cells.length, 24);

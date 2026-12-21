@@ -5,11 +5,13 @@
 页面入口是 `/admin` 的「运营看板」页签。数据接口为：
 
 ```text
-GET /api/admin/activity?range=1h
+GET /api/admin/activity?range=1h&view=panel
 Authorization: Bearer <cedartoy_token>
 ```
 
 接口严格复用平台账号的管理员鉴权：未登录返回 401，`toy_users.is_admin != 1` 返回 403。页面本身不另建登录态或权限系统。
+
+管理页面使用 `view=panel` 跳过全站存档扫描，活跃列表中的 `save_count` 返回 `null`。不传 `view` 时保留旧接口的存档统计。管理员也可通过 `GET /api/admin/activity?view=duel_lifetime` 单独读取双弈累计数据，未初始化时返回 503。
 
 主统计区间仅允许以下五档，顺序也是管理页展示顺序：
 
@@ -31,7 +33,7 @@ Authorization: Bearer <cedartoy_token>
 - `vendor/duel/data/duel.db`：双弈房间、参与者、system NPC、筹码结算、签到、互动请求、借款、成就和当前钱包聚合；
 - `turtle-soup/backend/turtle_soup.db`：海龟汤房间、presence、game logs 和 player 类型聚合。
 
-页面依次设置“全站游戏活跃”“双弈”和“海龟汤”三个一级模块。新增总览使用通用事件，不混用下方两模块的历史口径。顶部范围选择统一控制整张看板：全站总览的活跃账号，以及双弈模块内的活跃、开房、开始、完成、参与者、NPC、筹码与互动，以及海龟汤模块内的活跃、开房、完成、参与者、状态和时长，全部使用同一个所选 `range`。API 为兼容现有调用仍把两模块的活跃聚合放在各自的 `realtime` 字段中，但该字段不再代表固定 10 分钟：
+页面依次设置“全站游戏活跃”“双弈”和“海龟汤”三个一级模块。新增总览使用通用事件，不混用下方两模块的历史口径。顶部范围选择统一控制各模块的时段指标：全站总览的活跃账号，以及双弈模块内的活跃、开房、开始、完成、参与者、NPC、筹码与互动，以及海龟汤模块内的活跃、开房、完成、参与者、状态和时长，全部使用同一个所选 `range`。API 为兼容现有调用仍把两模块的活跃聚合放在各自的 `realtime` 字段中，但该字段不再代表固定 10 分钟：
 
 `chips.wallets_current` 是无时间字段的当前快照，仅为 API 兼容保留，不在运营看板渲染；页面因此不会把不受范围控制的破产徽章或负余额钱包混入所选区间。
 
@@ -41,6 +43,45 @@ Authorization: Bearer <cedartoy_token>
 - 双弈“邀请联机房”（`invite_rooms`）按 `room_invites` 存在并 JOIN `rooms`、房间 `created_at` 落在所选 `[start,end)` 内计数；“已开局”（`started_invite_rooms`）仅统计其中符合上述“开始过”口径的房间。
 - 筹码结算按 `chip_settlement_batches.reference_id` 去重到房间，stake 读取 `rooms.stake`，不累加 ledger 正负流水。
 - 海龟汤完成按 `finished_at` 落入范围，`winner_id` 非空记为答出；参与者由范围内 presence、日志、创建者和胜者证据合并。
+
+### 双弈累计记录
+
+双弈顶部的累计区独立于上述时段，沿用同一个管理员接口和刷新机制。`duel.lifetime` 仅返回 `total/finished/archived/playing` 四个整数，三种房间状态互斥，`total = finished + archived + playing`。切换时段时读取最新累计。统计表或记账触发器未就绪时返回 `null`，仅累计区提示暂不可用。
+
+普通房和邀请房均按房间号去重。现存房以 `rooms` 为准：`playing` 且 `revision > 0` 计进行中，`finished` 含认输、弃权终局，`archived` 含未开局的超时房。等待、待确认、仅建房及演示房（桌面演示批次和卡五星演示房）排除。演示房号复用双弈种子清单，房间已清理时也能识别。
+
+已清理房仅回填可核实记录，依次采用以下证据。现存但未达门槛的房间也会屏蔽历史证据。
+
+1. `achievement_matches` 中的 `stale_archive` 记归档，其他终局记已结束。
+2. `notifications` 只使用 `category='game'` 的 `reference_id`。结束通知中“房间已结束”记归档，“对局已结束”记已结束。认输、弃权离开对局也可补证。同房通知中归档优先。跳过普通离开、拒绝和过期。
+3. `chip_settlement_batches` 以及 `chip_ledger` 的胜负结算只补已结束，两者均须 `reference_type='duel_room'`。
+
+平台脚本在双弈库中维护 `admin_duel_records`（房间号、状态、证据优先级，无外键）和 `admin_duel_counts`（每种状态一行）。房间插入或统计状态变化时，同事务更新记录及汇总；清理原房后保留累计记录。看板只读安装状态和三行汇总。
+
+#### 首次上线、升级与回退
+
+1. 在仓库根核实双弈服务的 `DUEL_DB_PATH`（未设置时用该服务默认值）与主服务配置指向同一文件。显式设置该环境变量为核实后的绝对路径。先用 SQLite backup API 或 CLI 的 `.backup` 保留一致性快照，在其独立副本上连跑两次初始化：
+
+   ```bash
+   : "${DUEL_DB_PATH:?请先设置已核实的双弈库绝对路径}"
+   rehearsal=$(mktemp -d)
+   sqlite3 -readonly "$DUEL_DB_PATH" ".backup '$rehearsal/backup.db'"
+   cp "$rehearsal/backup.db" "$rehearsal/check.db"
+   python3 -m scripts.init_duel_lifetime --db "$rehearsal/check.db"
+   python3 -m scripts.init_duel_lifetime --db "$rehearsal/check.db"
+   sqlite3 -readonly "$rehearsal/check.db" 'PRAGMA integrity_check; PRAGMA foreign_key_check;'
+   ```
+
+2. 两次输出应一致，完整性检查应为 `ok`，外键检查应无输出。将干净快照保存在受限备份位置。正式上线时在低峰执行 `python3 -m scripts.init_duel_lifetime --db "$DUEL_DB_PATH"`。脚本只打开已有库，`BEGIN IMMEDIATE` 将触发器安装、回填和计数校准作一次提交。并发房间写入在事务前或后生效；超时或出错可重跑。未来双弈升级若重建 `rooms`，升级期间暂停房间写入，重跑脚本后再恢复流量。
+3. 发布管理页和主服务代码，执行 `supervisorctl -c /etc/supervisor/supervisord.conf restart cedartoy`。双弈进程可直接使用已提交的触发器。在管理员看板切换时段核对累计与区间数据。
+4. 回退展示时恢复上一版管理页及主服务代码并重启主服务，后台可继续累计。如需停用记账，在核实后的双弈库执行以下事务。保留统计表，管理页会显示累计暂不可用。重新启用时重跑安装脚本；停用期间已清理且无证据的房间无法补回。
+
+   ```sql
+   BEGIN IMMEDIATE;
+   DROP TRIGGER IF EXISTS admin_duel_room_insert;
+   DROP TRIGGER IF EXISTS admin_duel_room_update;
+   COMMIT;
+   ```
 
 ## 全站游戏活跃
 

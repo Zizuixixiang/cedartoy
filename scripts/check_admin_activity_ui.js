@@ -24,7 +24,7 @@ const dom = new JSDOM(html, {
           {game: "eco", name: "瓶中生态<script>bad()</script>", active_users: 3, human_users: 1, ai_users: 2, operations: 6, save_count: 12},
           {game: "duel", name: "双弈", active_users: 0, human_users: 0, ai_users: 0, operations: 0, save_count: null},
         ]},
-        duel: {ok: true, range: {invite_rooms: 7, started_invite_rooms: 3}}, turtle: {ok: true},
+        duel: {ok: true, lifetime: {total: 127, finished: 100, archived: 21, playing: 6}, range: {invite_rooms: 7, started_invite_rooms: 3}}, turtle: {ok: true},
       })};
     };
   },
@@ -43,9 +43,21 @@ const dom = new JSDOM(html, {
     assert.equal(card.querySelector(".metric-detail").textContent, `已开局 ${started}`);
     assert.equal(card.previousElementSibling.querySelector(".metric-label").textContent, "完成房");
   }
+  const lifetime = document.querySelector("#duelLifetimeContent");
+  function assertLifetime(values) {
+    assert.deepEqual(Array.from(lifetime.querySelectorAll(".metric-value"), el => el.textContent), values);
+  }
+  assertLifetime(["127", "100", "21", "6"]);
+  assert.deepEqual(Array.from(lifetime.querySelectorAll(".metric-label"), el => el.textContent),
+    ["累计记录（含归档）", "已结束", "已归档", "进行中"]);
+  assert.match(lifetime.textContent, /未开局的超时房/);
   assertInviteMetric(7, 3);
   window.renderDuel({ok: true, range: {invite_rooms: 0, started_invite_rooms: 0}}, "1h");
   assertInviteMetric(0, 0);
+  assertLifetime([]);
+  assert.match(lifetime.textContent, /累计统计暂时不可用/);
+  window.renderDuel({ok: false, lifetime: {total: 0, finished: 0, archived: 0, playing: 0}}, "1h");
+  assertLifetime(["0", "0", "0", "0"]);
   for (const [id, setStatus] of [["statusText", window.setStatus], ["dashboardStatus", window.setDashboardStatus]]) {
     const status = document.getElementById(id);
     setStatus("");
@@ -80,8 +92,9 @@ const dom = new JSDOM(html, {
     select.value = range;
     select.dispatchEvent(new window.Event("change"));
     await settle();
-    assert.ok(requests.includes(`/api/admin/activity?range=${range}`));
+    assert.ok(requests.includes(`/api/admin/activity?range=${range}&view=panel`));
     assertInviteMetric(7, 3);
+    assertLifetime(["127", "100", "21", "6"]);
     for (const id of ["gameOverviewRangeLabel", "duelActivityRangeLabel", "turtleActivityRangeLabel"]) {
       assert.ok(document.getElementById(id).textContent.startsWith(range));
     }

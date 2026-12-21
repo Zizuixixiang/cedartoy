@@ -911,6 +911,12 @@
         <div class="section-head">
           <h2 id="duelTitle">双弈</h2>
         </div>
+        <div class="dashboard-subsection" aria-labelledby="duelLifetimeTitle">
+          <div class="subsection-head">
+            <h3 id="duelLifetimeTitle">双弈 · 累计统计</h3>
+          </div>
+          <div id="duelLifetimeContent"><div class="dashboard-empty">切换到运营看板后加载</div></div>
+        </div>
         <div class="dashboard-subsection" aria-labelledby="duelActivityTitle">
           <div class="subsection-head">
             <h3 id="duelActivityTitle">双弈 · 所选范围活跃</h3>
@@ -1685,6 +1691,14 @@
     }
 
     function renderDuel(data, rangeLabel) {
+      const lifetime = data?.lifetime;
+      $("duelLifetimeContent").innerHTML = lifetime ? `
+        <div class="metric-grid">
+          ${metricCard("累计记录（含归档）", number(lifetime.total), "含可核实的已清理房间")}
+          ${metricCard("已结束", number(lifetime.finished), "含认输、弃权终局")}
+          ${metricCard("已归档", number(lifetime.archived), "含未开局的超时房")}
+          ${metricCard("进行中", number(lifetime.playing))}
+        </div>` : '<div class="module-error">累计统计暂时不可用</div>';
       const activity = data?.realtime || {};
       $("duelActivityRangeLabel").textContent = rangeLabel;
       $("duelActivityMetrics").innerHTML = [
@@ -1856,7 +1870,7 @@
       if (!silent) setDashboardStatus("看板加载中...");
       const requestedRange = $("dashboardRange").value;
       try {
-        const data = await request(`/api/admin/activity?range=${encodeURIComponent(requestedRange)}`);
+        const data = await request(`/api/admin/activity?range=${encodeURIComponent(requestedRange)}&view=panel`);
         dashboardData = data;
         dashboardLastLoadedAt = Date.now();
         renderDashboard(data);
