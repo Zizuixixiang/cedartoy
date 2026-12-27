@@ -12,7 +12,7 @@ import zipfile
 from .base import ROOT_DIR, VendorCmdError
 
 SOURCE = ROOT_DIR / "vendor/wake/cw_bootstrap.py"
-DIGEST = "472e3e9b98ed54bdc16ef1e957a8e74a288abe98587fe4618d0a01f9b7160703"
+DIGEST = "489d6340bc63aea44a5d893b701b05f81ffb7c726865f83c71d7f4018207a470"
 _lock = threading.Lock()
 _cache = None
 

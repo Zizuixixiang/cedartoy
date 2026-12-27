@@ -144,6 +144,33 @@ class WakeTests(unittest.TestCase):
             self.assertGreaterEqual(int(rows[key]["统计值"]), 1)
         self.assertEqual(self.http(view.FEEDBACK, who=14)[1]["items"][0]["comment"], "私密留言")
 
+    def test_missed_project_hint_survives_resume_without_starting_project(self):
+        self.play("new")
+        self.play("opening")
+        clock = json.loads((self.data_dir / "clock.json").read_text())
+        for wake_slot in clock["wake_table"][1:]:
+            if wake_slot["day"] == 28:
+                break
+            self.assertNotIn("tools · 1 updated", self.play("end"))
+        self.assertNotIn("action=plan", self.play("tools"))
+        receipt = self.play("end", {"request_id": "hint-day"})
+        self.assertIn("tools · 1 updated", receipt)
+        saved = self.data()
+        self.assertFalse(saved["state"]["social"].get("project", {}).get("status"))
+        self.assertIn("tools · 1 updated", self.play("resume"))
+        self.assertEqual(self.play("end", {"request_id": "hint-day"}), receipt)
+        self.assertEqual(self.data(), saved)
+        panel = self.play("tools")
+        self.assertIn("🆕 check_calendar", panel)
+        self.assertIn("action=plan", panel)
+        again = self.play("tools")
+        self.assertNotIn("🆕 check_calendar", again)
+        self.assertIn("action=plan", again)
+        preview = self.play("check_calendar", {"action": "plan", "memory_id": clock["pacing"]["project_source"]})
+        self.assertIn("confirm=yes", preview)
+        self.assertFalse(self.data()["state"]["social"].get("project", {}).get("status"))
+        self.assertNotIn("tools · 1 updated", self.play("end"))
+
     def test_mcp_identity_locking_retry_and_rollback(self):
         self.assertIn("wake·", self.rpc("list_games", {})["content"][0]["text"])
         guide = self.rpc("get_guide", {"game": "wake"})["content"][0]["text"]
