@@ -20,6 +20,8 @@ try:
     case.setUp()
     case.main_games()
     case.soup_players()
+    with sqlite3.connect(case.accounts) as db:
+        db.execute("UPDATE toy_users SET created_at='2026-01-01 00:00:00' WHERE id=21")
     with sqlite3.connect(case.sessions) as db:
         db.executemany("INSERT INTO game_activity_events VALUES(?,?,'21','human','play')",
             [(from_bj("2026-"+d+" 12:00:00"),game) for game,dates in (
@@ -29,6 +31,23 @@ try:
     preview = sys.argv[1]=='preview'
     if preview:
         case.prepare_preview()
+        case.add_preview_machines()
+        from scripts import annual_soup
+        backup=case.root/'early.db'
+        with sqlite3.connect(case.accounts) as db:
+            db.execute("UPDATE players SET created_at='2026-01-01 00:00:00' WHERE id=5")
+            db.commit()
+            with sqlite3.connect(backup) as src:
+                db.backup(src)
+                src.execute("CREATE TABLE rooms(id PRIMARY KEY,created_by,created_at)")
+                src.execute("CREATE TABLE game_logs(room_id,player_id,type,content,created_at)")
+                src.executemany("INSERT INTO game_logs VALUES('a',5,'ask','',?)",
+                                [(f'2026-01-{d:02} 14:00:00',) for d in (1,3,5,7,9,11)])
+                src.executemany("INSERT INTO rooms VALUES(?,5,?)",
+                                [(d,f'2026-02-{d:02} 14:00:00') for d in (2,4,6,8)])
+                src.execute("INSERT INTO game_logs SELECT id,5,'system','游戏开始',created_at FROM rooms")
+        annual_soup.extract(case.accounts,[backup],case.key,annual_soup.DEFAULT)
+        case.build_preview(refresh=True,expand_bindings=True)
     else:
         case.publish()
     p=case.mcp(30,'report')['partners'][0]['pair']
@@ -121,7 +140,8 @@ async function check(){
     await page.waitForSelector('.avatar');
     if(preview){
       assert.equal(await page.locator('#year').isVisible(),false);
-      assert.equal(await page.locator('#partner option').count(),1);
+      const partnerNames=await page.locator('#partner option').allTextContents();
+      assert.equal(new Set(partnerNames).size,5);
       assert.match(await page.innerText('#preview'),/预览.*12.30 23:59.*互动不带入正式版/);
       assert(!((await page.innerText('body')).includes('年末')));
     }else{
@@ -135,8 +155,8 @@ async function check(){
     assert.equal(await page.locator('#prev,#next,details,summary').count(),0);
     assert.equal(await page.innerText('.ranks .hint'),preview?'当前在册注册顺序':'年末在册注册顺序');
     assert.equal(await page.locator('#page>p').first().textContent(),preview?
-      '从 9 月 27 日起，活跃了 14 天。':'从 9 月 27 日起，活跃了 15 天。');
-    assert.match(await page.innerText('#page'),/\d+ 月 \d+ 日 至 \d+ 月 \d+ 日，最长连续活跃 4 天/);
+      '这一年记录到 24 个活跃日。':'这一年记录到 16 个活跃日。');
+    assert.match(await page.innerText('#page'),/最长连续活跃 4 天（\d+ 月 \d+ 日至\d+ 月 \d+ 日）/);
     await shot('intro');
     if(width===360){
       const enlarged=await page.addStyleTag({content:'#steps button { font-size:26px }'});
@@ -223,7 +243,7 @@ async function check(){
       await jump('足迹');
     }
     await page.waitForSelector('.game');
-    assert.doesNotMatch(await page.innerText('#page'),/排序|同天数|自然日|时段不含|\d+:\d+:\d+/);
+    assert.doesNotMatch(await page.innerText('#page'),/榜外足迹|排序|同天数|自然日|时段不含|\d+:\d+:\d+/);
     await jump('初遇');
     if(width===360){
       const cdp=await ctx.newCDPSession(page);
@@ -233,23 +253,30 @@ async function check(){
     }else await page.keyboard.press('ArrowRight');
     await page.waitForSelector('.game');
     assert.equal(await page.locator('.game').count(),3);
-    assert.match(await page.innerText('#page'),/9 月 27 日起 · 按游玩天数/);
+    assert.equal(await page.getByText('按游玩天数',{exact:true}).count(),1);
+    assert.deepEqual(await monthButtons.allTextContents(),preview?
+      ['1月','2月','9月','10月','11月','12月']:['1月','9月','10月','11月','12月']);
     assert.equal(await activeMonth.textContent(),'10月');
     assert.match(await monthText.innerText(),/10 月活跃 7 天.*最常玩 花园与猫咪 · 4 天/s);
-    const expected=['3 个月都有足迹',preview?'12 月玩了 3 天':'12 月玩了 4 天','12 月玩了 '+(preview?2:3)+' 天'];
+    const expected=preview?['2 个月都有足迹','3 个月都有足迹','12 月玩了 3 天']:
+      ['3 个月都有足迹','12 月玩了 4 天','12 月玩了 3 天'];
     assert.deepEqual(await page.locator('.game small').allTextContents(),expected);
     assert.match(await page.innerText('.answer'),/9 月 27 日清晨 5 点多，你在玩AI钓鱼/);
     const painted=await page.evaluate(()=>window.printed);
     if(preview) {
       assert.match(painted.join(''),/年报预览.*2026-12-30 23:59.*互动不带入正式版/);
       assert(!painted.join('').includes('年末'));
+      assert.match(await page.locator('.game').first().innerText(),/海龟汤.*10 天/s);
+      assert(painted.includes('海龟汤') && painted.includes('10 天') && painted.join('').includes('汤底打捞员'));
     }
+    assert(!painted.join('').includes('日榜自'));
+    assert(painted.includes(preview?'24 天':'16 天'));
     assert(expected.every(line=>painted.includes(line)));
     assert.equal(painted.filter(line=>line.includes('清晨')).length,1);
     assert(!painted.join('').includes('10 月活跃'));
     assert(!painted.join('').includes('星光和软糖'));
     await shot('games');
-    await monthButtons.nth(2).press('Space');
+    await monthButtons.filter({hasText:/^11月$/}).press('Space');
     assert.match(await monthText.innerText(),/11 月活跃 1 天.*最常玩 双弈 · 1 天/s);
     await jump('高光');
     assert.equal(await page.locator('.highlight').count(),3);
@@ -260,6 +287,12 @@ async function check(){
       assert(painted.join('').includes(item),item);
     }
     assert.match(highlights,/五子棋|国际象棋/);
+    const emphasized=await page.locator('.highlight strong').allTextContents();
+    for(const stat of ['1 种',preview?'2 局':'3 局',preview?'1 局':'2 局','7 局','133 次']) assert(emphasized.includes(stat),stat);
+    assert(await page.locator('.highlight strong').evaluateAll(ns=>ns.every(n=>{
+      const a=getComputedStyle(n),b=getComputedStyle(n.parentElement);
+      return a.fontSize===b.fontSize && a.color!==b.color && Number(a.fontWeight)>Number(b.fontWeight);
+    })));
     await shot('highlights');
     if(width===1280){
       await page.keyboard.press('ArrowLeft');
@@ -270,8 +303,9 @@ async function check(){
     await page.waitForSelector('.title');
     if(width===360){
       await page.waitForSelector('#favorite');
-      assert.equal(await page.locator('#partner').isVisible(),!preview);
-      assert.equal(await page.locator('#solo').isVisible(),preview);
+      assert(await page.locator('#partner').isVisible());
+      assert(!await page.locator('#solo').isVisible());
+      assert.doesNotMatch(await page.innerText('#page'),/最常玩 ·/);
       await shot('favorite');
       await click('#favorite');
       await page.waitForSelector('#choices button');
@@ -324,6 +358,53 @@ async function check(){
     await page.check('#include');
     assert(!(await download('both')).equals(plain));
     if(preview){
+      const select=page.locator('#partner');
+      const original=await select.inputValue();
+      await page.check('#include');
+      await select.selectOption({index:1});
+      await page.waitForSelector('#text');
+      assert(!await page.isChecked('#include'));
+      assert.equal(await page.inputValue('#text'),'');
+      await page.fill('#text','只给第二位的草稿');
+      await jump('默契');
+      await page.waitForSelector('#favorite');
+      assert.equal(await select.evaluate(s=>s.selectedIndex),1);
+      assert.doesNotMatch(await page.innerText('#page'),/选到一起了/);
+      await jump('寄语');
+      await page.waitForSelector('#text');
+      assert.equal(await page.inputValue('#text'),'只给第二位的草稿');
+      // An unlocked response arrives after switching to another machine.
+      let release, started;
+      const hold=new Promise(resolve=>{release=resolve;});
+      const waiting=new Promise(resolve=>{started=resolve;});
+      await page.route('**/api/annual',async route=>{
+        const response=await route.fetch();
+        started();
+        await hold;
+        await route.fulfill({response});
+      },{times:1});
+      await select.selectOption(original);
+      await waiting;
+      await select.selectOption({index:2});
+      await page.waitForSelector('#text');
+      const done=page.waitForResponse(r=>r.url().endsWith('/api/annual') && r.request().postDataJSON().pair===original);
+      release();
+      await (await done).finished();
+      for(const i of [2,3,4]){
+        if(i!==2) await select.selectOption({index:i});
+        await page.waitForSelector('#text');
+        assert.equal(await page.inputValue('#text'),'');
+        assert.equal(await page.locator('.letter').count(),0);
+        assert(!await page.locator('#include').isVisible());
+      }
+      await shot('other');
+      assert.deepEqual(await download('other-default'),plain);
+      await select.selectOption({index:1});
+      await page.waitForSelector('#text');
+      assert.equal(await page.inputValue('#text'),'只给第二位的草稿');
+      await select.selectOption(original);
+      await page.waitForSelector('.letter.peer');
+      assert(!await page.isChecked('#include'));
       if(width===1280){
         await page.check('#include');
         await click('#export');
@@ -336,7 +417,7 @@ async function check(){
         await ready;
         await page.clock.fastForward(86432000);
         await page.waitForSelector('.avatar');
-        assert.equal(await page.locator('.metric').textContent(),'到年末，已相识96天');
+        assert.equal(await page.locator('.metric').textContent(),'到年末，已相识365天');
         assert.equal(await page.locator('#poster[open],#picture[src],.letter').count(),0);
         assert.equal(await page.locator('#preview').isVisible(),false);
       }else{

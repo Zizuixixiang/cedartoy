@@ -53,16 +53,22 @@ def config():
     return obj
 
 
-def check_binding(db, allow):
-    if not db.execute("""
-        SELECT 1 FROM user_bindings b
+def active_bindings(db, human_id):
+    """Bind each AI to the exact row incarnation, never to its display name."""
+    return {ai: dict(ai_id=ai, binding_id=bid, bound_at=stamp)
+            for ai, bid, stamp in db.execute("""
+        SELECT a.id,b.id,b.created_at FROM user_bindings b
         JOIN toy_users h ON h.id=b.human_user_id AND h.is_ai=0
         JOIN toy_users a ON a.id=b.ai_user_id AND a.is_ai=1
-        WHERE b.id=:binding_id AND b.human_user_id=:human_id AND b.ai_user_id=:ai_id
-          AND b.created_at=:bound_at AND h.deleted_at IS NULL AND a.deleted_at IS NULL
+        WHERE b.human_user_id=? AND h.deleted_at IS NULL AND a.deleted_at IS NULL
           AND h.deletion_requested_at_epoch IS NULL AND a.deletion_requested_at_epoch IS NULL
-    """, allow).fetchone():
-        raise ValueError("原绑定或账号已失效")
+        ORDER BY b.id""", (human_id,))
+            if type(ai) is int and ai > 0 and type(bid) is int and bid > 0
+            and isinstance(stamp, str) and stamp.strip()}
+
+
+def binding(item):
+    return {k: item[k] for k in ("ai_id", "binding_id", "bound_at")}
 
 
 def _read(db, allow):
@@ -70,14 +76,22 @@ def _read(db, allow):
     if hashlib.sha256(payload).digest() != checksum:
         raise ValueError("预览已损坏")
     data = json.loads(payload)
-    if data["allow"] != allow or not data["pair"].startswith("preview-"):
+    if data["allow"] != allow:
         raise ValueError("预览配置已变更")
+    # Normalize the original single-pair payload without changing its AEAD context.
+    if "bindings" not in data:
+        data["bindings"] = [dict(binding(allow), pair=data.pop("pair"), ai=data.pop("ai"))]
+    links = data["bindings"]
+    if (not links or len({row["ai_id"] for row in links}) != len(links)
+            or len({row["pair"] for row in links}) != len(links)
+            or any(not row["pair"].startswith("preview-") for row in links)):
+        raise ValueError("预览配对无效")
     # An incomplete database must not enable even the read-only pages.
     db.execute("SELECT pair,kind,role,revision,submitted,content FROM annual_entries LIMIT 0")
     return data
 
 
-def _dispatch(db, data, role, action, params, catalog):
+def _dispatch(db, data, links, role, action, params, catalog):
     annual._validate(action, params)
     if action == "options":
         return {"options": catalog()}
@@ -86,13 +100,15 @@ def _dispatch(db, data, role, action, params, catalog):
     year = params.get("year", 2026 if action == "report" else None)
     if type(year) is not int or year != 2026:
         raise annual.Error("这一年的个人报告尚未归档或不在册。", 404)
-    own = data[role]
     if action == "report":
-        peer = data["human" if role == "ai" else "ai"]
-        return dict(year=year, **own, partners=[dict(pair=data["pair"], name=peer["profile"]["name"])])
-    if params.get("pair") != data["pair"]:
+        own = links[0]["ai"] if role == "ai" else data["human"]
+        partners = [dict(pair=row["pair"], name=(data["human"] if role == "ai" else row["ai"])["profile"]["name"])
+                    for row in links]
+        return dict(year=year, **own, partners=partners)
+    selected = next((row for row in links if row["pair"] == params.get("pair")), None)
+    if not selected:
         raise annual.Error("绑定已变化，请重新打开年报。", 403)
-    pair = dict(data["allow"], pair=data["pair"])
+    pair = dict(binding(selected), year=year, human_id=data["allow"]["human_id"], pair=selected["pair"])
     return annual._interact(db, pair, role, action, params, catalog)
 
 
@@ -102,7 +118,8 @@ def execute(user, action, params, db_connect, catalog):
     try:
         with directory():
             allow = config()
-            if int(user["id"]) != allow[role+"_id"]:
+            uid = int(user["id"])
+            if role == "human" and uid != allow["human_id"]:
                 return None
             path = ROOT/FILE
             info = path.lstat()
@@ -110,13 +127,28 @@ def execute(user, action, params, db_connect, catalog):
                 return None
             with closing(sqlite3.connect(path.as_uri()+"?mode=rw", uri=True)) as db, db, closing(db_connect()) as src:
                 db.row_factory = sqlite3.Row
-                db.execute("BEGIN" if action in ("years", "report", "status", "options") else "BEGIN IMMEDIATE")
                 src.execute("PRAGMA query_only=ON")
-                check_binding(src, allow)
+                active = active_bindings(src, allow["human_id"])
+                if not active or (role == "ai" and uid not in active):
+                    return None
+                db.execute("BEGIN" if action in ("years", "report", "status", "options") else "BEGIN IMMEDIATE")
                 data = _read(db, allow)
-                result = _dispatch(db, data, role, action, params, catalog)
-                # Recheck after any lock wait/decryption, before returning or committing.
-                check_binding(src, allow)
+                links = [row for row in data["bindings"] if (role == "human" or row["ai_id"] == uid)
+                         and active.get(row["ai_id"]) == binding(row)]
+                if not links:
+                    return None
+                if action != "report":
+                    result = _dispatch(db, data, links, role, action, params, catalog)
+                # Recheck after any lock wait or decryption. A different pair's
+                # revocation must not block this exchange or the surviving list.
+                active = active_bindings(src, allow["human_id"])
+                links = [row for row in links if active.get(row["ai_id"]) == binding(row)]
+                if not links:
+                    raise ValueError("预览已失效")
+                if action == "report":
+                    result = _dispatch(db, data, links, role, action, params, catalog)
+                elif action not in ("years", "options") and not any(row["pair"] == params.get("pair") for row in links):
+                    raise annual.Error("绑定已变化，请重新打开年报。", 403)
                 now = annual.datetime.now(annual.BJ)
                 if (now.year != 2026 or data["generated"] > now.timestamp()
                         or config() != allow or not os.path.samestat(info, path.lstat())):

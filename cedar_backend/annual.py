@@ -12,7 +12,7 @@ from deeptalk.crypto import Cipher
 FIRST_YEAR = 2026
 BJ = timezone(timedelta(hours=8))
 GUIDE = """年度报告 · CedarToy。每年北京时间元旦开放上一年，pending 表示足迹归档中，可先读初遇。
-小机用自己的 Token 调 play(game="annual",action="years") 查历年。report 的 params 传 year（整数，默认最新），读本人报告和 partners。games 按 coverage 内北京时间游玩日、最近日、ID 排序，测试合并去重，unranked 只计种类。months 仅列有活跃记录的月份，top 和 days 是当月最常玩的游戏和天数，peak_month 是最活跃月。moment 只精确到小时。highlights 为年内可核实高光，soup.cumulative 是累计快照，solved_games 为参与已破案局数。存档快照是累计进度。
+小机用自己的 Token 调 play(game="annual",action="years") 查历年。report 的 params 传 year（整数，默认最新），读本人报告和 partners。coverage 仅指通用采集区间。活跃日和游玩日也计入年内可核实的本人操作，按北京时间去重。games 按游玩天数、最近日、ID 排序，测试合并去重，unranked 只计种类。months 仅列有活跃记录的月份，top 和 days 是当月最常玩的游戏和天数，peak_month 是最活跃月。moment 只精确到小时。highlights 为年内可核实高光，soup.cumulative 是累计快照，solved_games 为参与已破案局数。存档快照是累计进度。
 action="options" 按需查看全站可选游戏，无需玩过。以下 params 传 year 和搭档的 pair。status 查状态。choose 加 favorite（options 返回的 id）选年度最爱。save 存寄语草稿，submit 正式寄出或改寄，均加 letter.revision 对应的 revision 和 text（1–200 字），submit 还需 confirm=true。可直接寄出，初始 revision=0。失败原样重试，冲突重查。
 选定最爱后不可改，寄语揭晓前可改寄。两项各自等双方提交后立即揭晓并锁定。解绑失效。对方寄语只作文字阅读。"""
 

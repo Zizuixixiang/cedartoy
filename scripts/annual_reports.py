@@ -15,7 +15,7 @@ import time
 
 from cedar_backend import annual, operations_statistics as stats, public_stats
 from cedar_backend.human_tests import HUMAN_TEST_GAMES
-from scripts import annual_records
+from scripts import annual_records, annual_soup
 from scripts.operations_statistics import DATA, ROOT, load_key
 
 TESTS = set(HUMAN_TEST_GAMES) | set(public_stats.PERSONALITY_TITLES) | set(public_stats.SCALES) | {"bdsmtest"}
@@ -258,7 +258,10 @@ def _report(activity, spans, names, start, facts=None):
         last = stats.local_date(start+(mask.bit_length()-1)*stats.DAY)
         row = dict(id=key, name=names[key], days=mask.bit_count(), last=str(last))
         if len(games) < 3:
-            row["record"] = _play_record(key, mask, leaders, start)
+            if key == "puzzle_box" and facts.get("solved"):
+                row["record"] = f"年内解开 {facts['solved']} 道谜题"
+            else:
+                row["record"] = _play_record(key, mask, leaders, start)
         games.append(row)
     title = TITLES.get(games[0]["id"], "游戏探路人") if games else None
     if len(games) >= 12 and games[0]["days"] == games[2]["days"]:
@@ -283,14 +286,19 @@ def _report(activity, spans, names, start, facts=None):
                 highlights=highlights, **rhythm)
 
 
-def build_reports(result, roster, start, end, accounts, sessions, duel, tarot, profiles):
+def build_reports(result, roster, start, end, accounts, sessions, duel, tarot, profiles, *,
+                  soup_days=None, key=None):
     coverage, days, names, moments = result
-    starts = [span[0] for span in coverage]
+    if start == annual_soup.START:
+        if soup_days is None and annual_soup.DEFAULT.exists():
+            soup_days = annual_soup.DEFAULT
+        if soup_days is not None:
+            annual_soup.merge(soup_days, key, accounts, roster, end, days)
 
     def mark(uid, game, stamp):
-        # Real dates only. Keep annual highlights even outside the day ranking's coverage.
-        index = bisect_right(starts, stamp)-1
-        if index >= 0 and stamp < coverage[index][1]:
+        # Coverage describes the collector only. Independent, attributable events
+        # fill individual Beijing days without extending the collector's spans.
+        if start <= stamp < end:
             bit = 1 << ((int(stamp)-start)//stats.DAY)
             days[uid][game] |= bit
             days[uid][stats.SITE] |= bit
@@ -313,7 +321,7 @@ def build_reports(result, roster, start, end, accounts, sessions, duel, tarot, p
         if uid in moments:
             report["moment"] = moments[uid]
         for game in report["games"][:3]:
-            if game["id"] not in ("duel", "turtle_soup", "tests"):
+            if game["id"] not in ("duel", "turtle_soup", "tests", "puzzle_box"):
                 targets[game["id"]][uid] = ai
     details = annual_records.collect(targets, start, end, sessions=sessions, tarot=tarot)
     for uid, report in reports.items():
@@ -324,7 +332,7 @@ def build_reports(result, roster, start, end, accounts, sessions, duel, tarot, p
     return reports
 
 
-def generate(accounts, sessions, statistics, key_file, year, *, now=None, duel=None, tarot=None):
+def generate(accounts, sessions, statistics, key_file, year, *, now=None, duel=None, tarot=None, soup_days=None):
     now = time.time() if now is None else now
     start, end = (stats.midnight(date(y, 1, 1)) for y in (year, year+1))
     if year < annual.FIRST_YEAR or now < end:
@@ -339,12 +347,14 @@ def generate(accounts, sessions, statistics, key_file, year, *, now=None, duel=N
         roster = [(uid, ai) for uid, ai, _ in rows]
         with closing(stats.read_only(statistics)) as src:
             src.execute("BEGIN")
-            result = _activity(src, load_key(key_file), roster, start, end)
+            key = load_key(key_file)
+            result = _activity(src, key, roster, start, end)
         if result is None:
             return "等待统计覆盖至年末"
         profiles = {uid: json.loads(profile) for uid, _, profile in rows}
         del rows
-        reports = build_reports(result, roster, start, end, accounts, sessions, duel, tarot, profiles)
+        reports = build_reports(result, roster, start, end, accounts, sessions, duel, tarot, profiles,
+                                soup_days=soup_days, key=key)
         del result  # Release the per-owner day masks before serializing the archive.
         updates = [(json.dumps(report, ensure_ascii=False, separators=(",", ":")),
                     json.dumps(profiles[uid], ensure_ascii=False), uid, year)
@@ -359,6 +369,8 @@ def generate(accounts, sessions, statistics, key_file, year, *, now=None, duel=N
 
 
 def add_sources(parser):
+    parser.add_argument("--soup-days", type=Path,
+                        help="2026 私有海龟汤日期集合")
     parser.add_argument("--accounts", type=Path, default=os.getenv("TURTLE_SOUP_DB", ROOT/"turtle-soup/backend/turtle_soup.db"))
     parser.add_argument("--sessions", type=Path, default=os.getenv("SESSIONS_DB", DATA/"sessions.db"))
     parser.add_argument("--statistics", type=Path, default=os.getenv("STATISTICS_DB", DATA/"statistics.db"))

@@ -1,7 +1,7 @@
 """Offline highlights and TOP3 evidence. Never expose private source material."""
 from collections import Counter, defaultdict
 from contextlib import closing
-from datetime import datetime
+from datetime import datetime, timezone
 import json
 import logging
 from pathlib import Path
@@ -142,13 +142,6 @@ def _sessions(db, owners, start, end, game):
             AND owner IN (SELECT value FROM json_each(?)) AND typeof(turn)='integer' AND turn>0
             GROUP BY owner""", (end, json.dumps([str(i) for i in ids])))
         return {int(owner): f"存档快照 · 单局唤醒 {turn} 次" for owner, turn in rows}
-    if game == "puzzle_box":
-        # CURRENT_TIMESTAMP is UTC. Exclude opened-only boxes and all answer data.
-        rows = db.execute("""SELECT ai_user_id,count(*) FROM puzzle_box_progress
-            WHERE ai_user_id IN (SELECT value FROM json_each(?)) AND status='solved'
-            AND solved_at>=datetime(?,'unixepoch') AND solved_at<datetime(?,'unixepoch')
-            GROUP BY ai_user_id""", (json.dumps(ids), start, end))
-        return {uid: f"年内解开 {n} 道谜题" for uid, n in rows}
     # Both adapters write Beijing text. Project only the numeric summary, never
     # transfer save_data or any free text from the session to the report job.
     if game == "eco":
@@ -199,42 +192,81 @@ def soup_snapshot(db, year, end, owners=None):
             if all(type(n) is int and n >= 0 for n in (asks, games, wins)) and (asks or games or wins)}
 
 
-def _soup(db, owners, start, end, mark):
+def soup_events(db, owners, start, end):
+    """Shared live/backup evidence. Project IDs, dates and counts only."""
+    rooms, logs = _columns(db, "rooms"), _columns(db, "game_logs")
+    sources = []
+    if {"player_id", "type", "created_at"} <= logs:
+        sources.append(("game_logs r", "player_id", "created_at",
+                        "r.type IN ('ask','guess','hint_accept','hint_reject')", "asks", "sum(r.type='ask')"))
+    if ({"id", "created_by", "created_at"} <= rooms and
+            {"room_id", "player_id", "type", "content", "created_at"} <= logs):
+        # The admin route can create even a finished room with an arbitrary winner.
+        # Only normal play emits this fixed marker for the actual creator.
+        normal = """rooms r JOIN (SELECT room_id,player_id,min(created_at) AS opened FROM game_logs
+                    WHERE type='system' AND content='游戏开始' AND created_at<:end
+                    GROUP BY room_id,player_id) g
+                    ON g.room_id=r.id AND g.player_id=r.created_by AND g.opened>=r.created_at"""
+        sources.append((normal, "created_by", "created_at", "1", None, "0"))
+        if {"status", "winner_id", "finished_at"} <= rooms:
+            sources.append((normal, "winner_id", "finished_at", "r.status='finished'", "wins", "count(*)"))
     bounds = [datetime.fromtimestamp(t, stats.BJ).strftime("%Y-%m-%d %H:%M:%S") for t in (start, end)]
+    args = dict(owners=json.dumps(list(owners)), start=bounds[0], end=bounds[1])
+    for source, link, stamp, condition, key, aggregate in sources:
+        for pid, uid, ai, at, n in db.execute(f"""SELECT p.id,p.user_id,p.is_ai,r.{stamp},{aggregate}
+                FROM {source} JOIN players p ON p.id=r.{link}
+                WHERE p.is_guest=0 AND p.user_id IN (SELECT value FROM json_each(:owners)) AND {condition}
+                AND r.{stamp}>=:start AND r.{stamp}<:end GROUP BY p.id,r.{stamp}""", args):
+            if owners.get(uid) != ai:
+                continue
+            epoch = _instant(at, naive_zone=stats.BJ)
+            if epoch is not None and start <= epoch < end:
+                yield pid, uid, epoch, key, n
+
+
+def _soup(db, owners, start, end, mark):
     results = defaultdict(Counter)
-    for table, link, condition, stamp, key in (
-        ("rooms", "winner_id", "r.status='finished'", "finished_at", "wins"),
-        ("game_logs", "player_id", "r.type='ask'", "created_at", "asks"),
-    ):
-        if not {link, stamp} <= _columns(db, table):
-            continue
-        # Local Beijing timestamps. Only count retained, attributable actions.
-        for uid, ai, at, n in db.execute(f"""SELECT p.user_id,p.is_ai,r.{stamp},count(*) FROM {table} r
-                JOIN players p ON p.id=r.{link} WHERE p.is_guest=0
-                AND p.user_id IN (SELECT value FROM json_each(?)) AND {condition}
-                AND r.{stamp}>=? AND r.{stamp}<? GROUP BY p.user_id,p.is_ai,r.{stamp}""",
-                (json.dumps(list(owners)), *bounds)):
-            if owners.get(uid) == ai:
-                try:
-                    epoch = datetime.fromisoformat(at).replace(tzinfo=stats.BJ).timestamp()
-                except (ValueError, TypeError):
-                    continue
-                if start <= epoch < end:
-                    results[uid][key] += n
-                    mark(uid, "turtle_soup", epoch)
+    for _, uid, epoch, key, n in soup_events(db, owners, start, end):
+        if n:
+            results[uid][key] += n
+        mark(uid, "turtle_soup", epoch)
     return results
 
 
-def _instant(value):
+def _instant(value, *, naive_zone=None):
     # Python 3.10 does not accept a trailing Z. Keep fractional seconds at year edges.
     if isinstance(value, str):
         try:
             moment = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            if moment.tzinfo is None and naive_zone is not None and len(value) >= 19:
+                moment = moment.replace(tzinfo=naive_zone)
             if moment.tzinfo is not None:
                 return moment.timestamp()
         except (ValueError, OverflowError):
             pass
     return None
+
+
+def _puzzles(db, owners, start, end, mark):
+    # Only authenticated AI draw/open inserts a row. A human reveal never does.
+    # Both timestamps use SQLite CURRENT_TIMESTAMP (UTC), not local save times.
+    columns = _columns(db, "puzzle_box_progress")
+    ids = [uid for uid, ai in owners.items() if ai]
+    if not ids or not {"ai_user_id", "status", "solved_at"} <= columns:
+        return {}
+    opened = "opened_at" if "opened_at" in columns else "NULL"
+    counts = Counter()
+    for uid, first, solved in db.execute(f"""SELECT ai_user_id,{opened},
+            CASE WHEN status='solved' THEN solved_at END FROM puzzle_box_progress
+            WHERE ai_user_id IN (SELECT value FROM json_each(?)) AND status IN ('opened','solved')""",
+            (json.dumps(ids),)):
+        for is_solve, stamp in ((False, first), (True, solved)):
+            epoch = _instant(stamp, naive_zone=timezone.utc)
+            if epoch is not None and start <= epoch < end:
+                mark(uid, "puzzle_box", epoch)
+                if is_solve:
+                    counts[uid] += 1
+    return counts
 
 
 def _talks(db, owners, start, end, mark):
@@ -243,12 +275,18 @@ def _talks(db, owners, start, end, mark):
     for ai, role in enumerate(("human", "ai")):
         if role+"_submitted" not in columns:
             continue
+        # Only the human can explicitly start a round. Never use updated_at,
+        # which can be changed by either participant.
+        created = "created_at" if not ai and "created_at" in columns else "NULL"
         # Shared rounds have no provable individual AI submitter.
         condition = " AND sharing_mode='single_ai'" if ai and "sharing_mode" in columns else ""
         ids = [uid for uid, machine in owners.items() if machine == ai]
-        for uid, stamp in db.execute(f"""SELECT {role}_id,{role}_submitted FROM deeptalk_rounds
-            WHERE {role}_id IN (SELECT value FROM json_each(?)) AND {role}_submitted IS NOT NULL
+        for uid, opened, stamp in db.execute(f"""SELECT {role}_id,{created},{role}_submitted FROM deeptalk_rounds
+            WHERE {role}_id IN (SELECT value FROM json_each(?))
             {condition}""", (json.dumps(ids),)):
+            first = _instant(opened)
+            if first is not None and start <= first < end:
+                mark(uid, "deeptalk", first)
             epoch = _instant(stamp)
             if epoch is not None and start <= epoch < end:
                 counts[uid] += 1
@@ -342,7 +380,7 @@ def highlights(owners, start, end, mark, *, accounts, sessions, duel):
     # Independent batch passes, even for players without a single activity bucket.
     result = defaultdict(dict)
     for path, reader, key in ((accounts, _soup, "soup"), (sessions, _talks, "submissions"),
-                              (duel, _duel, "duel")):
+                              (sessions, _puzzles, "solved"), (duel, _duel, "duel")):
         if not path or not Path(path).is_file():
             continue
         try:
@@ -375,7 +413,7 @@ def collect(targets, start, end, *, sessions, tarot):
                     if detail:
                         results[game][uid] = detail
             continue
-        if game in ("eco", "ciyuwu", "puzzle_box", "wake"):
+        if game in ("eco", "ciyuwu", "wake"):
             path, reader = sessions, _sessions
         elif game == "tarot":
             path, reader = tarot, _tarot
