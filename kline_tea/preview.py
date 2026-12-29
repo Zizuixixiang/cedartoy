@@ -85,6 +85,10 @@ def roster(server, uid):
 def authenticate(server, token, *, ai):
     try:
         user = server._current_account(token, read_only=True)
+    except _McpError as exc:
+        if exc.code == -32001:
+            raise _McpError(-32001, "请重新登录") from None
+        raise denied() from None
     except (OSError, sqlite3.Error):
         raise denied() from None
     if bool(user["is_ai"]) != ai or roster(server, user["id"])["role"] != ("ai" if ai else "human"):

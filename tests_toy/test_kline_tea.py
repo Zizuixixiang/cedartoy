@@ -554,6 +554,8 @@ class Integration(unittest.TestCase):
             self.assertNotIn(tea.GAME, self.rpc("list_games", who=uid))
             for op in ("get_guide","player_profiles","game_start","stats","feedback","my_feedback"):
                 self.rpc(op, who=uid, ok=False)
+        self.web("/api/profiles?token=fixture", code=400)
+        self.rpc("game_start", {"mode":"agent_solo", "username":"FixtureMachine"}, ok=False)
         self.assertIn(tea.GAME, self.rpc("list_games", path=True))
         self.assertNotIn("feedback_reply", self.rpc("get_guide")["guide"])
         self.assertEqual(self.http(stats.ACCESS)[1], dict(allowed=True, stats=True, feedback=True, handle=False))
@@ -598,7 +600,21 @@ class Integration(unittest.TestCase):
         for name in ("KLINE_TEA_AUTHOR_USER_IDS","KLINE_TEA_FEEDBACK_AUTHOR_USER_IDS","KLINE_TEA_RUNTIME"):
             with patch.dict(os.environ, {name:"11"}):
                 self.assertFalse(tea.enabled())
+        # A second binding must neither appear in the human roster nor confer access.
+        with server._db_connect() as db:
+            db.execute("UPDATE toy_users SET is_admin=1 WHERE id=11")
+            db.execute("INSERT INTO user_bindings(human_user_id,ai_user_id) VALUES(12,13)")
+        self.assertEqual(self.web("/api/profiles")["profiles"], [])
+        self.rpc("get_guide", ok=False)
+        with server._db_connect() as db:
+            db.execute("UPDATE toy_users SET deletion_requested_at_epoch=1,scheduled_delete_at_epoch=2 WHERE id=11")
+        self.assertEqual(self.http(stats.ACCESS)[0], 403)
         self.config.chmod(0o644)
+        self.assertFalse(tea.enabled())
+        self.config.chmod(0o600)
+        self.assertTrue(tea.enabled())
+        backup = self.config.rename(self.config.with_suffix(".off"))
+        self.config.symlink_to(backup)
         self.assertFalse(tea.enabled())
         self.config.unlink()
         for path in (card, tea.PAGE, stats.ACCESS, stats.CSV, stats.FEEDBACK):

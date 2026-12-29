@@ -13,7 +13,7 @@ KLINE_TEA_FEEDBACK_AUTHOR_USER_IDS=
 
 仅授权运维在另一次明确启用时执行。主站和双弈网关须使用同一补丁。主站运行用户为 root。不要把包、仓库、运行目录或本地配置映射为静态文件。保持现有 HTTPS、Host、Origin 和 Bearer 转发，/kline-tea/ 下禁缓存、禁覆写 401 响应体。首次导航返回无游戏内容的 401 登录引导，浏览器以现有登录态 POST 获取页面。禁止日志记录口令、请求体、返回体或路径凭据。
 
-1. 在干净的 `e47f1d2` 上核验并应用完整补丁。已有三页签适配的工作区不用再套补丁。只用已断网构建的 review 包。以下命令从已打补丁的仓库根运行，使用专用无登录用户和全新的只读运行副本。原包保留 root 私有权限，不给服务账号读仓库或整个构建目录的权限。
+1. 在干净的 `e47f1d2` 上核验并应用完整补丁。已有三页签适配的工作区不用再套补丁。只用已断网构建的 review 包。以下命令用 Bash 从已打补丁的仓库根运行，使用专用无登录用户和全新的只读运行副本。原包保留 root 私有权限，不给服务账号读仓库或整个构建目录的权限。
 
 ```sh
 set -eu
@@ -44,6 +44,10 @@ chmod -R u=rwX,g=rX,o= "$dst"
 install -m 0644 deploy/systemd/cedartoy-kline-preview.service /etc/systemd/system/
 systemctl daemon-reload
 systemctl start cedartoy-kline-preview
+for attempt in {1..30}; do
+    test -S /var/lib/cedartoy-kline-preview/game.sock && break
+    sleep 1
+done
 systemctl is-active cedartoy-kline-preview
 test -S /var/lib/cedartoy-kline-preview/game.sock
 ```

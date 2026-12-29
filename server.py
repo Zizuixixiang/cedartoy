@@ -3755,6 +3755,8 @@ def _can_view_game_stats(game, authenticated_id):
     """Only call with the ID established by platform authentication for this request."""
     if game not in _STATS_AUTHOR_LISTS or type(authenticated_id) is not int or authenticated_id <= 0:
         return False
+    if game == kline_tea.GAME and not kline_tea.enabled():
+        return False
     if game == kline_tea.GAME and kline_tea.preview.selected():
         try:
             kline_tea.preview.roster(sys.modules[__name__], authenticated_id)
@@ -8270,8 +8272,11 @@ a{{color:#c9afff}}
             logger.error("tarot homepage integration unavailable: %s", exc)
             self._send_html_file(TOY_INDEX_PATH)
             return
-        if kline_tea.enabled() and not kline_tea.preview.selected():
-            source = source.replace("/* isolated review card */", json.dumps(kline_tea.card(), ensure_ascii=False) + ",")
+        if kline_tea.enabled():
+            if kline_tea.preview.selected():
+                source = source.replace("/* private preview */ false", "true")
+            else:
+                source = source.replace("/* isolated review card */", json.dumps(kline_tea.card(), ensure_ascii=False) + ",")
         source = _prefill_puzzle_box_homepage_metric(source)
         try:
             body = TAROT_WEB.homepage_index(source)

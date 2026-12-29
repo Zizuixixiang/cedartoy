@@ -10248,8 +10248,7 @@
     });
     window.addEventListener("storage", event => {
       if (event.key === TOKEN_KEY || event.key === null) {
-        clearPrivateCard();
-        void loadMe();
+        if (privatePreview) { clearPrivateCard(); void loadMe(); }
         if ($("bankPicker").hasAttribute("data-travel")) closeBankPicker();
         if ($("travelCards").open) $("travelCards").close();
         resetFavorites();
@@ -10332,6 +10331,7 @@
       if (gameStatsRoutes[currentGame().id]) void refreshGameStatsAccess();
     }
 
+    const privatePreview = /* private preview */ false;
     let privateCard = null, privateIdentity = "", privateRequest;
     function clearPrivateCard() {
       privateRequest?.abort();
@@ -10353,13 +10353,13 @@
     }
 
     async function refreshPrivateCard() {
+      if (!privatePreview) return;
       const identity = candleIdentity();
       if (identity !== privateIdentity) clearPrivateCard();
       if (!identity || !me?.user?.is_admin || me.user.is_ai || me.pending_deletion || me.user.deletion) {
         clearPrivateCard();
         return;
       }
-      if (!privateCard && games.some(game => game.id === "kline_tea")) return; // Offline review fixture.
       privateRequest?.abort();
       const request = privateRequest = new AbortController();
       privateIdentity = identity;
@@ -10382,9 +10382,11 @@
         if (!request.signal.aborted && identity === candleIdentity()) clearPrivateCard();
       }
     }
-    window.addEventListener("pagehide", clearPrivateCard);
-    window.addEventListener("pageshow", event => { if (event.persisted) loadMe(); });
-    setInterval(() => { if (!document.hidden && privateCard) refreshPrivateCard(); }, 30000);
+    if (privatePreview) {
+      window.addEventListener("pagehide", clearPrivateCard);
+      window.addEventListener("pageshow", event => { if (event.persisted) loadMe(); });
+      setInterval(() => { if (!document.hidden && privateCard) refreshPrivateCard(); }, 30000);
+    }
 
     function renderAuth() {
       void refreshPrivateCard();

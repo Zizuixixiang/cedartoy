@@ -59,11 +59,18 @@ window.addEventListener('storage',()=>{if(who!==token())stop('登录已变化，
 window.addEventListener('pagehide',()=>stop('请重新进入。'));
 async function recheck() {
   if (stopped || !page || document.hidden) return;
-  try { await post({path:'/api/profiles'}); }
+  try {
+    const response=await fetch('/kline-tea/card',{method:'POST',credentials:'omit',redirect:'error',
+      headers:{Authorization:'Bearer '+who,'Content-Type':'application/json'},body:'{}',
+      signal:AbortSignal.timeout(10000)});
+    if (!response.ok || who!==token()) stop('登录或权限已变化，请重新进入。');
+  }
   catch { stop('无法确认当前权限，请重新进入。'); }
 }
-document.addEventListener('visibilitychange',recheck);
-setInterval(recheck,30000);
+if (/* preview */ false) {
+  document.addEventListener('visibilitychange',recheck);
+  setInterval(recheck,30000);
+}
 window.addEventListener('pageshow',e=>{if(e.persisted)location.reload();});
 post({path:'/'}).then(({value})=>{
   if (!value.page) return stop(value.error||'茶话会暂时不可用。');

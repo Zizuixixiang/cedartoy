@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 import socket
 import sqlite3
 import uuid
@@ -105,15 +106,18 @@ def call(server, account, request):
     require_enabled()
     who = identity(server, account)
     # Only game parameters cross the UDS. Reject accidental embedded login fields too.
+    blocked_fields = {"authorization", "password", "token", "access_token", "bearer_token",
+                      "path_token", "player_id", "family_id", "user_id"}
+    if preview.selected():
+        blocked_fields.update({"username", "identity", "actor", "family", "human_user_id",
+                               "ai_user_id", "is_admin", "is_ai", "cookie", "credentials"})
     stack = [request]
     if isinstance(request.get("path"), str):
-        from urllib.parse import parse_qs, urlsplit
         stack.append(parse_qs(urlsplit(request["path"]).query, keep_blank_values=True))
     while stack:
         item = stack.pop()
         if isinstance(item, dict):
-            if any(k.lower() in {"authorization", "password", "token", "access_token", "bearer_token",
-                                 "path_token", "player_id", "family_id", "user_id"} for k in item):
+            if any(k.lower() in blocked_fields for k in item):
                 raise _McpError(-32602, "请勿传入平台身份或凭据")
             stack.extend(item.values())
         elif isinstance(item, list):
@@ -176,6 +180,8 @@ def serve(handler, server):
                   "frame-src 'self'; connect-src 'self'; img-src data: blob:; "
                   "frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
         html = (ROOT / filename).read_text(encoding="utf-8")
+        if filename == "shell.html" and private:
+            html = html.replace("/* preview */ false", "true")
         if filename == "stats.html":
             html = html.replace('<script defer src="/kline-tea/author-stats/app.js"></script>', '')
             html = html.replace("</body>", "<script>" + (ROOT / "stats.js").read_text() + "</script></body>")
