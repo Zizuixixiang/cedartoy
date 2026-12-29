@@ -408,7 +408,7 @@ async function load(year,retainedDrafts) {
   clearAll('正在翻开这一年…');
   const g=generation;
   try {
-    const {years,pending}=await api('years');
+    const {years,pending,as_of}=await api('years');
     if(g!==generation) return;
     if(!years.length&&pending) {
       try {
@@ -430,7 +430,8 @@ async function load(year,retainedDrafts) {
       return;
     }
     if(!years.length) {
-      $('page').textContent='你加入后的第一份年报，会在下个元旦送到。';
+      $('page').textContent=as_of?'1 月 1 日结算后，就能看到你的 2026 年报啦！'
+        :'你加入后的第一份年报，会在下个元旦送到。';
       return;
     }
     const requested=Date.now();

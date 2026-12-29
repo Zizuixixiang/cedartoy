@@ -98,7 +98,8 @@ async function check(){
     page.on('pageerror',e=>errors.push(e.message));
     await page.addInitScript(token=>{if(!localStorage.cedartoy_token)localStorage.cedartoy_token=token;},tokens[21]);
     const user={id:21,username:'小熊',is_ai:false};
-    let annualOpen=early||undefined,unread=early,settled=false;
+    let annualOpen=early||undefined,unread=early;
+    let annualYears={years:[2026],pending:null,as_of:cutoff};
     await page.route('**/*',async route=>{
       const u=new URL(route.request().url());
       if(u.origin!==origin) return route.abort();
@@ -106,8 +107,9 @@ async function check(){
         annualRequests++;
         if(early){
           const {action}=route.request().postDataJSON();
-          if(action==='years') return route.fulfill({json:{years:[2026]}});
-          if(action==='report'&&!settled){
+          if(action==='years') return route.fulfill({json:annualYears});
+          if(action==='report'&&annualYears.pending) return route.fulfill({status:404,json:{error:'尚未在册'}});
+          if(action==='report'&&annualYears.as_of){
             const response=await route.fetch(),data=await response.json();
             data.profile.days_here=364;
             return route.fulfill({response,json:{...data,as_of:cutoff}});
@@ -311,15 +313,34 @@ async function check(){
         await click(mine);
         await page.waitForSelector('#mineAnnual');
       }
-      await page.clock.fastForward(86400000+30000); // Jan 1 in Beijing
-      settled=true;
-      annualOpen=undefined;
+      // Joined after the early cutoff. The batch still carries as_of during settlement.
+      annualYears={years:[],pending:null,as_of:cutoff};
+      const before=annualRequests;
       await click('#mineAnnual');
+      await page.getByText('1 月 1 日结算后，就能看到你的 2026 年报啦！',{exact:true}).waitFor();
+      assert.equal(annualRequests,before+1);
+      assert.equal(await page.locator('#year:visible,#asOf:visible,#steps:visible,#share:visible').count(),0);
+      assert(await page.locator('#page').evaluate(el=>el.getBoundingClientRect().bottom<=innerHeight));
+      await shot('early-new');
+
+      await page.clock.fastForward(86400000+30000); // Jan 1 in Beijing
+      annualOpen=undefined;
+      annualYears={years:[],pending:2026,as_of:cutoff};
+      await page.reload();
+      await page.getByText('2026 年足迹归档中，稍后自动刷新。',{exact:true}).waitFor();
+      assert.doesNotMatch(await page.innerText('#page'),/结算后|下个元旦/);
+      await shot('archiving');
+      annualYears={years:[2026],pending:null};
+      await page.clock.fastForward(30000);
       await page.waitForSelector('.avatar');
       assert.match(await page.innerText('.metric'),/到年末/);
       assert.equal(await page.locator('#preview:visible,#asOf:visible').count(),0);
       await download('settled-poster');
       assert.doesNotMatch(await page.evaluate(()=>window.printed.join('')),/预览|截至/);
+      annualYears={years:[],pending:null}; // New account in 2027.
+      await page.reload();
+      await page.getByText('你加入后的第一份年报，会在下个元旦送到。',{exact:true}).waitFor();
+      await shot('ordinary-empty');
       await page.goto(origin);
       await page.waitForSelector('#authArea .username-text');
       await click(mine);
