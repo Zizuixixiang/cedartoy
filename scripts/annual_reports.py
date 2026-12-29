@@ -32,14 +32,26 @@ TITLES = {
 }
 
 
-def _completed(src, start, end):
+def _completed(src, start, end, owners=None):
     results = defaultdict(set)
     if src.execute("SELECT 1 FROM sqlite_master WHERE name='test_results'").fetchone():
-        for player, game in src.execute("""SELECT player_id,game FROM test_results
-                WHERE completed_at>=? AND completed_at<?""", (start, end)):
+        sql = "SELECT player_id,game FROM test_results WHERE completed_at>=? AND completed_at<?"
+        args = [start, end]
+        if owners is not None:
+            slots = [str(uid)+suffix for uid in owners for suffix in ("", ":2", ":3", ":4", ":5")]
+            sql += " AND player_id IN (SELECT value FROM json_each(?))"
+            args.append(json.dumps(slots))
+        for player, game in src.execute(sql, args):
             if game in TESTS and isinstance(player, str) and re.fullmatch(r"[1-9][0-9]*(?::[2-5])?", player):
                 results[int(player.split(":")[0])].add(game)
     return results
+
+
+def _profile(uid, ai, name, kind, icon, created, rank, group, until, completed):
+    joined = datetime.fromisoformat(created).date()
+    return dict(name=name, is_ai=bool(ai), joined=str(joined), rank=rank, category_rank=group,
+                avatar=icon if kind == "emoji" and icon else ("🤖" if ai else "🙂"),
+                days_here=(until-joined).days, tests=len(completed.get(uid, ())))
 
 
 def _freeze(db, sessions, year, start, end, now):
@@ -57,10 +69,7 @@ def _freeze(db, sessions, year, start, end, now):
         AND is_ai IN (0,1)""", (cutoff, cutoff))
     profiles = []
     for uid, ai, name, kind, icon, created, rank, group in rows:
-        joined = datetime.fromisoformat(created).date()
-        profile = dict(name=name, is_ai=bool(ai), joined=str(joined), rank=rank, category_rank=group,
-                       avatar=icon if kind == "emoji" and icon else ("🤖" if ai else "🙂"),
-                       days_here=(date(year+1, 1, 1)-joined).days, tests=len(completed.get(uid, ())))
+        profile = _profile(uid, ai, name, kind, icon, created, rank, group, date(year+1, 1, 1), completed)
         profiles.append((uid, year, ai, json.dumps(profile, ensure_ascii=False)))
     with db:
         db.execute("BEGIN IMMEDIATE")
@@ -138,6 +147,27 @@ def _streak(game, mask):
             return f"最长连续 {longest} 天{visits[game]}"
 
 
+def build_reports(result, roster, start, end, accounts, sessions, duel, tarot):
+    coverage, days = result
+    names = {g["game"]: g["name"] for g in public_stats._activity_catalog(
+        index_path=ROOT / "index.html", ritual_display_name="星轨塔罗", identity_games=frozenset())}
+    spans = [[datetime.fromtimestamp(t, stats.BJ).strftime("%Y-%m-%d %H:%M:%S") for t in span] for span in coverage]
+    targets, reports = defaultdict(dict), {}
+    for uid, ai in roster:
+        report = reports[uid] = _report(days.get(uid, {}), spans, names, start)
+        for game in report["games"][:3]:
+            targets[game["id"]][uid] = ai
+    details = annual_records.collect(targets, start, end, accounts=accounts, sessions=sessions,
+                                     duel=duel, tarot=tarot)
+    for uid, report in reports.items():
+        for game in report["games"][:3]:
+            key = game["id"]
+            record = details[key].get(uid) or _streak(key, days[uid][key])
+            if record:
+                game["record"] = record
+    return reports
+
+
 def generate(accounts, sessions, statistics, key_file, year, *, now=None, duel=None, tarot=None):
     now = time.time() if now is None else now
     start, end = (stats.midnight(date(y, 1, 1)) for y in (year, year+1))
@@ -155,25 +185,9 @@ def generate(accounts, sessions, statistics, key_file, year, *, now=None, duel=N
             result = _activity(src, load_key(key_file), roster, start, end)
         if result is None:
             return "等待统计覆盖至年末"
-        coverage, days = result
-        names = {g["game"]: g["name"] for g in public_stats._activity_catalog(
-            index_path=ROOT / "index.html", ritual_display_name="星轨塔罗", identity_games=frozenset())}
-        spans = [[datetime.fromtimestamp(t, stats.BJ).strftime("%Y-%m-%d %H:%M:%S") for t in span] for span in coverage]
-        targets, reports = defaultdict(dict), {}
-        for uid, ai in roster:
-            report = reports[uid] = _report(days.get(uid, {}), spans, names, start)
-            for game in report["games"][:3]:
-                targets[game["id"]][uid] = ai
-        details = annual_records.collect(targets, start, end, accounts=accounts, sessions=sessions,
-                                         duel=duel, tarot=tarot)
-        updates = []
-        for uid, report in reports.items():
-            for game in report["games"][:3]:
-                key = game["id"]
-                record = details[key].get(uid) or _streak(key, days[uid][key])
-                if record:
-                    game["record"] = record
-            updates.append((json.dumps(report, ensure_ascii=False, separators=(",", ":")), uid, year))
+        reports = build_reports(result, roster, start, end, accounts, sessions, duel, tarot)
+        updates = [(json.dumps(report, ensure_ascii=False, separators=(",", ":")), uid, year)
+                   for uid, report in reports.items()]
         # Publish atomically. A concurrent deletion cannot resurrect any account.
         with db:
             db.execute("BEGIN IMMEDIATE")
@@ -183,15 +197,19 @@ def generate(accounts, sessions, statistics, key_file, year, *, now=None, duel=N
         return "归档完成"
 
 
-def main():
-    os.umask(0o077)
-    parser = argparse.ArgumentParser(description=__doc__)
+def add_sources(parser):
     parser.add_argument("--accounts", type=Path, default=os.getenv("TURTLE_SOUP_DB", ROOT/"turtle-soup/backend/turtle_soup.db"))
     parser.add_argument("--sessions", type=Path, default=os.getenv("SESSIONS_DB", DATA/"sessions.db"))
     parser.add_argument("--statistics", type=Path, default=os.getenv("STATISTICS_DB", DATA/"statistics.db"))
     parser.add_argument("--duel", type=Path, default=os.getenv("DUEL_DB_PATH", ROOT/"vendor/duel/data/duel.db"))
     parser.add_argument("--tarot", type=Path, default=os.getenv("TAROT_DB_PATH", DATA/"tarot_sessions.db"))
     parser.add_argument("--key-file", type=Path, default=DATA/".statistics-key")
+
+
+def main():
+    os.umask(0o077)
+    parser = argparse.ArgumentParser(description=__doc__)
+    add_sources(parser)
     parser.add_argument("--year", type=int, default=datetime.now(stats.BJ).year-1)
     print(generate(**vars(parser.parse_args())))
 

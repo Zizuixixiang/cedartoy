@@ -6,6 +6,7 @@ const os=require('node:os');
 const path=require('node:path');
 const {spawn}=require('node:child_process');
 const {chromium}=require('playwright');
+const preview=process.argv.includes('--preview');
 const root=path.resolve(__dirname,'..');
 const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'annual-browser-'));
 const dir=process.env.ANNUAL_SCREENSHOTS||tmp;
@@ -18,22 +19,33 @@ case=AnnualTests()
 try:
     case.setUp()
     case.main_games()
-    case.publish()
+    preview = sys.argv[1]=='preview'
+    if preview:
+        case.prepare_preview()
+    else:
+        case.publish()
     p=case.mcp(30,'report')['partners'][0]['pair']
     case.mcp(30,'submit',text="星光和软糖🌟回忆里的你"*18+"晚安",revision=0,confirm=True,year=2026,pair=p)
     case.mcp(30,'choose',favorite='eco',year=2026,pair=p)
-    end=from_bj('2028-01-01')
-    case.collect(end-60,end)
-    case.generate(2027,end)
-    annual.datetime.now.return_value=datetime.fromtimestamp(end,stats.BJ)
+    if not preview:
+        end=from_bj('2028-01-01')
+        case.collect(end-60,end)
+        case.generate(2027,end)
+        annual.datetime.now.return_value=datetime.fromtimestamp(end,stats.BJ)
     httpd=ThreadingHTTPServer(('127.0.0.1',0),server.CedarToyHandler)
     print(json.dumps([httpd.server_port,case.tokens]))
     threading.Thread(target=httpd.serve_forever,daemon=True).start()
-    sys.stdin.readline()
+    if sys.stdin.readline().strip() == 'rollover' and preview:
+        end=from_bj('2027-01-01')
+        case.collect(case.cutoff,end)
+        case.generate(2026,end)
+        annual.datetime.now.return_value=datetime.fromtimestamp(end,stats.BJ)
+        print('published')
+        sys.stdin.readline()
     httpd.shutdown()
 finally:
     case.doCleanups()
-`],{cwd:root,env:{...process.env,TURTLE_SOUP_DB:tmp+'/a.db',SESSIONS_DB:tmp+'/s.db',STATISTICS_DB:tmp+'/stats.db'}});
+`,preview?'preview':'formal'],{cwd:root,env:{...process.env,TURTLE_SOUP_DB:tmp+'/a.db',SESSIONS_DB:tmp+'/s.db',STATISTICS_DB:tmp+'/stats.db'}});
 let stderr='',browser;
 service.stderr.on('data',s=>stderr+=s);
 const exited=new Promise(resolve=>service.once('exit',resolve));
@@ -47,6 +59,7 @@ async function check(){
   for(const width of [360,430,1280]){
     const ctx=await browser.newContext({viewport:{width,height:width===360?740:900},hasTouch:width<500,isMobile:width<500,reducedMotion:'reduce'});
     const page=await ctx.newPage(),errors=[];
+    if(preview&&width===1280) await page.clock.install();
     page.setDefaultTimeout(6000);
     page.on('pageerror',e=>errors.push(e.message));
     await page.addInitScript(token=>{if(!localStorage.cedartoy_token)localStorage.cedartoy_token=token;},tokens[21]);
@@ -92,9 +105,17 @@ async function check(){
     await shot('mine');
     await click('#mineAnnual');
     await page.waitForSelector('.avatar');
-    assert.equal(await page.inputValue('#year'),'2027');
-    await page.selectOption('#year','2026');
-    await page.waitForSelector('.avatar');
+    if(preview){
+      assert.equal(await page.locator('#year').isVisible(),false);
+      assert.equal(await page.locator('#partner option').count(),1);
+      assert.match(await page.innerText('#preview'),/预览.*12.30 23:59.*互动不带入正式版/);
+      assert(!((await page.innerText('body')).includes('年末')));
+    }else{
+      assert.equal(await page.locator('#preview').isVisible(),false);
+      assert.equal(await page.inputValue('#year'),'2027');
+      await page.selectOption('#year','2026');
+      await page.waitForSelector('.avatar');
+    }
     await shot('intro');
     const plain=await download('plain');
     if(width===360){
@@ -105,9 +126,14 @@ async function check(){
     }else await page.keyboard.press('ArrowRight');
     await page.waitForSelector('.game');
     assert.equal(await page.locator('.game').count(),3);
-    const expected=['最长连续 4 天来花园','最长连续 4 天到访池塘','年内完赛 3 局 · 胜 2 局'];
+    const expected=preview?['最长连续 3 天来花园','最长连续 3 天到访池塘','年内完赛 2 局 · 胜 1 局']:
+      ['最长连续 4 天来花园','最长连续 4 天到访池塘','年内完赛 3 局 · 胜 2 局'];
     assert.deepEqual(await page.locator('.game small').allTextContents(),expected);
     const painted=await page.evaluate(()=>window.printed);
+    if(preview) {
+      assert.match(painted.join(''),/年报预览.*2026-12-30 23:59.*互动不带入正式版/);
+      assert(!painted.join('').includes('年末'));
+    }
     assert(expected.every(line=>painted.includes(line)));
     assert(!painted.join('').includes('星光和软糖'));
     await shot('games');
@@ -142,6 +168,33 @@ async function check(){
     assert.deepEqual(await download('default'),plain);
     await page.check('#include');
     assert(!(await download('both')).equals(plain));
+    if(preview){
+      if(width===1280){
+        await page.check('#include');
+        await click('#export');
+        await page.waitForSelector('#poster[open] img');
+        const ready=new Promise((resolve,reject)=>{
+          service.stdout.once('data',resolve);
+          service.once('exit',()=>reject(Error(stderr)));
+        });
+        service.stdin.write('rollover\n');
+        await ready;
+        await page.clock.fastForward(86432000);
+        await page.waitForSelector('.avatar');
+        assert.equal(await page.locator('.metric').textContent(),'到年末，已相识96天');
+        assert.equal(await page.locator('#poster[open],#picture[src],.letter').count(),0);
+        assert.equal(await page.locator('#preview').isVisible(),false);
+      }else{
+        await page.evaluate(t=>{localStorage.cedartoy_token=t;},tokens[16]);
+        await page.reload();
+        await page.getByText(/零点开放/).waitFor();
+        assert.equal(await page.locator('#preview,#share,.letter').evaluateAll(ns=>ns.every(n=>!n.offsetHeight)),true);
+      }
+      assert.deepEqual(errors,[]);
+      await ctx.close();
+      console.log(width+'px preview passed');
+      continue;
+    }
     await page.selectOption('#partner',{index:1});
     await page.waitForSelector('#text');
     assert.equal(await page.inputValue('#text'),'');

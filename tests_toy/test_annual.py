@@ -15,8 +15,8 @@ install_missing_optional_game_stubs()
 import account_deletion
 import game_activity
 import server
-from cedar_backend import annual, operations_statistics as stats
-from scripts import annual_reports as job, annual_records
+from cedar_backend import annual, annual_preview, operations_statistics as stats
+from scripts import annual_reports as job, annual_records, annual_preview as preview_job
 from scripts.operations_statistics import from_bj
 
 END = from_bj("2027-01-01")
@@ -36,6 +36,7 @@ class AnnualTests(unittest.TestCase):
         letter_key.write_bytes(os.urandom(32))
         letter_key.chmod(0o600)
         for p in (patch.dict(os.environ, DEEPTALK_SAVE_KEY_FILE=str(letter_key)),
+                  patch.object(annual_preview, "ROOT", root/"preview"),
                   patch.object(server, "TURTLE_DB_PATH", self.accounts),
                   patch.object(server, "SESSIONS_DB_PATH", self.sessions),
                   patch.object(server, "TOY_SECRET", "temporary-annual-tests"),
@@ -390,6 +391,216 @@ class AnnualTests(unittest.TestCase):
                     ('A','21','human','21','human','win'),('H','21','human','21','human','win');
             """)
         self.collect(END-7*86400, END-60)
+
+    def build_preview(self):
+        return preview_job.generate(self.accounts, self.sessions, self.stats, self.key,
+                                    duel=self.duel, tarot=self.tarot)
+
+    def prepare_preview(self):
+        self.cutoff = END-86400-60
+        annual.datetime.now.return_value = datetime.fromtimestamp(self.cutoff+30, stats.BJ)
+        annual_preview.ROOT.mkdir(mode=0o700)
+        self.allow_file = annual_preview.ROOT/"allow.json"
+        self.snapshot = annual_preview.ROOT/annual_preview.FILE
+        self.allow = dict(year=2026, human_id=21, ai_id=30, binding_id=1, bound_at="2026-10-01 12:00:00")
+        self.allow_file.write_text(json.dumps(self.allow))
+        with sqlite3.connect(self.accounts) as db:
+            db.execute("ALTER TABLE user_bindings ADD COLUMN created_at TEXT")
+            db.execute("UPDATE user_bindings SET created_at=?", (self.allow["bound_at"],))
+            db.execute("ALTER TABLE toy_users ADD COLUMN is_admin DEFAULT 0")
+            db.execute("UPDATE toy_users SET is_admin=1 WHERE id=16")
+            db.execute("UPDATE toy_users SET username='月亮🌙' WHERE id=40")
+        with sqlite3.connect(self.sessions) as db:
+            db.execute("INSERT INTO game_activity_events VALUES(?,'eco','30','ai','play')", (self.cutoff-1,))
+            db.execute("INSERT INTO game_activity_events VALUES(?,'leek','30','ai','play')", (self.cutoff,))
+            db.execute("INSERT INTO test_results VALUES('21:3','love',?)", (self.cutoff,))
+        self.stats = self.root/"preview-stats.db"
+        with sqlite3.connect(self.stats) as db:
+            stats.initialize(db, self.key.read_bytes())
+        self.collect(START, self.cutoff)
+        sources = [self.accounts, self.sessions, self.stats, self.duel, self.key]
+        before = [p.read_bytes() for p in sources]
+        self.build_preview()
+        self.assertEqual(before, [p.read_bytes() for p in sources])
+
+    def test_preview_pair_and_checkpoint(self):
+        self.main_games()
+        self.prepare_preview()
+        self.assertEqual(self.snapshot.stat().st_mode & 0o777, 0o600)
+        with self.assertRaises(FileExistsError):
+            self.build_preview()
+        raw = self.snapshot.read_bytes()
+        for secret in [*self.tokens.values(), "先到的小机", "空空", "toy_users", "activity_buckets"]:
+            self.assertNotIn(secret.encode(), raw)
+        self.assertNotIn(self.key.read_bytes(), raw)
+        with patch.object(job, "_activity", side_effect=AssertionError), patch.object(job, "load_key", side_effect=AssertionError):
+            self.assertEqual(self.web(21, "years")["years"], [2026])
+            h = self.web(21, "report", user_id=30, ai_id=40)
+            a = self.mcp(30, "report", path=True, user_id=21)
+            self.assertEqual(a, self.mcp(30, "report"))
+        self.assertEqual(h["preview"]["as_of"], "2026-12-30 23:59:00")
+        self.assertIn("互动不带入正式版", a["preview"]["notice"])
+        self.assertEqual(h["coverage"][-1][1], h["preview"]["as_of"])
+        self.assertEqual([h["profile"][k] for k in ("rank","category_rank","days_here","tests")], [3,2,95,1])
+        self.assertEqual([a["profile"][k] for k in ("rank","category_rank","days_here","tests")], [4,2,95,0])
+        self.assertEqual([g["id"] for g in a["games"]], ["eco"])
+        self.assertEqual([g["id"] for g in h["games"][:3]], ["garden_cat","eco","duel"])
+        self.assertEqual(h["games"][2]["record"], "年内完赛 2 局 · 胜 1 局")
+        self.assertEqual(len(h["partners"]), 1)
+        args = dict(year=2026, pair=h["partners"][0]["pair"])
+        self.assertEqual(args["pair"], a["partners"][0]["pair"])
+        self.web(30, "report", 403)
+        self.mcp(21, "report", error=True)
+        self.web(21, "report", 404, year=2025)
+        self.mcp(30, "status", error=True, year=2026, pair="forged")
+        for action in ("years","report","status","choose","save","submit"):
+            denied = self.web(16, action, 425, preview=True, user_id=21, **args)
+            self.assertIn("零点开放", denied["error"])
+            for uid in (40,9):
+                self.assertIn("零点开放", self.mcp(uid, action, error=True, preview=True, ai_id=30, **args))
+
+    def test_preview_encrypted_exchange_and_formal_cutover(self):
+        self.main_games()
+        self.prepare_preview()
+        args = dict(year=2026, pair=self.mcp(30,"report")["partners"][0]["pair"])
+        self.web(21,"save",text="预览草稿",revision=0,**args)
+        self.assertNotIn("预览草稿", str(self.mcp(30,"status",**args)))
+        self.mcp(30,"choose",favorite="eco",**args)
+        self.assertNotIn("peer_favorite", self.web(21,"status",**args)["choice"])
+        self.web(21,"submit",text="预览人类",revision=1,confirm=True,**args)
+        self.assertNotIn("预览人类", str(self.mcp(30,"status",**args)))
+        self.assertTrue(self.web(21,"choose",favorite="eco",**args)["choice"]["same"])
+        self.assertNotIn("peer_text", self.mcp(30,"status",**args)["letter"])
+        answer = self.mcp(30,"submit",text="预览小机",revision=0,confirm=True,**args)
+        self.assertEqual(answer["letter"]["peer_text"], "预览人类")
+        self.assertEqual(self.web(21,"status",**args)["letter"]["peer_text"], "预览小机")
+        self.web(21,"submit",409,text="改寄",revision=2,confirm=True,**args)
+        with sqlite3.connect(self.snapshot) as db:
+            entries = list(db.execute("SELECT content FROM annual_entries"))
+            self.assertEqual(len(entries),4)
+            self.assertTrue(all(s.startswith("dtenc:v1:") for s, in entries))
+        with sqlite3.connect(self.accounts) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM sqlite_master WHERE name LIKE 'annual_%'").fetchone()[0],0)
+        raw = self.snapshot.read_bytes()
+        for text in ("预览小机","预览人类","预览草稿"):
+            self.assertNotIn(text.encode(),raw)
+        annual.datetime.now.return_value = datetime.fromtimestamp(END, stats.BJ)
+        with patch.object(annual_preview, "config", side_effect=AssertionError):
+            self.assertEqual(self.web(21,"years"), dict(years=[],pending=2026))
+            self.mcp(30,"status",error=True,**args)
+            self.collect(self.cutoff,END)
+            self.assertEqual(self.generate(), "归档完成")
+            report = self.web(21,"report")
+            self.assertNotIn("preview",report)
+            self.assertEqual(report["profile"]["days_here"],96)
+            self.assertEqual(report["profile"]["tests"],2)
+            self.web(21,"status",403,**args)
+            fresh = dict(year=2026,pair=report["partners"][0]["pair"])
+            state = self.mcp(30,"status",**fresh)
+            self.assertEqual(state["letter"]["revision"],0)
+            self.assertFalse(state["choice"]["submitted"])
+            self.mcp(30,"choose",favorite="leek",**fresh)
+            self.web(21,"submit",text="正式寄出",revision=0,confirm=True,**fresh)
+            self.assertNotIn("正式寄出",str(self.mcp(30,"status",**fresh)))
+        self.assertEqual(self.snapshot.read_bytes(),raw)
+        with self.assertRaises(ValueError):
+            self.build_preview()
+        preview_job.clean()
+        self.assertFalse(self.snapshot.exists())
+        self.assertTrue(self.allow_file.exists())
+        self.assertEqual(self.web(21,"status",**fresh)["letter"]["text"], "正式寄出")
+
+    def test_preview_cli_empty_activity_and_mid_request_revocation(self):
+        self.main_games()
+        self.prepare_preview()
+        preview_job.clean()
+        with sqlite3.connect(self.stats) as db:
+            db.execute("DELETE FROM activity_buckets")
+        annual.datetime.now.return_value = datetime.fromtimestamp(self.cutoff-1, stats.BJ)
+        with self.assertRaises(ValueError):
+            self.build_preview()
+        self.assertFalse(self.snapshot.exists())
+        annual.datetime.now.return_value = datetime.fromtimestamp(self.cutoff+30, stats.BJ)
+        argv = ["annual_preview", "--accounts",str(self.accounts), "--sessions",str(self.sessions),
+                "--statistics",str(self.stats), "--key-file",str(self.key),
+                "--duel",str(self.duel), "--tarot",str(self.tarot)]
+        with patch("sys.argv",argv), patch("sys.stdout",new_callable=io.StringIO) as log, patch.object(os,"umask"):
+            preview_job.main()
+            self.assertIn("2026-12-30 23:59:00",log.getvalue())
+        h = self.web(21,"report")
+        self.assertEqual(h["games"],[])
+        self.assertIsNone(h["title"])
+        args = dict(year=2026, pair=h["partners"][0]["pair"])
+        self.assertFalse(self.mcp(30,"status",**args)["choice"]["available"])
+        self.web(21,"choose",409,favorite="eco",**args)
+        self.mcp(30,"submit",text="仍可寄信",revision=0,confirm=True,**args)
+        exchange = annual._exchange
+
+        def revoke(*a):
+            result = exchange(*a)
+            with sqlite3.connect(self.accounts) as db:
+                db.execute("DELETE FROM user_bindings WHERE id=1")
+            return result
+
+        with patch.object(annual, "_exchange", side_effect=revoke):
+            response = self.web(21,"submit",425,text="不应写入",revision=0,confirm=True,**args)
+            self.assertNotIn("仍可寄信",str(response))
+        with sqlite3.connect(self.snapshot) as db:
+            self.assertEqual(db.execute("SELECT role FROM annual_entries").fetchall(), [("ai",)])
+
+    def test_preview_fail_closed_and_revocation(self):
+        self.main_games()
+        self.prepare_preview()
+        args = dict(year=2026,pair=self.web(21,"report")["partners"][0]["pair"])
+        def closed():
+            self.web(21,"status",425,**args)
+            self.assertIn("零点开放",self.mcp(30,"report",error=True))
+        self.allow_file.unlink()
+        closed()
+        for value in ("{", "[]", '{"year":2026,'+json.dumps(self.allow)[1:],
+                      *[json.dumps(dict(self.allow, **change)) for change in (
+                          dict(year=2027), dict(binding_id=True), dict(ai_id="30"), dict(other=1),
+                          dict(ai_id=40,binding_id=2),dict(bound_at="changed"))]):
+            self.allow_file.write_text(value)
+            closed()
+        self.allow_file.write_text(json.dumps(self.allow))
+        self.snapshot.chmod(0o644)
+        closed()
+        self.snapshot.chmod(0o600)
+        raw = self.snapshot.read_bytes()
+        self.snapshot.write_bytes(b"broken")
+        closed()
+        self.snapshot.write_bytes(raw)
+        with sqlite3.connect(self.snapshot) as db:
+            db.execute("UPDATE snapshot SET payload=x'7B7D'")
+        closed()
+        self.snapshot.write_bytes(raw)
+        for column, value in (("is_ai",0), ("deletion_requested_at_epoch",42), ("deleted_at","2026-12-30")):
+            with sqlite3.connect(self.accounts) as db:
+                db.execute(f"UPDATE toy_users SET {column}=? WHERE id=30",(value,))
+            self.web(21,"report",425)
+            with sqlite3.connect(self.accounts) as db:
+                db.execute(f"UPDATE toy_users SET {column}=? WHERE id=30",(1 if column=="is_ai" else None,))
+        self.web(21,"status",**args)
+        with sqlite3.connect(self.accounts) as db:
+            db.execute("DELETE FROM user_bindings WHERE id=1")
+        closed()
+        with sqlite3.connect(self.accounts) as db:
+            db.execute("INSERT INTO user_bindings VALUES(1,21,30,'2026-12-30 12:00:00')")
+        closed()
+        self.allow_file.write_text(json.dumps(dict(self.allow,bound_at="2026-12-30 12:00:00")))
+        closed()
+        preview_job.clean()
+        closed()
+        self.build_preview()
+        self.web(21,"status",403,**args)
+        with sqlite3.connect(self.accounts) as db:
+            db.execute("UPDATE user_bindings SET id=7 WHERE id=1")
+        closed()
+        preview_job.clean()
+        with self.assertRaises(ValueError):
+            self.build_preview()
+        self.assertFalse(self.snapshot.exists())
 
     def test_top_three_personal_evidence(self):
         self.main_games()

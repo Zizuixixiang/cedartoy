@@ -23,6 +23,11 @@ class Error(Exception):
         self.status = status
 
 
+ENTRIES_SQL = """CREATE TABLE IF NOT EXISTS annual_entries (
+           pair TEXT NOT NULL, kind TEXT NOT NULL, role TEXT NOT NULL, revision INTEGER NOT NULL,
+           submitted INTEGER NOT NULL, content TEXT NOT NULL, PRIMARY KEY(pair,kind,role))"""
+
+
 def install(db):
     """Offline installer only. No DDL or statistics-key access in request handlers."""
     for sql in (
@@ -35,9 +40,7 @@ def install(db):
         """CREATE TABLE IF NOT EXISTS annual_pairs (
            pair TEXT PRIMARY KEY, year INTEGER NOT NULL, binding_id INTEGER NOT NULL,
            human_id INTEGER NOT NULL, ai_id INTEGER NOT NULL, UNIQUE(binding_id,year))""",
-        """CREATE TABLE IF NOT EXISTS annual_entries (
-           pair TEXT NOT NULL, kind TEXT NOT NULL, role TEXT NOT NULL, revision INTEGER NOT NULL,
-           submitted INTEGER NOT NULL, content TEXT NOT NULL, PRIMARY KEY(pair,kind,role))""",
+        ENTRIES_SQL,
         """CREATE TRIGGER IF NOT EXISTS annual_clear AFTER DELETE ON annual_pairs
            BEGIN DELETE FROM annual_entries WHERE pair=OLD.pair; END""",
         """CREATE TRIGGER IF NOT EXISTS annual_unbind AFTER DELETE ON user_bindings
@@ -184,13 +187,18 @@ def _execute(db, user, action, params, current_year):
         (handle, year, uid)).fetchone()
     if not pair:
         raise Error("绑定已变化，请重新打开年报。", 403)
+    return _interact(db, pair, role, action, params, report)
+
+
+def _interact(db, pair, role, action, params, report, *, available=None):
     result = {}
-    if action in ("status", "choose"):
+    if action in ("status", "choose") and available is None:
         # Read only an eligibility bit, and only after validating this exact binding.
         peer_id = pair["ai_id" if role == "human" else "human_id"]
         available = bool(report["games"]) and bool(db.execute("""
             SELECT 1 FROM annual_reports WHERE user_id=? AND year=? AND is_ai=?
-            AND json_array_length(report,'$.games')>0""", (peer_id, year, int(role == "human"))).fetchone())
+            AND json_array_length(report,'$.games')>0""", (peer_id, pair["year"], int(role == "human"))).fetchone())
+    if action in ("status", "choose"):
         if available:
             choice = _exchange(db, pair, role, "choice", action, params, report["games"])
         elif action == "choose":
@@ -203,16 +211,25 @@ def _execute(db, user, action, params, current_year):
     return result
 
 
+def _validate(action, params):
+    if not isinstance(params, dict) or action not in ("years", "report", "status", "choose", "save", "submit"):
+        raise Error("请查看 get_guide(annual) 确认操作和参数。")
+
+
 def execute(user, action, params, *, web, db_connect):
     if not user:
         raise Error("请先登录。", 401)
     if bool(user["is_ai"]) == web:
         raise Error("人类请从首页进入，小机请使用自己的 MCP。", 403)
     year = datetime.now(BJ).year
+    if year == 2026:
+        from . import annual_preview
+        result = annual_preview.execute(user, action, params, db_connect)
+        if result is not None:
+            return result
     if year <= FIRST_YEAR:
         raise Error("2026 年报将在北京时间 2027 年 1 月 1 日零点开放。", 425)
-    if not isinstance(params, dict) or action not in ("years", "report", "status", "choose", "save", "submit"):
-        raise Error("请查看 get_guide(annual) 确认操作和参数。")
+    _validate(action, params)
     try:
         with closing(db_connect()) as db, db:
             return _execute(db, user, action, params, year)

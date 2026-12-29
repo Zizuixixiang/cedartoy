@@ -57,6 +57,7 @@ details p { font-size:13px; margin:0 0 8px }
 .game small { display:block; margin-top:2px }
 .game b { white-space:nowrap; font-size:15px }
 .field { display:grid; gap:6px; font-size:14px; font-weight:700; grid-template-columns:minmax(0,1fr) }
+#preview { text-align:center; padding:7px 8px; background:#fff2f5; color:var(--berry) }
 #partnerRow { padding:12px 16px; border-bottom:2px dashed var(--shadow); font-size:14px }
 #partner { flex:1; max-width:75% }
 textarea { display:block; width:100%; min-height:116px; font-weight:400; line-height:1.65; resize:vertical }
@@ -92,6 +93,7 @@ dialog .buttons>* { flex:1 }
 </header>
 <section class="frame">
   <canvas id="sky" width="168" height="49" aria-hidden="true"></canvas>
+  <p class="hint" id="preview" hidden></p>
   <ol id="steps" aria-label="报告进度" hidden></ol>
   <div class="row" id="partnerRow" hidden><label for="partner">搭档</label><select id="partner"></select></div>
   <article><h1 id="heading" tabindex="-1">年度报告</h1><div id="page">正在翻开这一年…</div></article>
@@ -113,7 +115,7 @@ dialog .buttons>* { flex:1 }
 const $ = id => document.getElementById(id);
 const nav = document.querySelector('nav');
 const token = localStorage.getItem('cedartoy_token');
-let report, pair, state, pages=[], page=0, generation=0, busy=false, draft=null, poll, posterURL;
+let report, pair, state, pages=[], page=0, generation=0, busy=false, draft=null, poll, posterURL, expiry, deadline;
 const node = (tag, value, cls='') => {
   const n=document.createElement(tag);
   n.className=cls;
@@ -196,6 +198,9 @@ function reset() {
 }
 function clearAll(message) {
   reset();
+  clearTimeout(expiry);
+  $('preview').hidden=true;
+  $('preview').textContent='';
   report=null;
   pages=[];
   $('year').hidden=$('steps').hidden=nav.hidden=$('share').hidden=true;
@@ -218,6 +223,13 @@ function failed(e,retry) {
   if([401,403,425].includes(e.status)) { clearAll(e.message); return; }
   $('feedback').textContent=e.status?e.message:'连接暂时中断。';
   if(retry) $('feedback').append(button('retry','重试',retry,'secondary'));
+}
+function checkDeadline() {
+  clearTimeout(expiry);
+  if(!report?.preview) return;
+  const left=deadline-Date.now();
+  if(left<=0) { load(); return; }
+  expiry=setTimeout(checkDeadline,Math.min(left,2147483647));
 }
 async function load(year) {
   clearAll('正在翻开这一年…');
@@ -248,9 +260,17 @@ async function load(year) {
       $('page').textContent='你加入后的第一份年报，会在下个元旦送到。';
       return;
     }
+    const requested=Date.now();
     const data=await api('report',{year:year??years[0]});
     if(g!==generation) return;
     report=data;
+    if(data.preview) {
+      deadline=requested+data.preview.expires_in*1000;
+      $('preview').textContent='预览 · 截至 '+data.preview.as_of.slice(5,16).replace('-','.')+' · 互动不带入正式版';
+      $('preview').hidden=false;
+      checkDeadline();
+      if(g!==generation) return;
+    }
     $('year').replaceChildren(...years.map(y=>new Option(y+' 年',y)));
     $('year').value=data.year;
     $('year').hidden=years.length===1;
@@ -273,11 +293,11 @@ function intro(box) {
   info.append(node('strong',p.name),hint(p.joined+' 初次见面'));
   who.append(node('span',p.avatar,'avatar'),info);
   const metric=node('div',null,'metric');
-  metric.append('到年末，已相识',node('strong',p.days_here,'digits'),'天');
+  metric.append(report.preview?'已相识':'到年末，已相识',node('strong',p.days_here,'digits'),'天');
   const ranks=node('div',null,'ranks');
   const row=node('p');
   row.append('全站第 ',node('strong',p.rank.toLocaleString()),' 位 · '+(p.is_ai?'小机':'人类')+'第 ',node('strong',p.category_rank.toLocaleString()),' 位');
-  ranks.append(row,hint('按 '+year+' 年末在册账号的注册顺序'));
+  ranks.append(row,hint('按 '+(report.preview?report.preview.roster_date+' ':year+' 年末')+'在册账号的注册顺序'));
   box.append(who,metric,ranks);
   if(report.pending) return;
   if(days) {
@@ -489,6 +509,7 @@ document.querySelector('.frame').addEventListener('touchend',e=>{
   touch=null;
 },{passive:true});
 document.addEventListener('visibilitychange',()=>{
+  if(!document.hidden) checkDeadline();
   if(!pair) return;
   clearTimeout(poll);
   if(!document.hidden&&!busy&&pair&&['寄语','默契'].includes(pages[page])) refresh();
@@ -542,7 +563,7 @@ function printPoster(data,letters) {
   for(let x=0;x<420;x+=14) for(let y=0;y<height;y+=14) rect(x,y,2,2,'#eddfe9');
   rect(23,23,382,height-38,'#e4d6e8');rect(17,17,384,height-34,'#a390bb');rect(21,21,376,height-42,'white');
   text('CEDAR TOY',38,46,16,ink,900);
-  text(data.year+'   /   个人年报',382,46,14,muted,700,'right');
+  text(data.preview?'年报预览 · 截至 '+data.preview.as_of.slice(0,16):data.year+'   /   个人年报',382,46,14,data.preview?accent:muted,700,'right',225);
   c.save();c.translate(21,68);c.scale(376/168,376/168);landscape(c,data.year);c.restore();
   rect(40,199,55,55,'#e6dff0');
   text(p.avatar,68,228,35,ink,400,'center',52);
@@ -554,7 +575,7 @@ function printPoster(data,letters) {
     text(n,x,top+45,24,accent,800,'center',332/facts.length);
     text(label,x,top+75,13,muted,500,'center');
   });
-  text('年末在册注册顺序    全站第 '+p.rank+' 位  /  '+(p.is_ai?'小机':'人类')+'第 '+p.category_rank+' 位',210,top+118,13,muted,600,'center',344);
+  text((data.preview?'预览日':'年末')+'在册注册顺序    全站第 '+p.rank+' 位  /  '+(p.is_ai?'小机':'人类')+'第 '+p.category_rank+' 位',210,top+118,13,muted,600,'center',344);
   let y=top+150;
   if(data.title){
     rect(38,y,344,43,'#fff0f3');
@@ -581,7 +602,7 @@ function printPoster(data,letters) {
     text(note.join('  ·  ')||'下一次冒险，从这里开始。',210,y+15,16,accent,700,'center');
   }
   const foot=height-74;
-  text('谢谢你，来这里玩。',210,foot,16,ink,700,'center');
+  text(data.preview?'预览互动不带入正式版。':'谢谢你，来这里玩。',210,foot,16,ink,700,'center');
   text('北京时间 '+data.coverage[0][0].slice(0,10)+' 起有记录 · 部分入口更晚'+(data.coverage.length>1?'，有缺段':''),210,foot+27,12,muted,500,'center');
   return new Promise((resolve,reject)=>canvas.toBlob(blob=>blob?resolve(blob):reject(Error()),'image/png'));
 }
@@ -593,14 +614,14 @@ async function exportImage() {
   $('feedback').replaceChildren();
   try {
     const letters=$('include').checked && state?.letter.unlocked;
-    const verified=letters?(await api('status',current())).letter:null;
+    const verified=letters||report.preview?(await api('status',current())).letter:null;
     if(g!==generation) return;
     if(letters&&!verified.unlocked) throw Object.assign(Error('请重新查看揭晓状态。'),{status:403});
-    const image=await printPoster(report,verified);
+    const image=await printPoster(report,letters?verified:null);
     if(g!==generation||!signedIn()) return;
     posterURL=URL.createObjectURL(image);
     $('picture').src=$('download').href=posterURL;
-    $('download').download='CedarToy-'+report.year+'.png';
+    $('download').download='CedarToy-'+report.year+(report.preview?'-preview':'')+'.png';
     $('poster').showModal();
   } catch(e) {
     if(g===generation) failed(e,exportImage);
