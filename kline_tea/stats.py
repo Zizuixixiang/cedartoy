@@ -8,7 +8,7 @@ import sqlite3
 import time
 
 from cedar_backend import author_stats_http
-from . import GAME, PAGE as BASE, runtime
+from . import GAME, PAGE as BASE, preview, runtime
 
 PAGE = BASE + "author-stats"
 ASSETS = {PAGE: ("kline_tea/stats.html", "text/html"),
@@ -255,7 +255,7 @@ def communication(db, begin, now, mode, *, web=False):
     return totals, [table]
 
 
-def read(server, params, *, web=False):
+def read(server, params, *, web=False, authenticated_id=None):
     period, mode, bounds = filters(params)
     with report_db(server) as db:
         observed_at = now = int(time.time())
@@ -268,7 +268,10 @@ def read(server, params, *, web=False):
         data = aggregate(db, period, now, mode, start, web=web, observed_at=observed_at)
         if bounds:
             data.update(start_date=params["start_date"], end_date=params["end_date"])
-        return data
+    # A large report can outlive an invitation. Check before returning any rows or CSV.
+    if preview.selected() and not server._can_view_game_stats(GAME, authenticated_id):
+        raise preview.denied()
+    return data
 
 
 def report_db(server):
@@ -345,7 +348,7 @@ def csv_bytes(data):
 
 def _api(handler, server, user, path, body, reply):
     try:
-        data = read(server, body, web=path == STATS)
+        data = read(server, body, web=path == STATS, authenticated_id=user["id"])
         if path == STATS:
             return reply(data)
         period = data["range"]

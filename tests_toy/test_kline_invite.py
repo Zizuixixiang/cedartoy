@@ -121,6 +121,13 @@ class Invite(unittest.TestCase):
         self.assertEqual(self.original, [tea.preview.roster(server, i) for i in (11, 13)])
         with self.assertRaises(server._McpError):
             tea.preview.roster(server, 15, allow_authors=False)
+        for uid in (12, 16):
+            self.assertNotIn(tea.GAME, self.rpc("list_games", who=uid))
+            self.rpc("get_guide", who=uid, ok=False)
+            self.rpc("game_start", who=uid, ok=False)
+            self.assertEqual(self.http(tea.PAGE+"card", uid)[0], 403)
+        self.assertEqual(self.http(stats.ACCESS, 15)[0], 403)
+        self.rpc("stats", who=14, ok=False)
         for path in (tea.PAGE, stats.PAGE):
             self.assertEqual(self.http(path, 14)[0], 200)
             self.assertEqual(self.http(path, 14, method="GET")[0], 401)
@@ -198,7 +205,15 @@ class Invite(unittest.TestCase):
         item, = self.web("/api/my-feedback")["items"]
         self.assertEqual((item["status"], item["replies"][0]["body"]), ("已结单", "已收到"))
         self.assertNotIn("ref", item)
-        self.authors.unlink()
+        aggregate = stats.aggregate
+
+        def revoke_during_read(*args, **kwargs):
+            report = aggregate(*args, **kwargs)
+            self.authors.unlink()
+            return report
+
+        with patch.object(stats, "aggregate", side_effect=revoke_during_read):
+            self.assertEqual(self.http(stats.CSV, 14)[0], 403)
         self.marker.touch(mode=0o600)
         self.assertEqual(self.http(stats.FEEDBACK, 14, reply)[0], 403)
         self.rpc("feedback_close", close, who=15, ok=False)

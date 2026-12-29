@@ -97,6 +97,12 @@ class Integration(unittest.TestCase):
             db.execute("UPDATE toy_users SET is_admin=1 WHERE id IN (11,13,16)")
         self.start_worker()
 
+    def invite_authors(self):
+        with server._db_connect() as db:
+            db.execute("UPDATE toy_users SET is_admin=0 WHERE id=16")
+        self.authors.write_bytes(b"14 16\n")
+        self.authors.chmod(0o600)
+
     def start_worker(self):
         self.proc = subprocess.Popen([
             self.node, "--permission", "--allow-fs-read="+str(tea.ROOT),
@@ -646,10 +652,7 @@ class Integration(unittest.TestCase):
     @unittest.skipUnless(os.geteuid() == 0, "requires a root-owned disposable gate")
     def test_two_preview_families(self):
         self.private_preview()
-        with server._db_connect() as db:
-            db.execute("UPDATE toy_users SET is_admin=0 WHERE id=16")
-        self.authors.write_bytes(b"14 16\n")
-        self.authors.chmod(0o600)
+        self.invite_authors()
         admin = self.rpc("player_profiles")["profile"]["id"]
         author = self.rpc("player_profiles", who=16, path=True)["profile"]["id"]
         self.assertNotEqual(admin, author)

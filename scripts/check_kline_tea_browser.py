@@ -434,6 +434,15 @@ def check_private(fixture, browser, origin):
         switch(12)  # another human administrator
         card.wait_for(state="detached")
         page.wait_for_function("localStorage.cedartoy_user_id==='12'")
+        fixture.invite_authors()
+        switch(14)  # invited human, no site privileges
+        card.wait_for()
+        assert card.locator("[data-favorite]").count() == 1
+        assert not page.locator('#authArea a[href="/admin"]').count()
+        assert page.evaluate("privateCard.metric") == 0
+        fixture.authors.unlink()
+        page.evaluate("refreshPrivateCard()")
+        card.wait_for(state="detached")
         switch(11)
         card.wait_for()
         entry = card.locator(".card-open")

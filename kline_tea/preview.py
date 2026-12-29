@@ -316,7 +316,7 @@ def authenticate(server, token, *, ai):
         if exc.code == -32001:
             raise _McpError(-32001, "请重新登录") from None
         raise denied() from None
-    except (OSError, sqlite3.Error):
+    except (OSError, sqlite3.Error, TypeError, ValueError, OverflowError):
         raise denied() from None
     if bool(user["is_ai"]) != ai or roster(server, user["id"])["role"] != ("ai" if ai else "human"):
         raise denied()

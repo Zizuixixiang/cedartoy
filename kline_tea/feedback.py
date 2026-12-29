@@ -74,13 +74,19 @@ def execute(server, user, action, params):
         if action == "my_feedback":
             owner = _actor(server, user)
             with report_db(server) as db:
-                return listing(db, params, owner)
+                result = listing(db, params, owner)
+            if preview.selected() and owner != _actor(server, user):
+                raise preview.denied()
+            return result
         view, handle = grants(server, user)
         if not view:
             raise _McpError(-32003, "无意见簿权限")
         if action == "feedback":
             with report_db(server) as db:
-                return listing(db, params, manage=handle)
+                result = listing(db, params, manage=handle)
+            if preview.selected() and (view, handle) != grants(server, user):
+                raise preview.denied()
+            return result
         if not handle:
             raise _McpError(-32003, "无意见处理权限")
         fields = {"ref", "revision", "client_id"}

@@ -3843,7 +3843,7 @@ def _read_game_stats(game, account, params):
     if game == "kline_tea":
         kline_tea.require_enabled()
         try:
-            return kline_stats.read(sys.modules[__name__], params)
+            return kline_stats.read(sys.modules[__name__], params, authenticated_id=account["id"])
         except ValueError as exc:
             raise _McpError(-32602, str(exc)) from None
         except (sqlite3.Error, OSError):
