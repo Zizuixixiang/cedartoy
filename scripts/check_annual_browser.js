@@ -13,13 +13,19 @@ const dir=process.env.ANNUAL_SCREENSHOTS||tmp;
 fs.mkdirSync(dir,{recursive:true});
 const service=spawn('python3',['-Bu','-c',`
 from http.server import ThreadingHTTPServer
-import json, sys, threading
-from tests_toy.test_annual import AnnualTests, server, annual, datetime, from_bj, stats
+import json, sqlite3, sys, threading
+from tests_toy.test_annual import AnnualTests, server, annual, datetime, from_bj, stats, START, END
 case=AnnualTests()
 try:
     case.setUp()
     case.main_games()
     case.soup_players()
+    with sqlite3.connect(case.sessions) as db:
+        db.executemany("INSERT INTO game_activity_events VALUES(?,?,'21','human','play')",
+            [(from_bj("2026-"+d+" 12:00:00"),game) for game,dates in (
+              ("garden_cat",["09-30","10-01","10-02","10-07","10-08"]),
+              ("eco",["10-05","10-09","10-10"]),("duel",["11-04"])) for d in dates])
+    case.collect(START,END-7*86400)
     preview = sys.argv[1]=='preview'
     if preview:
         case.prepare_preview()
@@ -129,12 +135,71 @@ async function check(){
     assert.equal(await page.locator('#prev,#next,details,summary').count(),0);
     assert.equal(await page.innerText('.ranks .hint'),preview?'当前在册注册顺序':'年末在册注册顺序');
     assert.equal(await page.locator('#page>p').first().textContent(),preview?
-      '从 9 月 27 日起，活跃了 5 天。':'从 12 月 25 日起，活跃了 5 天。');
+      '从 9 月 27 日起，活跃了 14 天。':'从 9 月 27 日起，活跃了 15 天。');
+    assert.match(await page.innerText('#page'),/\d+ 月 \d+ 日 至 \d+ 月 \d+ 日，最长连续活跃 4 天/);
     await shot('intro');
     if(width===360){
       const enlarged=await page.addStyleTag({content:'#steps button { font-size:26px }'});
       assert(await steps.locator('button').evaluateAll(ns=>ns.every(n=>n.scrollWidth<=n.clientWidth)));
       await enlarged.evaluate(n=>n.remove());
+    }
+    // A full-year synthetic response exercises two touch rows, long labels and
+    // a month with site activity only, independently of the partial-year archive.
+    const fullYear=async route=>{
+      if(route.request().postDataJSON().action!=='report') return route.continue();
+      const response=await route.fetch(), data=await response.json();
+      const months=[4,7,6,9,3,13,7,5,8,10,13,6].map((active_days,i)=>({
+        month:i+1,active_days,...(i===1?{}:{top:i===11?'植物大战丧尸随机版':'双弈',days:active_days-1})
+      }));
+      Object.assign(data,{months,peak_month:6,active_days:months.reduce((n,m)=>n+m.active_days,0),
+        game_count:2,unranked:[],moment:null,games:[
+          {name:'双弈',days:months.slice(0,11).reduce((n,m)=>n+(m.days||0),0),record:'3 至 11 月，连续 9 个月最常玩'},
+          {name:'植物大战丧尸随机版',days:5,record:'12 月 19 日打卡'}],
+        coverage:[['2026-01-01 00:00:00',data.coverage.at(-1)[1]]]});
+      await route.fulfill({response,json:data});
+    };
+    await page.route('**/api/annual',fullYear);
+    await page.reload();
+    await page.waitForSelector('.avatar');
+    if(!preview){
+      await page.selectOption('#year','2026');
+      await page.waitForSelector('.avatar');
+    }
+    await page.unroute('**/api/annual',fullYear);
+    await jump('足迹');
+    const monthButtons=page.locator('.months button');
+    const activeMonth=page.locator('.months [aria-pressed=true]');
+    const monthText=page.locator('.month-detail');
+    assert.equal(await monthButtons.count(),12);
+    assert(await monthButtons.evaluateAll(ns=>ns.every(n=>n.offsetHeight>=44&&n.offsetWidth>=44)));
+    assert.equal(await activeMonth.textContent(),'6月');
+    assert.match(await monthText.innerText(),/6 月活跃 13 天.*最活跃.*最常玩 双弈 · 12 天/s);
+    await shot('twelve');
+    for(const i of [1,11]){
+      if(width<500) await monthButtons.nth(i).tap({position:{x:5,y:5}});
+      else await monthButtons.nth(i).click();
+      assert.equal(await activeMonth.textContent(),(i+1)+'月');
+      if(i===1) assert.doesNotMatch(await monthText.innerText(),/最常玩/);
+    }
+    assert.match(await monthText.innerText(),/最常玩 植物大战丧尸随机版 · 5 天/);
+    await shot('december');
+    await monthButtons.last().press('ArrowLeft');
+    assert.equal(await activeMonth.textContent(),'11月');
+    assert.match(await monthText.innerText(),/并列最活跃/);
+    assert(await activeMonth.evaluate(n=>n===document.activeElement));
+    await monthButtons.first().press('Enter');
+    assert.equal(await activeMonth.textContent(),'1月');
+    if(width===360){
+      const enlarged=await page.addStyleTag({content:'.months button { font-size:26px }'});
+      assert(await monthButtons.evaluateAll(ns=>ns.every(n=>n.scrollWidth<=n.clientWidth)));
+      assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      await enlarged.evaluate(n=>n.remove());
+    }
+    await page.reload();
+    await page.waitForSelector('.avatar');
+    if(!preview){
+      await page.selectOption('#year','2026');
+      await page.waitForSelector('.avatar');
     }
     const plain=await download('plain');
     if(width===1280){
@@ -168,17 +233,24 @@ async function check(){
     }else await page.keyboard.press('ArrowRight');
     await page.waitForSelector('.game');
     assert.equal(await page.locator('.game').count(),3);
-    const expected=preview?['最长连续 3 天来花园','最长连续 3 天到访池塘']:
-      ['最长连续 4 天来花园','最长连续 4 天到访池塘'];
+    assert.match(await page.innerText('#page'),/9 月 27 日起 · 按游玩天数/);
+    assert.equal(await activeMonth.textContent(),'10月');
+    assert.match(await monthText.innerText(),/10 月活跃 7 天.*最常玩 花园与猫咪 · 4 天/s);
+    const expected=['3 个月都有足迹',preview?'12 月玩了 3 天':'12 月玩了 4 天','12 月玩了 '+(preview?2:3)+' 天'];
     assert.deepEqual(await page.locator('.game small').allTextContents(),expected);
+    assert.match(await page.innerText('.answer'),/9 月 27 日清晨 5 点多，你在玩AI钓鱼/);
     const painted=await page.evaluate(()=>window.printed);
     if(preview) {
       assert.match(painted.join(''),/年报预览.*2026-12-30 23:59.*互动不带入正式版/);
       assert(!painted.join('').includes('年末'));
     }
     assert(expected.every(line=>painted.includes(line)));
+    assert.equal(painted.filter(line=>line.includes('清晨')).length,1);
+    assert(!painted.join('').includes('10 月活跃'));
     assert(!painted.join('').includes('星光和软糖'));
     await shot('games');
+    await monthButtons.nth(2).press('Space');
+    assert.match(await monthText.innerText(),/11 月活跃 1 天.*最常玩 双弈 · 1 天/s);
     await jump('高光');
     assert.equal(await page.locator('.highlight').count(),3);
     const highlights=await page.innerText('#page');
@@ -312,11 +384,11 @@ async function check(){
       if(route.request().postDataJSON().action!=='report') return route.continue();
       const response=await route.fetch(),data=await response.json();
       if(data.year===2027){
-        Object.assign(data,{games:[],game_count:0,title:null,talk_days:0,active_days:0,highlights:{},active_streak:0,unranked:[]});
+        Object.assign(data,{games:[],game_count:0,title:null,talk_days:0,active_days:0,highlights:{},active_streak:0,unranked:[],months:[],moment:null});
         data.profile.tests=0;
       }else{
         data.partners=[];
-        data.coverage.unshift(['2026-09-27 05:01:43','2026-10-01 00:00:00']);
+        data.coverage.unshift(['2026-09-01 00:00:00','2026-09-10 00:00:00']);
       }
       await route.fulfill({response,json:data});
     };

@@ -447,6 +447,11 @@ class AnnualTests(unittest.TestCase):
         self.assertEqual([a["profile"][k] for k in ("rank","category_rank","days_here","tests")], [4,2,95,0])
         self.assertEqual([g["id"] for g in a["games"]], ["eco"])
         self.assertEqual([g["id"] for g in h["games"][:3]], ["garden_cat","eco","duel"])
+        self.assertEqual(h["peak_month"],12)
+        self.assertEqual(h["months"][-1],dict(month=12,active_days=4,top="花园与猫咪",days=4))
+        self.assertEqual(a["months"],[dict(month=12,active_days=1,top="瓶中生态",days=1)])
+        self.assertIn("清晨 5 点多",h["moment"])
+        self.assertNotIn("moment",a)
         self.assertEqual(h["highlights"]["duel"]["finished"],2)
         self.assertTrue(h["highlights"]["duel"]["tied"])
         self.assertEqual(len(h["partners"]), 1)
@@ -621,7 +626,7 @@ class AnnualTests(unittest.TestCase):
         self.assertEqual([(g["name"],g["days"]) for g in games[:3]],
                          [("花园与猫咪",5),("瓶中生态",4),("双弈",3)])
         self.assertEqual([g.get("record") for g in games[:3]],
-                         ["最长连续 4 天来花园","最长连续 4 天到访池塘",None])
+                         ["12 月 31 日打卡","12 月玩了 4 天","12 月玩了 3 天"])
         self.assertTrue(all("record" not in g for g in games[3:]))
         self.assertEqual([g["days"] for g in games if g["name"]=="海龟汤"],[1])
         self.assertNotIn("internal_unused_game",str(human))
@@ -631,6 +636,77 @@ class AnnualTests(unittest.TestCase):
         self.assertEqual(details["garden_cat"], "存档快照 · 槽1 · 图鉴 3 种")
         with sqlite3.connect(self.duel) as db:
             self.assertEqual(annual_records._duel(db, {30:1,40:1}, from_bj("2026-01-01"), END, lambda *_:None)[30]["wins"], 1)
+
+    def test_monthly_activity_and_private_hour(self):
+        self.main_games()
+        # The October champion has 10 distinct days in 13 site days. Three
+        # consecutive months lead with Duel, then all tests together win December.
+        played = [("09-30", "duel"), ("11-04", "duel"), ("12-01", "mbti"), ("12-01", "love"),
+                  ("12-02", "dnd"), ("12-02", "duel"), ("12-02", "duel")]
+        played += [(f"10-{d:02}", "duel" if d<=10 else "eco") for d in range(1,14)]
+        with sqlite3.connect(self.sessions) as db:
+            db.executemany("INSERT INTO game_activity_events VALUES(?,?,'16','human','play')",
+                           [(from_bj("2026-"+day+" 12:00:00"),g) for day,g in played])
+            db.executemany("INSERT INTO game_activity_events VALUES(?,?,'16','human','play')", [
+                (from_bj("2026-09-30 03:00:00"), "dt_couple50"),
+                (from_bj("2026-10-01 00:00:00"), "unknown"),
+                (from_bj("2026-10-01 06:00:00"), "eco"),
+                (from_bj("2026-11-04 05:01:00"), "eco"),
+                (from_bj("2026-11-04 05:59:59"), "duel")])
+            db.execute("INSERT INTO test_results VALUES('16','mbti',?)", (from_bj("2026-12-01"),))
+            db.execute("INSERT INTO test_results VALUES('16:2','dnd',?)", (from_bj("2026-12-03"),))
+            db.execute("INSERT INTO game_activity_events VALUES(?,'eco','16','ai','play')", (START,))
+        self.collect(START, END-7*86400)
+        self.publish()
+        r = self.web(16,"report",user_id=21)
+        self.assertEqual(r["months"], [
+            dict(month=9,active_days=1,top="双弈",days=1),
+            dict(month=10,active_days=13,top="双弈",days=10),
+            dict(month=11,active_days=1,top="双弈",days=1),
+            dict(month=12,active_days=3,top="测试",days=3)])
+        self.assertEqual((r["active_days"],r["peak_month"]), (18,10))
+        self.assertEqual((r["streak_from"],r["streak_to"],r["active_streak"]), ("2026-09-30","2026-10-13",14))
+        self.assertEqual(r["games"][0]["record"],"9 至 11 月，连续 3 个月最常玩")
+        self.assertEqual(r["moment"],"11 月 4 日清晨 5 点多，你在玩双弈。")
+        self.assertNotIn("05:59",str(r))
+        other = self.mcp(30,"report",user_id=16)
+        self.assertNotIn("moment",other)
+        self.assertEqual(other["months"],[dict(month=12,active_days=1,top="双弈",days=1)])
+        self.assertNotIn("months",self.mcp(9,"report"))
+
+    def test_month_gap_and_annual_evidence(self):
+        # Regenerate trusted buckets with all of October missing. Completion
+        # dates on both sides of midnight, including a gap, still count in highlights.
+        self.stats = self.root/"disjoint.db"
+        with sqlite3.connect(self.stats) as db:
+            stats.initialize(db,self.key.read_bytes())
+        with sqlite3.connect(self.sessions) as db:
+            db.executemany("INSERT INTO test_results VALUES('16',?,?)", [
+                ("love",START-1), ("dnd",from_bj("2026-09-30 23:59:59")),
+                ("mbti",from_bj("2026-10-01")), ("ecr",from_bj("2026-11-01")),
+                ("humanity",END)])
+            db.executemany("INSERT INTO game_activity_events VALUES(?,?,'16','human','play')", [
+                (from_bj("2026-10-01"),"duel"),(from_bj("2026-11-01 07:00:00"),"eco"),
+                (from_bj("2026-11-02 07:00:00"),"travel"),(END,"duel")])
+        self.collect(START,from_bj("2026-10-01"))
+        self.collect(from_bj("2026-11-01"),END+60)
+        self.generate()
+        r = self.web(16,"report")
+        self.assertEqual(r["months"],[dict(month=9,active_days=1,top="测试",days=1),
+                                      dict(month=11,active_days=2,top="旅行",days=1)])
+        self.assertEqual(r["games"][0]["days"],2)
+        self.assertEqual(r["highlights"]["mind"]["completion_days"],4)
+        self.assertNotIn("moment",r)
+        self.assertEqual(r["active_streak"],2)
+
+    def test_months_include_chat_only_and_leap_day(self):
+        start = from_bj("2028-01-01")
+        days = (1 << 59) | (1 << 60)
+        report = job._report({stats.SITE:days, "deeptalk":days}, [], {}, start)
+        self.assertEqual(report["months"],[dict(month=2,active_days=1),dict(month=3,active_days=1)])
+        self.assertEqual((report["peak_month"],report["streak_from"],report["streak_to"]),
+                         (2,"2028-02-29","2028-03-01"))
+        self.assertNotIn("moment",report)
 
     def test_catalog_for_two_empty_partners(self):
         with sqlite3.connect(self.accounts) as db:
@@ -681,6 +757,8 @@ class AnnualTests(unittest.TestCase):
         self.publish()
         h = self.web(16,"report")
         self.assertEqual((h["games"],h["game_count"],h["title"],h["active_days"]),([],1,None,0))
+        self.assertNotIn("months", h)
+        self.assertNotIn("moment", h)
         self.assertEqual(h["highlights"],{"soup":dict(solved_games=7,asks=133,wins=1,cumulative=True)})
         self.assertEqual(self.mcp(30,"report")["highlights"]["soup"]["asks"],5)
         end=from_bj("2028-01-01")
@@ -707,7 +785,7 @@ class AnnualTests(unittest.TestCase):
             db.execute("INSERT INTO game_activity_events VALUES(?,'love','16','human','play')",(END-10,))
         self.publish()
         report=self.web(16,"report")
-        self.assertEqual(report["games"],[dict(id="tests",name="测试",days=3,last="2026-12-31")])
+        self.assertEqual(report["games"],[dict(id="tests",name="测试",days=3,last="2026-12-31",record="2 个月都有足迹")])
         self.assertEqual(report["highlights"]["mind"],dict(completed=14,completion_days=2,peak=14,submissions=2,talk_days=1))
         self.assertEqual(self.mcp(30,"report")["highlights"]["mind"]["submissions"],1)
         self.assertNotIn("_frozen",str(report))
@@ -785,7 +863,7 @@ class AnnualTests(unittest.TestCase):
         self.publish()
         report = self.web(16, "report")
         self.assertEqual(report["highlights"]["duel"]["finished"], 2)
-        self.assertEqual(report["games"], [dict(id="duel", name="双弈", days=1, last="2026-12-30")])
+        self.assertEqual(report["games"], [dict(id="duel", name="双弈", days=1, last="2026-12-30", record="12 月 30 日打卡")])
         self.assertEqual(report["active_days"], 1)
 
     def test_business_tables_roles_dates_and_no_content_columns(self):
@@ -857,6 +935,7 @@ class AnnualTests(unittest.TestCase):
     def test_catalog_and_additional_snapshot_fields(self):
         names = {g["game"]: g["name"] for g in job.public_stats._activity_catalog(
             index_path=job.ROOT/"index.html", ritual_display_name="星轨塔罗", identity_games=frozenset())}
+        names["tests"] = "测试"
         report = job._report({game: 1 for game in job.TITLES}, [], names, END-86400)
         self.assertEqual(len(report["games"]),32)  # 31 games and the combined tests row
         self.assertTrue(all(g["name"] and g["name"] != g["id"] for g in report["games"]))

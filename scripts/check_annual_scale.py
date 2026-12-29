@@ -124,6 +124,9 @@ def archive(root):
         counts = db.execute("""SELECT count(*),count(report),sum(is_ai),
             count(DISTINCT json_extract(profile,'$.rank')),
             sum(json_extract(report,'$.active_days')=96 AND json_extract(report,'$.game_count')=5
+                AND json_array_length(report,'$.months')=4 AND json_extract(report,'$.peak_month')=10
+                AND json_extract(report,'$.months[1].active_days')=31
+                AND json_extract(report,'$.active_streak')=96 AND json_extract(report,'$.moment') LIKE '9 月 27 日清晨 5 点%'
                 AND json_extract(report,'$.highlights.soup.asks')=133
                 AND json_extract(report,'$.highlights.duel.finished')=1
                 AND json_extract(report,'$.highlights.mind.completed')=1)

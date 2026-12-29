@@ -50,9 +50,23 @@ small,.hint,.code { font-size:13px; line-height:1.55; color:var(--muted) }
 .ranks strong { color:#694c87; font-size:20px }
 .title { color:#874462; margin-bottom:4px }
 .answer { background:#fff2f5; border-color:var(--pink) }
+.moment { margin-bottom:0 }
+.moment span { display:inline-block; max-width:100% }
 .highlight { padding:12px 0; border-top:2px dashed var(--shadow) }
 .highlight:last-child { padding-bottom:0 }
 .highlight p+p { margin-top:4px }
+.months { display:grid; grid-template-columns:repeat(var(--columns),minmax(0,1fr)); gap:3px }
+.months button { flex-direction:column; justify-content:flex-end; gap:4px; min-height:68px; padding:5px 0; background:#f4effb; color:var(--ink); font-size:13px; box-shadow:none; transform:none; -webkit-tap-highlight-color:#76638e26 }
+.months button::before { content:""; height:var(--bar); width:20px; background:var(--edge); box-shadow:inset -4px -3px #65517d }
+.months [aria-pressed=true] { background:#76638e; color:white; text-decoration:underline; text-underline-offset:3px }
+.months [aria-pressed=true]::before { background:#ffdfdc; box-shadow:inset -4px -3px var(--pink) }
+.months button:focus-visible { outline-color:currentColor; outline-offset:-3px }
+.month-detail { margin-bottom:14px; padding:9px 12px; background:#faf6ff; border-left:4px solid var(--purple) }
+.months+.month-detail { min-height:65px }
+.month-detail .row { flex-wrap:wrap; gap:4px }
+.month-detail .row .hint { color:var(--berry); font-weight:700 }
+.month-detail p+p { margin-top:2px }
+@media(max-width:349px) { .months { grid-template-columns:repeat(min(4,var(--columns)),minmax(0,1fr)) } }
 .game { padding:12px 0; border-top:2px dashed var(--shadow) }
 .hint+.game { margin-top:12px }
 .game .code { color:var(--berry); flex:none }
@@ -303,7 +317,7 @@ async function load(year) {
     options($('partner'),data.partners,'pair','name');
     pair=data.partners[0]?.pair;
     pages=['初遇'];
-    if(data.games.length) pages.push('足迹');
+    if(data.games.length||data.months?.length) pages.push('足迹');
     if(highlights(data).length) pages.push('高光');
     if(pair||data.title) pages.push('默契');
     if(pair) pages.push('寄语');
@@ -330,18 +344,77 @@ function intro(box) {
   ranks.append(row,hint(report.preview?'当前在册注册顺序':'年末在册注册顺序'));
   box.append(who,metric,ranks);
   if(report.pending) return;
-  const [,month,day]=coverage[0][0].slice(0,10).split('-').map(Number);
-  const line=node('p','从 '+month+' 月 '+day+' 日起，');
+  const line=node('p','从 '+shortDate(coverage[0][0])+'起，');
   if(days) line.append('活跃了 ',node('b',days+' 天'),'。');
   else if(report.game_count) line.append('暂无活跃日记录。');
   else line.append('暂无活跃记录。');
   box.append(line);
-  if(report.active_streak) box.append(hint('最长连续活跃 '+report.active_streak+' 天'));
-  if(!report.games.length&&report.game_count) box.append(hint('另有 '+report.game_count+' 款游戏留下了记录。'));
+  if(report.active_streak) box.append(hint(streak(report)));
+  if(!report.games.length&&!report.months?.length&&report.game_count) box.append(hint('另有 '+report.game_count+' 款游戏留下了记录。'));
   if(coverage.length>1) box.append(hint('部分时段缺少记录。'));
 }
+function shortDate(iso) {
+  const [,m,d]=iso.slice(0,10).split('-').map(Number);
+  return m+' 月 '+d+' 日';
+}
+function streak(data){
+  if(!data.active_streak) return '';
+  const range=data.streak_from?shortDate(data.streak_from)+' 至 '+shortDate(data.streak_to)+'，':'';
+  return range+'最长连续活跃 '+data.active_streak+' 天';
+}
+function monthly(box){
+  const {months,peak_month}=report;
+  if(!months?.length) return;
+  const peak=months.find(m=>m.month===peak_month);
+  const peaks=months.filter(m=>m.active_days===peak.active_days);
+  const peakLabel=peaks.length>1?'并列最活跃':'最活跃';
+  const peakNames=peaks.length>2?peaks.length+' 个月并列最活跃':peaks.map(m=>m.month).join('、')+' 月最活跃';
+  const chart=node('div',null,'months'), detail=node('div',null,'month-detail');
+  detail.setAttribute('aria-live','polite');
+  detail.setAttribute('aria-atomic','true');
+  const controls=[];
+  function select(m){
+    controls.forEach((b,i)=>b.setAttribute('aria-pressed',String(months[i]===m)));
+    const line=node('p',null,'row');
+    line.append(node('strong',m.month+' 月活跃 '+m.active_days+' 天'));
+    if(months.length>1){
+      const label=m.active_days===peak.active_days?peakLabel:peakNames;
+      line.append(node('span',label,'hint'));
+    }
+    detail.replaceChildren(line);
+    if(m.top) detail.append(hint('最常玩 '+m.top+' · '+m.days+' 天'));
+  }
+  if(months.length>1){
+    chart.setAttribute('role','group');
+    chart.setAttribute('aria-label','每月活跃天数');
+    const columns=months.length<=6?months.length:Math.ceil(months.length/2);
+    chart.style.setProperty('--columns',columns);
+    for(const m of months){
+      const b=node('button',m.month+'月');
+      b.setAttribute('aria-label',m.month+' 月活跃 '+m.active_days+' 天'+(m.active_days===peak.active_days?'，'+peakLabel:''));
+      b.style.setProperty('--bar',Math.max(2,Math.round(32*m.active_days/peak.active_days))+'px');
+      b.onclick=()=>select(m);
+      controls.push(b);
+      chart.append(b);
+    }
+    chart.onkeydown=e=>{
+      if(!['ArrowLeft','ArrowRight'].includes(e.key)||e.altKey||e.ctrlKey) return;
+      e.stopPropagation();
+      e.preventDefault();
+      const i=controls.indexOf(e.target)+(e.key==='ArrowLeft'?-1:1);
+      if(controls[i]){
+        controls[i].focus();
+        select(months[i]);
+      }
+    };
+    box.append(chart);
+  }
+  select(peak);
+  box.append(detail);
+}
 function tracks(box) {
-  box.append(hint('按游玩天数'));
+  monthly(box);
+  if(report.games.length) box.append(hint(shortDate(report.coverage[0][0])+'起 · 按游玩天数'));
   for(const [i,g] of report.games.slice(0,3).entries()) {
     const row=node('div',null,'game'), info=node('div');
     info.append(node('strong',g.name));
@@ -350,6 +423,12 @@ function tracks(box) {
     box.append(row);
   }
   if(report.unranked?.length) box.append(hint('榜外足迹 · '+report.unranked.map(g=>g.name).join('、')));
+  if(report.moment){
+    const split=report.moment.indexOf('，')+1;
+    const note=node('p',report.moment.slice(0,split),'answer moment');
+    note.append(node('span',report.moment.slice(split)));
+    box.append(note);
+  }
 }
 // The card and the print layout share labels, units and cumulative qualifiers.
 function highlights(data) {
@@ -361,8 +440,7 @@ function highlights(data) {
     const lines=[];
     if(mind.completed){
       let line='完成 '+mind.completed+' 种测试';
-      if(mind.completion_days===1) line='一天'+line;
-      else if(mind.completion_days) line+=' · 共 '+mind.completion_days+' 天';
+      if(mind.completion_days) line='年内'+line+' · 共 '+mind.completion_days+' 天';
       lines.push(line);
       if(mind.peak>1&&mind.completion_days>1) lines.push('单日最多完成 '+mind.peak+' 种');
     }else if(mind.test_days) lines.push('参与测试 '+mind.test_days+' 天');
@@ -503,7 +581,7 @@ function letters(box) {
 }
 function renderPage(){
   const name=pages[page], box=$('page');
-  const titles={'初遇':'嗨，又见面了！','足迹':'玩过 '+report.game_count+' 款游戏','高光':'这一年的高光','默契':report.title||'我们的年度最爱','寄语':state?.letter.unlocked?'两封信，都到了':'写给彼此'};
+  const titles={'初遇':'嗨，又见面了！','足迹':report.game_count?'玩过 '+report.game_count+' 款游戏':'这一年的足迹','高光':'这一年的高光','默契':report.title||'我们的年度最爱','寄语':state?.letter.unlocked?'两封信，都到了':'写给彼此'};
   $('heading').textContent=titles[name];
   $('heading').classList.toggle('title',name==='默契'&&!!report.title);
   box.replaceChildren();
@@ -646,7 +724,12 @@ function printPoster(data,letters) {
     const joined=wrap(lines.join(' · '),13,328,500);
     return {title,lines:joined.length===1?joined:lines.flatMap(line=>wrap(line,13,328,500))};
   });
-  if(data.active_streak) notes.unshift({title:'最长连续活跃 '+data.active_streak+' 天',lines:[]});
+  const peak=data.months?.find(m=>m.month===data.peak_month);
+  const memory=data.moment||streak(data)||(peak?peak.month+' 月最活跃，来了 '+peak.active_days+' 天。':'');
+  if(memory){
+    const [title,...lines]=wrap(memory,14,330,700);
+    notes.unshift({title,lines});
+  }
   const rows=games.reduce((h,g)=>h+g.lines.length*23+g.detail.length*22+17,0);
   const top=213+Math.max(2,names.length)*25;
   const body=top+150+(data.title?60:0)+rows+notes.reduce((h,n)=>h+36+n.lines.length*20,0);

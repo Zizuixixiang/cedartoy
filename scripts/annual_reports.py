@@ -4,6 +4,7 @@ from bisect import bisect_right
 from collections import defaultdict
 from contextlib import closing
 from datetime import date, datetime
+from functools import lru_cache
 import hmac
 import json
 import os
@@ -95,6 +96,15 @@ def _freeze(db, sessions, year, start, end, now):
         db.execute("INSERT INTO annual_years(year) VALUES(?)", (year,))
 
 
+def _game_key(game, names):
+    if game in TESTS or game == "tests":
+        return "tests"
+    if game == "soup":
+        return "turtle_soup"
+    if game in names and game not in ("attribute", "deeptalk") and not game.startswith("dt_"):
+        return game
+
+
 def _activity(src, key, roster, start, end):
     tag = hmac.digest(key, b"cedartoy:statistics:v1", "sha256").hex()
     if src.execute("SELECT version,key_tag FROM statistics_format").fetchall() != [(stats.VERSION, tag)]:
@@ -108,25 +118,126 @@ def _activity(src, key, roster, start, end):
             coverage.append([left, right])
     if not coverage or coverage[-1][1] < end:
         return None
-    # Keep this inverse lookup in process memory only. Never expose it to the Web service.
+    names = {g["game"]: g["name"] for g in public_stats._activity_catalog(
+        index_path=ROOT / "index.html", ritual_display_name="星轨塔罗", identity_games=frozenset())}
+    names["tests"] = "测试"
+    # The collector only merges events inside coverage, including partial first/last buckets.
+    stops = [right for _, right in coverage]
     digest = stats.identity_digest(key)
-    owners = {digest("ai" if ai else "human", uid): uid for uid, ai in roster}
+    owners = ({}, {})
+    for uid, ai in roster:
+        owners[ai][digest("ai" if ai else "human", uid)] = uid
+
+    def buckets(grain):
+        # Integer bucket boundaries are Beijing midnights/hours in UTC epoch seconds.
+        night = "AND game<>'' AND (stamp+28800)%86400<21600" if grain == "hour" else ""
+        for game, stamp, humans, machines in src.execute(f"""
+                SELECT game,stamp,human_set,ai_set FROM activity_buckets
+                WHERE grain=? AND stamp>=? AND stamp<? {night} ORDER BY stamp,game""", (grain, start, end)):
+            index = bisect_right(stops, stamp)
+            if index == len(stops) or coverage[index][0] >= stamp + stats.STEPS[grain]:
+                continue
+            for lookup, blob in zip(owners, (humans, machines)):
+                if len(blob) % 32:
+                    raise ValueError("统计桶格式错误")
+                if lookup and blob:
+                    yield game, stamp, lookup, blob
+
     # One bit per Beijing day. Union aliases without retaining a set per game.
     days = defaultdict(lambda: defaultdict(int))
-    for game, stamp, human_set, ai_set in src.execute("""
-            SELECT game,stamp,human_set,ai_set FROM activity_buckets
-            WHERE grain='day' AND stamp>=? AND stamp<? ORDER BY stamp,game""", (start, end)):
+    for game, stamp, lookup, blob in buckets("day"):
         day = 1 << ((stamp-start)//stats.DAY)
-        if game == "soup":
-            game = "turtle_soup"
-        for blob in (human_set, ai_set):
-            if len(blob) % 32:
-                raise ValueError("日桶格式错误")
-            for member in stats.members(blob):
-                uid = owners.get(member)
-                if uid is not None:
-                    days[uid][game] |= day
-    return coverage, days
+        for member in stats.members(blob):
+            uid = lookup.get(member)
+            if uid is not None:
+                days[uid][game] |= day
+
+    # First qualifying Beijing hour, then source game ID. Keep just one sentence.
+    moments = {}
+    for game, stamp, lookup, blob in buckets("hour"):
+        game_id = _game_key(game, names)
+        if not game_id:
+            continue
+        local = datetime.fromtimestamp(stamp, stats.BJ)
+        day = 1 << ((stamp-start)//stats.DAY)
+        period = "清晨" if local.hour == 5 else "凌晨"
+        action = "做测试" if game_id == "tests" else "玩"+names[game_id]
+        line = f"{local.month} 月 {local.day} 日{period} {local.hour} 点多，你在{action}。"
+        for member in stats.members(blob):
+            uid = lookup.get(member)
+            if uid is not None and days.get(uid, {}).get(game, 0) & day:
+                moments[uid] = line
+                del lookup[member]
+        if not any(owners):
+            break
+    return coverage, days, names, moments
+
+
+@lru_cache(maxsize=4)
+def _calendar(start):
+    # Shared by the whole roster. Month masks retain the same bit offsets as the year.
+    months = {}
+    left = start
+    for month in range(stats.local_date(start).month, 13):
+        right = stats.next_month(left)
+        months[month] = ((1 << ((right-left)//stats.DAY))-1) << ((left-start)//stats.DAY)
+        left = right
+    return months
+
+
+def _rank(item):
+    game, mask = item
+    return -mask.bit_count(), -mask.bit_length(), game
+
+
+def _rhythm(active, masks, names, start):
+    months, leaders = [], {}
+    for month, window in _calendar(start).items():
+        if not active & window:
+            continue
+        row = dict(month=month, active_days=(active & window).bit_count())
+        months.append(row)
+        candidates = ((key, mask & window) for key, mask in masks.items() if mask & window)
+        best = min(candidates, key=_rank, default=None)
+        if best:
+            game, played = best
+            leaders[month] = game
+            row.update(top=names[game], days=played.bit_count())
+    info = {}
+    if months:
+        info["months"] = months
+        info["peak_month"] = max(months, key=lambda row: row["active_days"])["month"]
+    # Low bit first. Equal longest runs keep the earliest start.
+    run = max(re.finditer("1+", bin(active)[2:][::-1]), key=lambda m: len(m[0]), default=None)
+    if run and len(run[0]) >= 2:
+        info.update(active_streak=len(run[0]), streak_from=str(stats.local_date(start+run.start()*stats.DAY)),
+                    streak_to=str(stats.local_date(start+(run.end()-1)*stats.DAY)))
+    return info, leaders
+
+
+def _play_record(game, mask, leaders, start):
+    # A champion's exact monthly count already appears in the chart.
+    best = consecutive = last = played = 0
+    counts = []
+    for month, window in _calendar(start).items():
+        champion = leaders.get(month) == game
+        consecutive = consecutive+1 if champion else 0
+        if consecutive > best:
+            best, last = consecutive, month
+        if mask & window:
+            played += 1
+            if not champion:
+                counts.append(((mask & window).bit_count(), month))
+    if best >= 3:
+        return f"{last-best+1} 至 {last} 月，连续 {best} 个月最常玩"
+    if counts:
+        n, month = max(counts)
+        if n >= 2:
+            return f"{month} 月玩了 {n} 天"
+    if played > 1:
+        return f"{played} 个月都有足迹"
+    recent = stats.local_date(start+(mask.bit_length()-1)*stats.DAY)
+    return f"{recent.month} 月 {recent.day} 日打卡"
 
 
 def _report(activity, spans, names, start, facts=None):
@@ -134,18 +245,21 @@ def _report(activity, spans, names, start, facts=None):
     masks = defaultdict(int)
     talks = 0
     for game, mask in activity.items():
+        if not mask:
+            continue
         if game == "deeptalk" or game.startswith("dt_"):
             talks |= mask
-        elif game in TESTS or game == "tests":
-            masks["tests"] |= mask
-        elif game in names and game != "attribute":
-            masks[game] |= mask
-    games = [dict(id=key, name="测试" if key == "tests" else names[key], days=mask.bit_count(),
-                  last=start+(mask.bit_length()-1)*stats.DAY)
-             for key, mask in masks.items() if mask]
-    games.sort(key=lambda g: (-g["days"], -g["last"], g["id"]))
-    for game in games:
-        game["last"] = str(stats.local_date(game["last"]))
+        elif key := _game_key(game, names):
+            masks[key] |= mask
+    active = activity.get(stats.SITE, 0)
+    rhythm, leaders = _rhythm(active, masks, names, start)
+    games = []
+    for key, mask in sorted(masks.items(), key=_rank):
+        last = stats.local_date(start+(mask.bit_length()-1)*stats.DAY)
+        row = dict(id=key, name=names[key], days=mask.bit_count(), last=str(last))
+        if len(games) < 3:
+            row["record"] = _play_record(key, mask, leaders, start)
+        games.append(row)
     title = TITLES.get(games[0]["id"], "游戏探路人") if games else None
     if len(games) >= 12 and games[0]["days"] == games[2]["days"]:
         title = "不偏科的游戏收藏家"
@@ -163,27 +277,14 @@ def _report(activity, spans, names, start, facts=None):
             if game != "tests":
                 highlights[key] = facts[key]
             if not masks.get(game):
-                extra.append(dict(id=game, name="测试" if game == "tests" else names[game]))
-    active = activity.get(stats.SITE, 0)
-    streak = max(map(len, bin(active)[2:].split("0")))
+                extra.append(dict(id=game, name=names[game]))
     return dict(coverage=spans, active_days=active.bit_count(), game_count=len(games)+len(extra),
                 games=games, unranked=extra, talk_days=talks.bit_count(), title=title,
-                highlights=highlights, **({"active_streak": streak} if streak >= 2 else {}))
-
-
-def _streak(game, mask):
-    # Web actions on a bound save belong to the actor. The save's progress does not.
-    visits = {"garden_cat": "来花园", "eco": "到访池塘", "forest": "走进森林",
-              "workkk": "来打工", "detroit": "探索底特律", "camping_plaza": "来露营",
-              "nowhere": "漫游乌有乡"}
-    if game in visits:
-        longest = max(map(len, bin(mask)[2:].split("0")))
-        if longest >= 2:
-            return f"最长连续 {longest} 天{visits[game]}"
+                highlights=highlights, **rhythm)
 
 
 def build_reports(result, roster, start, end, accounts, sessions, duel, tarot, profiles):
-    coverage, days = result
+    coverage, days, names, moments = result
     starts = [span[0] for span in coverage]
 
     def mark(uid, game, stamp):
@@ -196,8 +297,6 @@ def build_reports(result, roster, start, end, accounts, sessions, duel, tarot, p
 
     facts = annual_records.highlights(dict(roster), start, end, mark, accounts=accounts,
                                       sessions=sessions, duel=duel)
-    names = {g["game"]: g["name"] for g in public_stats._activity_catalog(
-        index_path=ROOT / "index.html", ritual_display_name="星轨塔罗", identity_games=frozenset())}
     spans = [[datetime.fromtimestamp(t, stats.BJ).strftime("%Y-%m-%d %H:%M:%S") for t in span] for span in coverage]
     targets, reports = defaultdict(dict), {}
     for uid, ai in roster:
@@ -211,6 +310,8 @@ def build_reports(result, roster, start, end, accounts, sessions, duel, tarot, p
         # Frozen cumulative counts replace retained log counts, never add to them.
         evidence.update(frozen)
         report = reports[uid] = _report(days.get(uid, {}), spans, names, start, evidence)
+        if uid in moments:
+            report["moment"] = moments[uid]
         for game in report["games"][:3]:
             if game["id"] not in ("duel", "turtle_soup", "tests"):
                 targets[game["id"]][uid] = ai
@@ -218,10 +319,8 @@ def build_reports(result, roster, start, end, accounts, sessions, duel, tarot, p
     for uid, report in reports.items():
         for game in report["games"][:3]:
             key = game["id"]
-            if key in targets:
-                record = details[key].get(uid) or _streak(key, days[uid][key])
-                if record:
-                    game["record"] = record
+            if record := details.get(key, {}).get(uid):
+                game["record"] = record
     return reports
 
 
@@ -246,6 +345,7 @@ def generate(accounts, sessions, statistics, key_file, year, *, now=None, duel=N
         profiles = {uid: json.loads(profile) for uid, _, profile in rows}
         del rows
         reports = build_reports(result, roster, start, end, accounts, sessions, duel, tarot, profiles)
+        del result  # Release the per-owner day masks before serializing the archive.
         updates = [(json.dumps(report, ensure_ascii=False, separators=(",", ":")),
                     json.dumps(profiles[uid], ensure_ascii=False), uid, year)
                    for uid, report in reports.items()]
