@@ -11,6 +11,7 @@
   const drafts = new Map(); // Memory only. Discard on logout, revocation or submission.
   let view = 'play', controller, displayedToken = '', grants;
   let feedbackRequest, feedbackPage = 1, feedbackBusy = false;
+  const invalidDates = '请检查日期，需填全且开始日不能晚于结束日。';
   const today = new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Shanghai'});
 
   function cell(tag, text, className) {
@@ -239,90 +240,161 @@
     return table;
   }
 
-  function metric(list, label, value, full = false) {
-    const group = cell('div','',full ? 'full' : '');
-    group.append(cell('dt',label),cell('dd',value ?? '—',typeof value === 'string' ? 'masked' : ''));
+  function metric(list, label, value, detail) {
+    const group = document.createElement('div');
+    const number = cell('dd',value ?? '—');
+    if (detail) number.append(cell('span',detail,'note'));
+    group.append(cell('dt',label),number);
     list.append(group);
   }
 
-  function communicationMobile(rows, linked) {
+  const tools = {
+    player_profiles:'查档案', game_start:'开局', game_state:'查盘面', game_move:'落子',
+    game_wait:'等待', game_chat:'对局聊天', game_mark:'标记', game_review:'复盘',
+    tea_scene:'查工具', tea_training:'成绩单', tea_notes:'笔记', tea_gallery:'图鉴',
+    tea_marker_style:'装扮与分享', tea_social:'茶友动态', tea_board:'闲话',
+    'tea_board.feedback':'提交意见', game_notifications:'通知', tea_guide:'玩法说明',
+    tea_credits:'来源鸣谢', 'web.new':'开局', 'web.restart':'重开', 'web.move':'落子',
+    'web.change-mode':'换玩法', 'web.change-length':'换局长', 'web.observe':'围观',
+    'web.review':'复盘', 'web.training':'成绩单', 'web.gallery':'图鉴', 'web.notes':'笔记',
+    'web.tea-social':'茶友动态', 'web.round-chat':'对局聊天', 'web.review-thread':'复盘讨论',
+    'web.feedback':'提交意见', 'web.tea-notes':'茶间笔记', 'web.human-card-color':'卡片配色'
+  };
+
+  function commandName(tag, cmd) {
+    const name = Object.hasOwn(tools,cmd) ? tools[cmd] : '';
+    const source = cmd.startsWith('web.') ? '网页' : '小机';
+    const node = cell(tag,source + ' · ' + (name || cmd));
+    if (name) node.append(cell('span',cmd,'note'));
+    return node;
+  }
+
+  function communicationMobile({rows,columns}, linked) {
     const list = cell('div','','commands');
-    for (const [cmd,count,average,total,perRound] of rows) {
+    for (const row of rows) {
       const block = document.createElement('article');
       const fields = cell('dl','','command');
-      metric(fields,'调用',count,!linked);
-      if (linked) metric(fields,'局均',perRound);
-      metric(fields,'平均字节',average);
-      metric(fields,'累计字节',total);
-      block.append(cell('h3',cmd),fields);
+      for (const i of linked ? [1,4,2,3] : [1,2,3]) metric(fields,columns[i],row[i]);
+      block.append(commandName('h3',row[0]),fields);
       list.append(block);
     }
     return list;
   }
 
-  function render({tables}) {
-    const calls = view === 'calls';
-    const sections = (calls ? tables.slice(5) : tables.slice(0,5)).map((data,i) => {
-      const {title,columns,rows,note,summary} = data;
-      const panel = cell('section','','panel');
-      const daily = !calls && !i;
-      const linked = calls && 'rounds' in summary;
-      const head = cell('div','','panel-head');
-      head.append(cell('h2',calls ? title.replace('游戏通信 · ','') : title));
-      if (daily && rows.length) {
-        const firstYear = rows.at(-1)[0].slice(0,4), lastYear = rows[0][0].slice(0,4);
-        const years = firstYear === lastYear ? firstYear : firstYear + '–' + lastYear;
-        head.append(cell('span',years + ' 年 · 北京时间','note'));
-      }
-      if (!calls && i === 4) head.append(cell('span',note.split('。')[0],'note'));
-      panel.append(head);
-      if (calls && !i) head.append(cell('span','单人样本隐藏字节与均值','note'));
-      if (calls) {
-        const metrics = cell('dl','','metrics');
-        metric(metrics,'有效调用',summary.calls);
-        if (linked) {
-          metric(metrics,'涉及局数',summary.rounds);
-          metric(metrics,'局均调用',summary.per_round);
-        }
-        panel.append(metrics);
-      }
-      if (rows.length) {
-        const visible = calls && !linked ? columns.slice(0,-1) : columns;
-        const table = tableWithHead(visible, daily ? 'daily' : calls ? 'wide-calls' : '');
-        for (const values of rows) {
-          const row = table.tBodies[0].insertRow();
-          const th = cell('th',values[0]);
-          th.scope = 'row';
-          row.append(th);
-          for (const v of values.slice(1,visible.length)) figure(row,v);
-        }
-        if (daily) {
-          const box = cell('div','','scroll');
-          box.tabIndex = 0;
-          box.setAttribute('role','region');
-          box.setAttribute('aria-label',title);
-          box.append(table,dailyMobile(data));
-          panel.append(box);
-        } else if (calls) {
-          const box = cell('div','','calls');
-          box.append(table,communicationMobile(rows,linked));
-          panel.append(box);
-        } else panel.append(table);
-      } else panel.append(cell('p','所选时段暂无记录。','note'));
-      const method = cell('details','','method');
-      method.append(cell('summary','统计口径'),cell('p',note));
-      panel.append(method);
-      return panel;
+  function makeTable({columns,rows}, style = '') {
+    const table = tableWithHead(columns,style);
+    for (const values of rows) {
+      const row = table.tBodies[0].insertRow();
+      const th = style === 'wide-calls' ? commandName('th',values[0]) : cell('th',values[0]);
+      th.scope = 'row';
+      row.append(th);
+      for (const v of values.slice(1)) figure(row,v);
+    }
+    return table;
+  }
+
+  function dailyDetails(data) {
+    const details = cell('details','','breakdown daily-details');
+    details.append(cell('summary',data.title));
+    details.addEventListener('toggle',() => {
+      if (!details.open || details.querySelector('.scroll')) return;
+      const box = cell('div','','scroll');
+      box.tabIndex = 0;
+      box.setAttribute('role','region');
+      box.setAttribute('aria-label',data.title);
+      box.append(makeTable(data,'daily'),dailyMobile(data));
+      details.append(box);
     });
-    el('tables').replaceChildren(...sections);
+    return details;
+  }
+
+  function emptyPanel(message) {
+    const panel = cell('section','','panel');
+    panel.append(cell('h2','时段汇总'),cell('p',message,'note'));
+    return [panel];
+  }
+
+  function playPanels({summary:s,tables,missing}) {
+    const [daily,modes,lengths,stalled,features] = tables;
+    if (!s.active && !s.started && !stalled.rows.length) return emptyPanel('所选时段暂无游玩记录。');
+    const panel = cell('section','','panel');
+    const people = cell('dl','','metrics people');
+    for (const [key,label] of [['active','活跃'],['first','首玩']]) {
+      metric(people,label,s[key],'人类 ' + s.human[key] + ' · 小机 ' + s.ai[key]);
+    }
+    const rounds = cell('dl','','metrics');
+    metric(rounds,'开局',s.started);
+    metric(rounds,'完局',s.done);
+    metric(rounds,'完成率',s.completion);
+    const visits = cell('dl','','metrics visits');
+    for (const [label,item] of [['次日回访',s.next_day],['7 日回访',s.day7]]) {
+      metric(visits,label,item.rate,item.rate ? item.returned + ' / ' + item.eligible + ' 人' : '');
+    }
+    const overview = cell('div','','overview');
+    overview.append(people,rounds,visits);
+    panel.append(cell('h2','时段汇总'),overview,cell('p',s.note,'note'),cell('p',missing,'note'));
+    if (s.active) panel.append(dailyDetails(daily));
+    const panels = [panel];
+    for (const data of [modes,lengths,stalled,features]) {
+      const rows = data === stalled ? data.rows : data.rows.filter(row => row[1]);
+      if (!rows.length) continue;
+      const section = cell('section','','panel');
+      const head = cell('div','','panel-head');
+      head.append(cell('h2',data.title));
+      if (data === stalled || data === features) head.append(cell('span',data.note,'note'));
+      section.append(head,makeTable({...data,rows}));
+      panels.push(section);
+    }
+    return panels;
+  }
+
+  function commandList(data, linked) {
+    const box = cell('div','','calls');
+    const {columns,rows} = data;
+    const visible = linked ? data : {columns:columns.slice(0,-1),rows:rows.map(row => row.slice(0,-1))};
+    box.append(makeTable(visible,'wide-calls'),communicationMobile(data,linked));
+    return box;
+  }
+
+  function callPanels({communication:c,tables,mode,missing}) {
+    if (!c.calls) return emptyPanel('所选日期暂无调用。');
+    const panel = cell('section','','panel');
+    const counts = cell('dl','','metrics');
+    metric(counts,'总调用次数',c.calls);
+    metric(counts,'网页请求',c.web);
+    metric(counts,'小机工具',c.tools);
+    panel.append(cell('h2','通信汇总'),counts,cell('p','按 UTF-8 计。' + missing,'note'));
+
+    const [game,other] = tables.slice(5);
+    if (mode === 'all' && c.unlinked) {
+      const details = cell('details','','breakdown other-calls');
+      details.append(cell('summary',other.title.replace('游戏通信 · ','') + ' · ' + c.unlinked + ' 次'),cell('p',other.note,'note'));
+      details.addEventListener('toggle',() => {
+        if (details.open && !details.querySelector('.calls')) details.append(commandList(other,false));
+      });
+      panel.append(details);
+    }
+    if (!c.linked) return [panel];
+    const section = cell('section','','panel');
+    const metrics = cell('dl','','metrics');
+    if (mode === 'all') metric(metrics,'玩法调用次数',c.linked);
+    else if (c.addressed < c.calls) metric(metrics,'涉及对局的调用',c.addressed);
+    metric(metrics,'涉及局数',c.rounds);
+    metric(metrics,'每局调用次数',c.per_round);
+    const note = mode === 'all' && c.rounds && c.addressed < c.linked
+      ? '其中 ' + c.addressed + ' 次涉及对局，按去重局数计算。' : game.note;
+    section.append(cell('h2',game.title.replace('游戏通信 · ','')),metrics,cell('p',note,'note'),commandList(game,true));
+    return [panel,section];
+  }
+
+  function render(data) {
+    el('tables').replaceChildren(...(view === 'calls' ? callPanels(data) : playPanels(data)));
   }
 
   function filters() {
-    const range = el('range').value, mode = el('mode').value;
-    if (range !== 'custom') return {range,mode};
-    const start_date = el('start').value, end_date = el('end').value;
-    if (!start_date || !end_date || start_date > end_date) return null;
-    return {range,mode,start_date,end_date};
+    const start = el('start'), end = el('end');
+    if (!start.validity.valid || !end.validity.valid || start.value > end.value) return null;
+    return {range:'custom',mode:el('mode').value,start_date:start.value,end_date:end.value};
   }
 
   function showView() {
@@ -335,15 +407,11 @@
     el('report').hidden = false;
     el('toolbar').hidden = el('tables').hidden = book;
     el('mode-label').hidden = view !== 'calls';
-    el('dates').hidden = el('range').value !== 'custom';
     el('private').hidden = !book;
     el('feedback-heading').hidden = grants.stats;
     el('privacy').textContent = preview && grants.handle
       ? '本作意见 · 北京时间 · 临时可回复、结单'
       : '仅本作主动提交的意见 · 北京时间' + (grants.handle ? '' : ' · 只读');
-    const mode = el('mode').selectedOptions[0].textContent;
-    el('scope').textContent = '游玩统计及通信（' + mode + '）';
-    el('scope').append(cell('span','仅含所选时段汇总，不含意见'));
   }
 
   // Revalidate even while someone is writing. A view switch does not destroy
@@ -381,7 +449,7 @@
       const query = filters();
       if (!query) {
         el('tables').replaceChildren();
-        return status('请检查日期，开始日期不能晚于结束日期。');
+        return status(invalidDates);
       }
       if (download) {
         const blob = await (await post('csv',query,who,request.signal)).blob();
@@ -389,7 +457,7 @@
         const url = URL.createObjectURL(blob);
         const link = document.createElement('a');
         link.href = url;
-        link.download = 'K线茶话会-统计汇总-' + query.range + '-' + query.mode + '.csv';
+        link.download = 'K线茶话会-' + query.start_date + '-' + query.end_date + '-' + query.mode + '.csv';
         link.click();
         setTimeout(() => URL.revokeObjectURL(url),1000);
       } else if (!(refresh && (el('tables').contains(document.activeElement) ||
@@ -415,7 +483,6 @@
   function update() {
     el('tables').replaceChildren();
     el('private').hidden = true;
-    el('dates').hidden = el('range').value !== 'custom';
     status('正在读取…');
     load();
   }
@@ -425,8 +492,23 @@
     el('toolbar').hidden = true;
     update();
   };
-  for (const id of ['start','end']) el(id).value = today;
-  for (const id of ['range','mode','start','end']) el(id).onchange = update;
+  // Date inputs use UTC midnight for valueAsNumber, independent of the browser's zone.
+  el('end').value = today;
+  el('start').valueAsNumber = el('end').valueAsNumber - 6 * 86400000;
+  function dateChanged(event) {
+    const valid = filters();
+    if (valid && event.type === 'change') return update();
+    // Clear stale results while typing, including when a date is incomplete.
+    controller?.abort();
+    controller = null;
+    el('export').disabled = true;
+    el('tables').replaceChildren();
+    status(valid ? '' : invalidDates);
+  }
+  for (const input of [el('start'),el('end')]) {
+    input.oninput = input.onchange = dateChanged;
+  }
+  el('mode').onchange = update;
   el('feedback-prev').onclick = () => loadFeedback(feedbackPage - 1);
   el('feedback-next').onclick = () => loadFeedback(feedbackPage + 1);
   el('feedback-retry').onclick = () => loadFeedback(feedbackPage);

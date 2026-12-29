@@ -100,8 +100,8 @@ def check(fixture, browser, origin):
                 .filter(e=>e.offsetWidth).every(e=>e.offsetHeight>=44)"""), name
 
     def select_day(page, start, end):
-        page.locator('#range').select_option('custom')
-        ready(page)
+        assert not page.locator('#range').count()
+        assert page.locator('input[type=date]:visible').count() == 2
         page.locator('#start').fill(start)
         ready(page)
         page.locator('#end').fill(end)
@@ -112,7 +112,7 @@ def check(fixture, browser, origin):
     # Synthetic high-volume cohorts and calls in a historical window, independent
     # of the live clock, with mixed per-command and single-contributor groups.
     import sqlite3
-    from datetime import datetime
+    from datetime import datetime, timedelta
     base = int(datetime(2025,12,30,tzinfo=stats.BJ).timestamp())
     with sqlite3.connect(fixture.runtime/'review/analytics.sqlite') as db:
         for day in (0,1,7):
@@ -147,9 +147,17 @@ def check(fixture, browser, origin):
         sibling = frame.locator('#play-rules summary .section-icon').bounding_box()
         shoot(player,'gallery'+str(width))
         assert icon and sibling and abs(icon['x']-sibling['x']) < 2 and icon['width']==sibling['width'], (icon,sibling)
+        book = frame.locator('#play-rules + #feedback-open')
+        assert frame.locator('#feedback-open').count() == 1
+        assert book.bounding_box()['height'] >= 44
+        assert not frame.locator('#play-rules[open]').count()
+        if width < 500:
+            book.tap()
+        else:
+            book.press('Enter')
+        frame.locator('#feedback-dialog[open]').wait_for()
         if width != 1280:
             player.close()
-    frame.locator('#feedback-open').evaluate("el=>el.click()")
     frame.locator('#feedback-body').fill("这是一条主动提交的测试意见。"+"ABC"*48)
     frame.locator('#feedback-send').click()
     frame.locator('.tea-mine summary').wait_for()
@@ -161,26 +169,42 @@ def check(fixture, browser, origin):
         page.goto(origin+stats.PAGE)
         ready(page)
         assert not page.locator('#mode').is_visible()
+        assert not page.locator('.scroll').count()
+        today = datetime.now(stats.BJ).date()
+        assert page.locator('#start').input_value() == (today - timedelta(days=6)).isoformat()
+        assert page.locator('#end').input_value() == today.isoformat()
+        snap(page,'summary',width)
         select_day(page,'2025-12-30','2025-12-31')
+        assert not page.locator('.scroll').count()
+        page.locator('.daily-details summary').click()
         page.locator('.return-rate:visible').first.wait_for()
         assert page.locator('.return-rate:visible').first.inner_text()=='100.0%'
         snap(page,'daily',width)
         page.locator('#end').fill('2026-01-06')
         ready(page)
+        page.locator('.daily-details summary').click()
         page.locator('.scroll').evaluate('node=>node.scrollTop=node.scrollHeight')
         snap(page,'crossyear',width)
         tab(page,'calls')
         ready(page)
+        assert page.locator('#mode option').all_text_contents() == ['全部玩法','自己玩','小机玩','一起翻','结算见']
+        assert page.locator('#start').input_value() == '2025-12-30'
+        assert page.locator('#end').input_value() == '2026-01-06'
+        assert page.locator('.metrics').first.locator('dd').all_text_contents() == [str(44*3*12560+4),str(44*3*12560),'4']
+        other = page.locator('.other-calls')
+        other.locator('summary').click()
+        other.locator('.calls').wait_for()
+        other_rows = other.locator('.calls').inner_text()
+        assert 'player_profiles' in other_rows and '每局调用次数' not in other_rows and '局均' not in other_rows
+        snap(page,'other-calls',width)
         page.locator('#mode').select_option('sync')
         ready(page)
-        assert page.locator('.metrics dd').nth(1).inner_text()=='44'
-        assert '样本不足' in page.locator('.calls').inner_text()
+        assert not other.count() and 'player_profiles' not in page.locator('#tables').inner_text()
+        assert page.locator('.metrics div').filter(has_text='涉及局数').locator('dd').inner_text()=='44'
+        assert '—' in page.locator('.calls').inner_text()
+        assert page.locator('#tables').inner_text().count('样本不足') == 1
         assert '162962961480' in page.locator('.calls').inner_text()
         snap(page,'calls',width)
-        page.locator('#mode').select_option('unlinked')
-        ready(page)
-        assert '局均' not in page.locator('.calls').inner_text()
-        snap(page,'unlinked',width)
         page.locator('#mode').select_option('independent')
         ready(page)
         assert not page.locator('.calls').count()
@@ -198,6 +222,8 @@ def check(fixture, browser, origin):
         assert download.value.failure() is None
         csv = download.value.path().read_text()
         assert '一起翻' in csv and '2025-12-30' in csv and '测试意见' not in csv
+        assert 'player_profiles' not in csv and 'web.review' in csv and 'game_move' in csv
+        assert f'{44*12560+3},{44*12560},3' in csv
 
         tab(page,'feedback')
         assert not page.locator('#toolbar').is_visible()
@@ -268,7 +294,7 @@ def check(fixture, browser, origin):
             assert not player.locator('#report').is_visible()
             player.goto(origin+tea.PAGE)
             frame = player.frame_locator('iframe')
-            frame.locator('#feedback-open').evaluate("el=>el.click()")
+            frame.locator('#play-rules + #feedback-open').click()
             frame.locator('.tea-mine summary',has_text='已结单').click()
             assert '谢谢反馈' in frame.locator('.tea-mine').inner_text()
             shoot(player,'player'+str(width))

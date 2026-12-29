@@ -19,11 +19,22 @@ WINDOWS = {"1h": 3600, "24h": 86400, "7d": 604800, "14d": 1209600, "30d": 259200
 BJ = timezone(timedelta(hours=8))
 MODES = {"human_solo": "自己玩", "agent_solo": "小机玩", "sync": "一起翻", "independent": "结算见"}
 FEATURES = {"review": "复盘", "training": "成绩单", "notes": "个人笔记", "gallery": "图鉴"}
-SMALL = "样本不足"
+SMALL = "—"
+GENERAL = "公共及其他操作"
+MISSING = "— 表示无数据或样本不足。"
 
 
 def since(period, now):
     return now - WINDOWS[period] if WINDOWS[period] else 0
+
+
+def report_start(period, now):
+    # Guestbook pagination still uses the rolling since() above.
+    if period in ("7d", "14d", "30d"):
+        today = datetime.fromtimestamp(now, BJ).date()
+        first = today - timedelta(days=int(period[:-1]) - 1)
+        return int(datetime.combine(first, datetime.min.time(), BJ).timestamp())
+    return since(period, now)
 
 
 def ratio(n, d):
@@ -36,48 +47,71 @@ def group(label, columns, rows, note):
 
 def aggregate(db, period, now, mode="all", start=None, *, web=False):
     if start is None:
-        start = since(period, now)
+        start = report_start(period, now)
     begin = start - start % 60
     active = defaultdict(set)
     # A returning player may have started long before the selected window.
     first = dict(db.execute(
         "SELECT actor, min(minute) FROM usage WHERE active=1 AND minute<=? GROUP BY actor", (now,)))
     features = defaultdict(set)
-    users = set()
+    by_role = defaultdict(set)
     for stamp, actor, role, feature in db.execute("""
             SELECT min(minute),actor,role,feature FROM usage
             WHERE active=1 AND minute BETWEEN ? AND ?
             GROUP BY (minute+28800)/86400,actor,role,feature""", (begin, now)):
         day = datetime.fromtimestamp(stamp, BJ).date()
         active[day, role].add(actor)
-        users.add(actor)
+        by_role[role].add(actor)
         if feature:
             features[feature].add(actor)
+    users = by_role["human"] | by_role["ai"]
+    newcomers = {actor for actor in users if first[actor] >= begin}
     today = datetime.fromtimestamp(now, BJ).date()
     complete_through = datetime.fromtimestamp(now+1, BJ).date()
-    oldest = datetime.fromtimestamp(start if period != "all" else min(first.values(), default=now), BJ).date()
+    oldest = datetime.fromtimestamp(start, BJ).date()
+    # Only enumerate observed dates for unbounded / very long ranges.
+    if period == "all" or (today - oldest).days > 366:
+        dates = sorted({day for day, _ in active}, reverse=True)
+    else:
+        dates = (today - timedelta(days=n) for n in range((today - oldest).days + 1))
     daily = []
-    # Large empty spans should not expand into centuries of zero rows.
-    if (today - oldest).days > 366:
-        oldest = min((day for day, _ in active), default=today)
-    for n in range((today - oldest).days + 1):
-        day = today - timedelta(days=n)
+    eligible = {1: set(), 7: set()}
+    returned = {1: set(), 7: set()}
+    for day in dates:
         row = [day.isoformat()]
+        full_day = datetime.combine(day, datetime.min.time(), BJ).timestamp() >= start
         for role in ("human", "ai"):
-            cohort = active[day, role]
-            row.extend([len(cohort), sum(first[x] >= begin and datetime.fromtimestamp(first[x], BJ).date() == day for x in cohort)])
+            cohort = active.get((day, role), set())
+            new = sum(x in newcomers and datetime.fromtimestamp(first[x], BJ).date() == day for x in cohort)
+            row.extend([len(cohort), new])
             for offset in (1, 7):
                 later = day + timedelta(days=offset)
-                complete = later < complete_through and datetime.combine(day, datetime.min.time(), BJ).timestamp() >= start
-                returning = len(cohort & active[later, role])
-                row.append((SMALL if len(cohort) == 1 else
-                            f"{returning} / {ratio(returning,len(cohort))}") if complete and cohort else None)
+                if not cohort or not full_day or later >= complete_through:
+                    row.append(None)
+                    continue
+                # Union the eligible accounts and the matching pairs separately.
+                # An account may return on several pairs, or only on a later pair.
+                matches = cohort.intersection(active.get((later, role), ()))
+                eligible[offset].update(cohort)
+                returned[offset].update(matches)
+                row.append(SMALL if len(cohort) == 1 else
+                           f"{len(matches)} / {ratio(len(matches), len(cohort))}")
         daily.append(row)
     tables = [group("每日游玩", "日期 人类 首玩 次日 7日 小机 首玩 次日 7日", daily,
-                    "北京时间，按账号去重。首玩取本作首次有效使用。回访为当日与后续指定日的活跃交集人数及其占当日人数比例，仅比较完整日期。")]
+                    "按日去重，回访显示人数和比例。")]
     rounds = db.execute("""SELECT mode,turns,count(*),sum(done) FROM rounds
                            WHERE started BETWEEN ? AND ? GROUP BY mode,turns""", (start, now)).fetchall()
     total = sum(x[2] for x in rounds)
+    done_total = sum(x[3] for x in rounds)
+    summary = dict(active=len(users), first=len(newcomers), started=total, done=done_total,
+                   completion=ratio(done_total, total),
+                   note="首玩按历史首次。回访按账号去重，只计期内可完整观察次日或第 7 日的活跃账号。")
+    for role in ("human", "ai"):
+        summary[role] = dict(active=len(by_role[role]), first=len(by_role[role] & newcomers))
+    for offset, key in ((1, "next_day"), (7, "day7")):
+        n, d = len(returned[offset]), len(eligible[offset])
+        summary[key] = dict(eligible=d, returned=n if d >= 2 else None,
+                            rate=ratio(n, d) if d >= 2 else None)
     lengths = sorted({15, 20, 30, 40} | {r[1] for r in rounds})
     for index, heading, labels in [(0, "玩法", MODES), (1, "局长", {x: f"{x} 日" for x in lengths})]:
         rows = []
@@ -87,7 +121,7 @@ def aggregate(db, period, now, mode="all", start=None, *, web=False):
             done = sum(x[3] for x in selected)
             rows.append([name, count, ratio(count, total), done, ratio(done, count)])
         tables.append(group("按" + heading, heading+" 开局 占比 完局 完成率", rows,
-                            f"按所选时段开局的 {total} 局计算占比，每局只计一次。完成率为其中已完局数占该行开局数的比例。"))
+                            "按期内开局统计。"))
     stale = dict()
     for turns, days, count, owners in db.execute("""
             SELECT turns,days,count(*),count(DISTINCT owner) FROM rounds
@@ -99,12 +133,16 @@ def aggregate(db, period, now, mode="all", start=None, *, web=False):
             stale[turns, SMALL] = SMALL
     tables.append(group("连续 7 天未推进", "局长 已走天数 未完成局数",
                         [[k, d, v] for (k, d), v in stale.items()],
-                        "统计在所选时段内满 7 天未推进、目前仍停滞的局。双人取双方均已完成的天数。续玩后移出。少于两位开局者的进度不展示。"))
+                        "期内满 7 天，至今未推进。双人按共同进度。"))
     tables.append(group("主动使用", "功能 人数 使用率",
                         [[label, len(features[k]), ratio(len(features[k]), len(users))] for k, label in FEATURES.items()],
-                        f"分母为时段内的 {len(users)} 位活跃玩家，含人类和小机。排除自动刷新、查说明、查档案和单纯提交意见。"))
-    tables.extend(communication(db, begin, now, mode, web=web))
-    return dict(range=period, mode=mode, tables=tables)
+                        "使用率按活跃账号计算。"))
+    calls, commands = communication(db, begin, now, mode, web=web)
+    data = dict(range=period, mode=mode, summary=summary, communication=calls,
+                missing=MISSING, tables=tables + commands)
+    if period in ("7d", "14d", "30d"):
+        data.update(start_date=oldest.isoformat(), end_date=today.isoformat())
+    return data
 
 
 def filters(body):
@@ -121,11 +159,10 @@ def filters(body):
                 raise ValueError()
             if dates[0] > dates[1]:
                 raise ValueError()
-            end = dates[1] + timedelta(days=1)
         except (KeyError, TypeError, ValueError, OverflowError):
             raise ValueError("请填写有效的起止日期，开始日期不能晚于结束日期") from None
-        return period, mode, tuple(int(datetime.combine(d, datetime.min.time(), BJ).timestamp())
-                                   for d in (dates[0], end))
+        start, end = (int(datetime.combine(d, datetime.min.time(), BJ).timestamp()) for d in dates)
+        return period, mode, (start, end + 86400)
     if not isinstance(period, str) or period not in WINDOWS or body.keys() - {"range", "mode"}:
         raise ValueError("统计时段无效")
     return period, mode, None
@@ -135,48 +172,59 @@ def communication(db, begin, now, mode, *, web=False):
     # The denominator is the union of addressed rounds across commands, not
     # starts, caller count, or a sum of per-command round counts.
     results = []
+    totals = dict(calls=0, web=0, tools=0)
     for linked in (True, False):
         if (linked and mode == "unlinked") or (not linked and mode not in ("all", "unlinked")):
             continue
-        where = "minute BETWEEN ? AND ? AND " + ("mode<>'unlinked'" if linked else "mode='unlinked'")
+        where = "minute BETWEEN ? AND ?"
         args = [begin, now]
-        if mode != "all":
+        if mode in MODES:
             where += " AND mode=?"
             args.append(mode)
+        else:
+            # Only a recorded, known mode can contribute to per-round figures.
+            placeholders = ",".join("?" for _ in MODES)
+            where += f" AND mode {'IN' if linked else 'NOT IN'} ({placeholders})"
+            args.extend(MODES)
         calls, addressed, players, rounds = db.execute(f"""
             SELECT coalesce(sum(calls),0),sum(CASE WHEN round_key<>'' THEN calls ELSE 0 END),
                    count(DISTINCT CASE WHEN round_key<>'' THEN actor END),count(DISTINCT nullif(round_key,''))
             FROM usage WHERE {where}""", args).fetchone()
-        label = MODES.get(mode, "全部玩法") if linked else "未关联"
-        note = f"{label} · 有效调用 {calls} 次。"
+        totals["calls"] += calls
+        label = MODES.get(mode, "玩法明细") if linked else GENERAL
         if linked:
-            average = round(addressed / rounds, 2) if players >= 2 and rounds >= 2 else SMALL
+            average = None
             if rounds:
-                note += f"其中 {addressed} 次涉及 {rounds} 局，局均 {average}。"
-            note += "各指令局均仅用有归属的调用，除以筛选后涉及的全部去重对局，含跨日续局。"
+                average = round(addressed / rounds, 2) if players >= 2 and rounds >= 2 else SMALL
+            totals.update(linked=calls, addressed=addressed or 0, rounds=rounds, per_round=average)
+            note = ("每局次数只计有对局的调用，局数去重。" if rounds
+                    else "浏览等调用可能不涉及具体对局。")
         else:
-            note += "通用指令、无法确认对局及迁移前的调用单列，不计入局均。"
+            totals["unlinked"] = calls
+            note = "含查档案等及无玩法记录的旧调用，不计局均。"
         rows = []
         for cmd, count, size, people, assigned, actors in db.execute(f"""
                 SELECT cmd,sum(calls),sum(bytes),count(DISTINCT actor),
                        sum(CASE WHEN round_key<>'' THEN calls ELSE 0 END),
                        count(DISTINCT CASE WHEN round_key<>'' THEN actor END)
                 FROM usage WHERE {where} GROUP BY cmd ORDER BY 2 DESC,cmd""", args):
+            # Source is recorded in the command name, independent of mode/round attribution.
+            totals["web" if cmd.startswith("web.") else "tools"] += count
             per_round = None
             if linked and assigned:
                 per_round = round(assigned / rounds, 2) if actors >= 2 and rounds >= 2 else SMALL
             rows.append([cmd, count, round(size/count, 1) if people >= 2 else SMALL,
                          size if people >= 2 else SMALL, per_round])
-        results.append(group("游戏通信 · " + label, "指令 次数 平均字节 累计字节 局均次数", rows,
-                             note + "仅计游戏返回的 UTF-8 文本，单人样本隐藏字节与均值。"))
+        results.append(group("游戏通信 · " + label, "指令 调用次数 每次返回字节 累计返回字节 每局调用次数",
+                             rows, note))
         if web:
             # Expose the already redacted figures for layout, without parsing
             # prose or re-computing ratios from per-command rows in the client.
             summary = {"calls": calls}
             if linked:
-                summary.update(rounds=rounds, per_round=average if rounds else None)
+                summary.update(rounds=rounds, per_round=average)
             results[-1]["summary"] = summary
-    return results
+    return totals, results
 
 
 def read(server, params, *, web=False):
@@ -188,7 +236,7 @@ def read(server, params, *, web=False):
             # Do not manufacture active days beyond the current date.
             now = min(now, end-1)
         else:
-            start = since(period, now)
+            start = report_start(period, now)
         data = aggregate(db, period, now, mode, start, web=web)
         if bounds:
             data.update(start_date=params["start_date"], end_date=params["end_date"])
@@ -211,11 +259,31 @@ def csv_bytes(data):
     out = io.StringIO()
     writer = csv.writer(out)
     writer.writerow(["北京时间", data.get("start_date", data["range"]), data.get("end_date", ""),
-                     "通信玩法", MODES.get(data["mode"], "未关联" if data["mode"] == "unlinked" else "全部玩法")])
+                     "通信玩法", MODES.get(data["mode"], GENERAL if data["mode"] == "unlinked" else "全部玩法")])
+    summary = data["summary"]
+    writer.writerow(["时段汇总", summary["note"], data["missing"]])
+    writer.writerow(["身份", "活跃", "首玩"])
+    for label, counts in (("合计", summary), ("人类", summary["human"]), ("小机", summary["ai"])):
+        writer.writerow([label, counts["active"], counts["first"]])
+    writer.writerow(["开局", "完局", "完成率"])
+    writer.writerow([summary["started"], summary["done"], summary["completion"] or SMALL])
+    writer.writerow(["回访", "可观察账号", "回访账号", "回访率"])
+    for label, key in (("次日", "next_day"), ("7日", "day7")):
+        item = summary[key]
+        writer.writerow([label, item["eligible"], item["returned"] if item["returned"] is not None else SMALL,
+                         item["rate"] or SMALL])
+    calls = data["communication"]
+    writer.writerow(["总调用次数", "网页请求", "小机工具"])
+    writer.writerow([calls["calls"], calls["web"], calls["tools"]])
+    writer.writerow(["web. 前缀为网页请求，其余为小机工具。返回量按 UTF-8 文本计字节。"])
+    fields = [("calls", "调用次数"), ("linked", "玩法调用次数"), ("unlinked", GENERAL),
+              ("addressed", "涉及对局的调用"), ("rounds", "涉及局数"), ("per_round", "每局调用次数")]
+    writer.writerow([label for key, label in fields if key in calls])
+    writer.writerow([calls[key] if calls[key] is not None else SMALL for key, _ in fields if key in calls])
     for table in data["tables"]:
         writer.writerow([table["title"], table["note"]])
         writer.writerow(table["columns"])
-        writer.writerows(table["rows"])
+        writer.writerows([SMALL if value is None else value for value in row] for row in table["rows"])
     return out.getvalue().encode("utf-8-sig")
 
 

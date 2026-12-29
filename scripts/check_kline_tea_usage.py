@@ -30,8 +30,19 @@ def check(file):
         for table in tables:
             for cmd, count, *values in table["rows"]:
                 counts[cmd] += count
-                assert [cmd, str(count), *["" if x is None else str(x) for x in values]] in data
+                assert [cmd, str(count), *[stats.SMALL if x is None else str(x) for x in values]] in data
+                if mode == "independent":
+                    # One browser, known mode, no round. Bytes masked, per-round undefined.
+                    assert values == [stats.SMALL, stats.SMALL, None]
         assert sum(counts.values()) == sum(s["calls"] for s in summaries)
+        total = web["communication"]
+        web_calls = sum(n for cmd, n in counts.items() if cmd.startswith("web."))
+        assert total["calls"] == sum(counts.values())
+        assert (total["web"], total["tools"]) == (web_calls, total["calls"] - web_calls)
+        assert [str(total[k]) for k in ("calls", "web", "tools")] in data
+        assert stats.SMALL == "—"
+        for secret in ("测试正文不能出现在统计中", "explicit fixture feedback", "test-family", "test-profile"):
+            assert secret not in str(web) and secret not in str(data)
         return summaries, counts
 
     summary, counts = report()
