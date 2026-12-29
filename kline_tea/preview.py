@@ -1,7 +1,9 @@
 """Main-process gate for a private review worker. Never loaded by the worker."""
+from collections import Counter
 from contextlib import closing
 import hashlib
 import hmac
+import json
 import os
 from pathlib import Path
 import re
@@ -62,6 +64,10 @@ def roster(server, uid):
     return _snapshot(server, uid, display=False)[0]
 
 
+def _member_alias(pid):
+    return "小机·" + pid[:6]
+
+
 def _snapshot(server, uid, *, display):
     """Derive identity and local display names from the same binding snapshot."""
     settings = config()
@@ -78,7 +84,7 @@ def _snapshot(server, uid, *, display):
                   AND (SELECT count(*) FROM user_bindings x WHERE x.ai_user_id=a.id)=1
                 WHERE h.id=? AND h.is_ai=0 AND h.is_admin=1
                   AND h.deleted_at IS NULL AND h.deletion_requested_at_epoch IS NULL
-                ORDER BY b.rowid""", (display and uid == owner, owner)).fetchall()
+                ORDER BY b.rowid""", (display, owner)).fetchall()
     except (sqlite3.Error, OSError):
         raise denied() from None
     if not rows or type(uid) is not int:
@@ -92,7 +98,7 @@ def _snapshot(server, uid, *, display):
         if ai is None:
             continue
         pid = str(uuid.UUID(hex=alias(f"profile/{ai}/{binding}/{created}")[:32], version=4))
-        members.append({"id": pid, "name": "小机·" + pid[:6]})
+        members.append({"id": pid, "name": _member_alias(pid)})
         if isinstance(username, str) and username.strip():
             names[pid] = username
         if ai == uid:
@@ -104,30 +110,156 @@ def _snapshot(server, uid, *, display):
     return who, names
 
 
-def web_snapshot(server, uid, request):
-    path = urlsplit(request.get("path", "")).path
-    display = path in ("/api/profiles", "/api/solo/watch", "/api/replays", "/api/player/v3", "/api/solo")
+def response_snapshot(server, uid, request):
+    """Only game replies need labels. The caller still compares anonymous identities."""
+    if "tool" in request:
+        args = request.get("args") or {}
+        display = not (request["tool"] == "tea_scene" and args.get("op") == "tea_board"
+                       and isinstance(args.get("args"), dict) and args["args"].get("action") == "feedback")
+    else:
+        path = urlsplit(request.get("path", "")).path
+        display = path.startswith("/api/") and not path.startswith("/api/tea-art/")
+        if path == "/api/tea-social":
+            body = request.get("body") or {}
+            display = bool(body.get("action")) and body.get("board_action") != "feedback"
     return _snapshot(server, uid, display=display)
 
 
-def display_profiles(result, names):
-    """Project only the web profile fields, leaving worker data and free text intact."""
-    if not isinstance(result, dict) or result.get("error"):
-        return result
+# A name belongs to a specific role in the response, not necessarily to the
+# caller or the table being viewed. In notifications profile_id is a link.
+_NAME_IDS = {
+    "profile": "id", "profiles": "id", "humanLikedBy": "id",
+    "machineComments": "profile_id", "people": "profile_id", "shared": "profile_id",
+    "identity": "profile_id", "caller": "profile_id", "players": "profile_id",
+    "queried_players": "profile_id", "paired_agent": "profile_id",
+    "likes": "author_id", "comments": "author_id", "items": "author_id",
+    "peerInbox": "author_id", "home": "profile_id", "rows": "profile_id",
+    "training": "profile_id", "boards": "profile_id",
+}
+# Descend through game metadata only. No inspection of note bodies, moves,
+# quoted excerpts, market data, images or arbitrary user-supplied JSON.
+_GROUPS = set(_NAME_IDS) | {
+    "humanPerformanceLikes", "peerDiscussion", "subject_names", "player_names",
+    "training_scope", "review_profile", "records", "rounds", "post", "posts",
+    "replies", "chat", "messages", "message", "peerInboxHint", "duelCard",
+}
+_HINT = re.compile(r"(茶桌留笺：你有未读茶友消息。|未读茶友消息 \d+ 条：) *(\S+)(?= )")
+_RESTART = "重开会放弃这局进度。确定重开一局吗？"
 
-    def display(profile):
-        if isinstance(profile, dict) and "name" in profile:
-            pid = profile.get("id")
+
+def _notice(text, aliases):
+    if not isinstance(text, str):
+        return text
+    for prefix, suffix in (("你已走完这局，等", "走完一起对答案。"),
+                           ("", "已走完这局，正等你走完一起对答案。")):
+        ending = suffix + _RESTART if text.endswith(_RESTART) else suffix
+        if text.startswith(prefix) and text.endswith(ending):
+            label = text[len(prefix):-len(ending)]
+            if label in aliases:
+                return prefix + aliases[label] + ending
+    return text
+
+
+def _project(value, names, aliases, group=""):
+    if isinstance(value, list):
+        return [_project(item, names, aliases, group) for item in value]
+    if not isinstance(value, dict):
+        return value
+
+    view = value.copy()
+
+    def label(field, identifier=None):
+        old = value.get(field)
+        if not isinstance(old, str):
+            return
+        if identifier and identifier in value:
+            pid = value[identifier]
+            # Never fall back to a short label for an inactive or unknown ID.
             if isinstance(pid, str) and pid in names:
-                return {**profile, "name": names[pid]}
-        return profile
+                alias = _member_alias(pid)
+                # The worker adds a numeric suffix for duplicate names.
+                if old == alias or (old.startswith(alias + "·") and old[len(alias)+1:].isdigit()):
+                    view[field] = names[pid]
+        elif old in aliases:
+            view[field] = aliases[old]
 
-    view = result.copy()
-    if "profile" in view:
-        view["profile"] = display(view["profile"])
-    if isinstance(view.get("profiles"), list):
-        view["profiles"] = [display(p) for p in view["profiles"]]
+    if group in _NAME_IDS and value.get("role") != "human":
+        label("name", _NAME_IDS[group])
+    elif not group and "owner_id" in value:
+        label("name", "owner_id")
+    label("agent_name", "profile_id")
+    label("agentName", "profile_id")
+    label("owner_name", "owner_id")
+    label("author_name", "author_id")
+    if group in ("subject_names", "player_names", "names"):
+        label("agent")
+    if group in ("post", "posts", "replies"):
+        label("author", "author_id")
+        label("reply_to")
+    if group in ("chat", "message", "messages"):
+        label("sender")
+        if value.get("sender") not in ("human", "xixi"):
+            label("senderName", "sender_id")
+
+    if "finishNotice" in value:
+        view["finishNotice"] = _notice(value["finishNotice"], aliases)
+    confirm = value.get("restartConfirmation")
+    if isinstance(confirm, dict) and isinstance(confirm.get("message"), str):
+        message = _notice(confirm["message"], aliases)
+        view["restartConfirmation"] = {**confirm, "message": message}
+        if value.get("error") == confirm["message"]:
+            view["error"] = message
+
+    # Only the leading author slot is generated. Everything after it may
+    # include a verbatim quote, including more aliases and closing quotes.
+    hint = "message" if group == "peerInboxHint" else "mailHint"
+    text = value.get(hint)
+    if isinstance(text, str) and (match := _HINT.match(text)) and match[2] in aliases:
+        view[hint] = text[:match.start(2)] + aliases[match[2]] + text[match.end(2):]
+    if group in ("peerInbox", "items") and value.get("kind") == "welcome":
+        author, message = value.get("author_name"), value.get("message")
+        if isinstance(author, str) and isinstance(message, str) and message.startswith(author + " 加入了茶话会。"):
+            view["message"] = view["author_name"] + message[len(author):]
+
+    for key, child in value.items():
+        if not isinstance(child, (dict, list)):
+            continue
+        if key == "boards" and isinstance(child, dict):
+            view[key] = {title: _project(rows, names, aliases, key) for title, rows in child.items()}
+        elif key in _GROUPS or (group == "duelCard" and key == "names"):
+            view[key] = _project(child, names, aliases, key)
+        elif isinstance(child, dict) and "count" in child and isinstance(child.get("first"), dict):
+            # Gallery entries are keyed by card ID, including historical cards.
+            first = child["first"]
+            if "duelCard" in first:
+                view[key] = {**child, "first": _project(first, names, aliases, "first")}
     return view
+
+
+def display_result(result, who, names):
+    """Project only the already-authorized reply, never the worker identity."""
+    # Some engine labels lack an ID. Do not guess across a prefix collision.
+    counts = Counter(p["name"] for p in who["members"])
+    aliases = {p["name"]: names[p["id"]] for p in who["members"]
+               if p["id"] in names and counts[p["name"]] == 1}
+    if who["role"] == "human":
+        return _project(result, names, aliases)
+
+    def block(item):
+        if not isinstance(item, dict) or item.get("type") != "text" or not isinstance(item.get("text"), str):
+            return item
+        try:
+            data = json.loads(item["text"])
+        except ValueError:
+            return item
+        view = _project(data, names, aliases)
+        if view == data:
+            return item
+        return {**item, "text": json.dumps(view, ensure_ascii=False, separators=(",", ":"))}
+
+    if not isinstance(result, dict) or not isinstance(result.get("content"), list):
+        return result
+    return {**result, "content": [block(item) for item in result["content"]]}
 
 
 def authenticate(server, token, *, ai):

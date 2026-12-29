@@ -124,13 +124,13 @@ def call(server, account, request, *, timeout=38):
             stack.extend(item)
     result = exchange("/play", identity=who, request=request, timeout=timeout)
     # Long waits may outlive a binding. Never deliver an old household's reply.
-    if preview.selected() and who["role"] == "human":
-        current, names = preview.web_snapshot(server, account["id"], request)
+    if preview.selected():
+        current, names = preview.response_snapshot(server, account["id"], request)
     else:
         current, names = identity(server, account), {}
     if who != current:
         raise _McpError(-32001, "账号或绑定已变化，请重新进入")
-    return preview.display_profiles(result, names) if names else result
+    return preview.display_result(result, current, names) if names else result
 
 
 def exchange(path, *, timeout=38, **payload):
