@@ -240,7 +240,11 @@ def _play_record(game, mask, leaders, start):
     return f"{recent.month} 月 {recent.day} 日打卡"
 
 
-def _report(activity, spans, names, start, facts=None):
+def _record_limit(is_ai):
+    return annual.MCP_TOP if is_ai else 3
+
+
+def _report(activity, spans, names, start, facts=None, *, record_limit=3):
     facts = facts or {}
     masks = defaultdict(int)
     talks = 0
@@ -257,7 +261,7 @@ def _report(activity, spans, names, start, facts=None):
     for key, mask in sorted(masks.items(), key=_rank):
         last = stats.local_date(start+(mask.bit_length()-1)*stats.DAY)
         row = dict(id=key, name=names[key], days=mask.bit_count(), last=str(last))
-        if len(games) < 3:
+        if len(games) < record_limit:
             if key == "puzzle_box" and facts.get("solved"):
                 row["record"] = f"年内解开 {facts['solved']} 道谜题"
             else:
@@ -317,15 +321,16 @@ def build_reports(result, roster, start, end, accounts, sessions, duel, tarot, p
             mark(uid, "tests", stamp)
         # Frozen cumulative counts replace retained log counts, never add to them.
         evidence.update(frozen)
-        report = reports[uid] = _report(days.get(uid, {}), spans, names, start, evidence)
+        limit = _record_limit(ai)
+        report = reports[uid] = _report(days.get(uid, {}), spans, names, start, evidence, record_limit=limit)
         if uid in moments:
             report["moment"] = moments[uid]
-        for game in report["games"][:3]:
+        for game in report["games"][:limit]:
             if game["id"] not in ("duel", "turtle_soup", "tests", "puzzle_box"):
                 targets[game["id"]][uid] = ai
     details = annual_records.collect(targets, start, end, sessions=sessions, tarot=tarot)
-    for uid, report in reports.items():
-        for game in report["games"][:3]:
+    for uid, ai in roster:
+        for game in reports[uid]["games"][:_record_limit(ai)]:
             key = game["id"]
             if record := details.get(key, {}).get(uid):
                 game["record"] = record

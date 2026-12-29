@@ -1,4 +1,4 @@
-"""Offline highlights and TOP3 evidence. Never expose private source material."""
+"""Offline highlights and ranked game evidence. Never expose private source material."""
 from collections import Counter, defaultdict
 from contextlib import closing
 from datetime import datetime, timezone
@@ -403,7 +403,7 @@ def _tarot(db, owners, start, end):
 
 
 def collect(targets, start, end, *, sessions, tarot):
-    """targets[game][uid] contains only that game's top-three owners and their role."""
+    """targets[game][uid] contains only owners needing a record for this game and their role."""
     results = defaultdict(dict)
     for game, owners in targets.items():
         if game in RECORDS:
