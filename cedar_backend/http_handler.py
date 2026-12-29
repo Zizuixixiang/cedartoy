@@ -8,7 +8,7 @@ from urllib.parse import parse_qs
 
 from research_scales import SCALES
 from .personality_tests import TITLES as PERSONALITY_TESTS
-from . import travel_postcards, statistics_tech
+from . import annual_poster, travel_postcards, statistics_tech
 
 
 def do_POST(
@@ -53,6 +53,10 @@ def do_POST(
         return
     if internal_path == "/_internal/duel-gateway/abandon":
         self._handle_duel_gateway_abandon()
+        return
+
+    if internal_path == annual_poster.API:
+        annual_poster.serve(self, sys.modules[__name__]._db_connect)
         return
 
     if internal_path == "/api/annual":
@@ -346,7 +350,10 @@ def do_POST(
         isinstance(call_args, dict) and call_args.get("game") in ("aidep", "wake", "annual", "kline_tea")
         or isinstance(call_params, dict) and (call_params.get("name") == "list_games" or call_params.get("game") == "kline_tea")
     )
-    self._send_json(response, extra_headers={"Cache-Control": "no-store"} if private_result else None)
+    headers = {"Cache-Control": "no-store"} if private_result else None
+    if isinstance(call_args, dict) and call_args.get("game") == "annual" and call_args.get("action") == "poster":
+        headers["Referrer-Policy"] = "no-referrer"
+    self._send_json(response, extra_headers=headers)
 
 
 def do_GET(
@@ -377,6 +384,14 @@ def do_GET(
 
     path, _, query_string = self.path.partition("?")
     params = urllib.parse.parse_qs(query_string, keep_blank_values=True)
+
+    if path == annual_poster.PAGE:
+        self._send_html_file(Path(__file__).resolve().parents[1] / "annual.html", extra_headers={
+            **annual_poster.HEADERS,
+            "Content-Security-Policy": "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
+                                       "img-src blob:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+        })
+        return
 
     if path in {"/annual", "/annual/"}:
         self._send_html_file(Path(__file__).resolve().parents[1] / "annual.html",
@@ -699,6 +714,13 @@ def do_DELETE(self, *, __name__, nowhere_web, sys):
 
 
 def do_OPTIONS(self):
+    if self.path.partition("?")[0] == annual_poster.API:
+        self.send_response(204)
+        self.send_header("Content-Length", "0")
+        for name, value in annual_poster.HEADERS.items():
+            self.send_header(name, value)
+        self.end_headers()
+        return
     if self._is_soup_path():
         self._proxy_to_soup()
         return

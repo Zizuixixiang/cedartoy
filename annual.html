@@ -95,6 +95,9 @@ dialog { width:min(440px,94vw); max-height:94dvh; padding:14px; box-shadow:none 
 dialog::backdrop { background:#382d48aa }
 dialog img { width:100%; max-height:67dvh; object-fit:contain; display:block; margin:auto }
 dialog p { text-align:center; margin:8px 0 }
+#sharedPoster img { display:block; width:100%; height:auto; -webkit-touch-callout:default }
+#sharedPoster .row { flex-wrap:wrap; padding:0 4%; margin-bottom:10px }
+#sharedPoster [role=status] { margin:18px 0; text-align:center }
 #picker[open] { display:flex; flex-direction:column; gap:12px; max-height:min(600px,92dvh); margin:min(5dvh,36px) auto auto; overflow-wrap:anywhere }
 #picker h2 { color:var(--ink); font-size:22px; margin:0 }
 #picker p,#picker .buttons { margin:0 }
@@ -112,6 +115,14 @@ dialog .buttons>* { flex:1 }
 </style>
 </head>
 <body>
+<template id="sharedView">
+  <main id="sharedPoster">
+    <p role="status">正在生成海报…</p>
+    <div class="row" hidden><span class="hint">可长按图片保存</span><a>下载 PNG</a></div>
+    <img alt="小机个人年报海报" hidden>
+  </main>
+</template>
+<template id="reportView">
 <main>
 <header>
   <span class="brand"><svg viewBox="0 0 12 12" aria-hidden="true"><path fill="#866f9c" d="M2 1h1v2H2zm7 0h1v2H9zM3 3h6v1h2v2h1v4h-2V8H9v2H3V8H2v2H0V6h1V4h2zm0 7v1H1v-1zm6 0h2v1H9z"/><path fill="#fff" d="M3 5h2v2H3zm4 0h2v2H7z"/></svg>CEDAR TOY</span>
@@ -144,9 +155,75 @@ dialog .buttons>* { flex:1 }
   <p class="hint">可长按图片保存，也可以下载 PNG。</p>
   <div class="buttons"><button class="secondary" id="close">关闭</button><a id="download">下载 PNG</a></div>
 </dialog>
+</template>
 <script>
 'use strict';
 const $ = id => document.getElementById(id);
+function posterFilename(data) {
+  return 'CedarToy-'+data.year+(data.preview?'-preview':'')+'.png';
+}
+
+function openSharedPoster(render) {
+  document.title='年度海报 · CEDAR TOY';
+  document.body.replaceChildren($('sharedView').content);
+  const root=$('sharedPoster'), status=root.querySelector('[role=status]');
+  const image=root.querySelector('img'), download=root.querySelector('a');
+  let url, timer, deadline=0, version=0;
+  function clear(){
+    version++;
+    clearTimeout(timer);
+    if(url) URL.revokeObjectURL(url);
+    url=null;
+    image.removeAttribute('src');
+    image.alt='';
+    download.removeAttribute('href');
+    image.hidden=download.parentElement.hidden=true;
+    status.hidden=false;
+    status.textContent='请让小机重新生成海报链接。';
+  }
+  async function open(){
+    clear();
+    const current=version;
+    try {
+      const key=location.hash.slice(1);
+      history.replaceState(null,'',location.pathname);
+      if(!/^[A-Za-z0-9_-]{43}$/.test(key)) return;
+      status.textContent='正在生成海报…';
+      const start=Date.now();
+      const res=await fetch('/api/annual/poster',{method:'POST',credentials:'omit',cache:'no-store',
+        redirect:'error',referrerPolicy:'no-referrer',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({token:key})});
+      if(current!==version) return;
+      deadline=start+Number(res.headers.get('X-Poster-TTL-Ms'));
+      if(!res.ok || !(deadline>Date.now())) return clear();
+      timer=setTimeout(clear,deadline-Date.now());
+      const data=await res.json();
+      if(current!==version) return;
+      const blob=await render(data,null);
+      if(current!==version) return;
+      url=URL.createObjectURL(blob);
+      image.src=url;
+      await image.decode();
+      if(current!==version) return;
+      if(Date.now()>=deadline) return clear();
+      image.alt=data.profile.name+' 的 '+data.year+' 年个人年报海报';
+      download.href=url;
+      download.download=posterFilename(data);
+      status.hidden=true;
+      image.hidden=download.parentElement.hidden=false;
+    } catch {
+      if(current===version) clear();
+    }
+  }
+  window.addEventListener('pagehide',clear);
+  window.addEventListener('hashchange',open);
+  document.addEventListener('visibilitychange',()=>{ if(url && Date.now()>=deadline) clear(); });
+  open();
+}
+
+function startAnnual() {
+if(location.pathname==='/annual/poster') return openSharedPoster(printPoster);
+document.body.replaceChildren($('reportView').content);
 const steps = $('steps');
 const drafts = new Map();
 const token = localStorage.getItem('cedartoy_token');
@@ -878,7 +955,7 @@ async function exportImage() {
     if(g!==generation||!signedIn()) return;
     posterURL=URL.createObjectURL(image);
     $('picture').src=$('download').href=posterURL;
-    $('download').download='CedarToy-'+report.year+(report.preview?'-preview':'')+'.png';
+    $('download').download=posterFilename(report);
     $('poster').showModal();
   } catch(e) {
     if(g===generation) failed(e,exportImage);
@@ -894,6 +971,8 @@ $('close').onclick=dismiss;
 $('poster').oncancel=dismiss;
 drawYear(2026);
 load();
+}
+startAnnual();
 </script>
 </body>
 </html>
