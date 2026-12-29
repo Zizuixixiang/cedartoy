@@ -104,7 +104,9 @@ def _handle_root_mcp(payload, user_agent, path_token, client_ip, bearer_token, *
                 and isinstance(arguments, dict)
                 and arguments.get("game") == "duel"
             )
-            ai_player_id = _authenticated_ai_player_id(
+            isolated = (name in ("get_guide", "play") and isinstance(arguments, dict)
+                        and arguments.get("game") == "kline_tea")
+            ai_player_id = None if isolated else _authenticated_ai_player_id(
                 path_token or bearer_token
             )
             forced_announcement_game = (
@@ -119,7 +121,7 @@ def _handle_root_mcp(payload, user_agent, path_token, client_ip, bearer_token, *
                 duel_reminder = _duel_unread_request_reminder(ai_player_id)
             def append_feedback_reminder(content):
                 # JSON-RPC notifications have no response in which to deliver a hint.
-                if request_id is None:
+                if isolated or request_id is None:
                     return
                 raw_token = path_token or bearer_token
                 if not raw_token and name == "account" and isinstance(arguments, dict):
@@ -160,7 +162,7 @@ def _handle_root_mcp(payload, user_agent, path_token, client_ip, bearer_token, *
                         and arguments.get("action") == "transcript"):
                     result["content"] = content
                     return _json_rpc_result(request_id, result)  # Preserve exact TXT bytes and leave notices unread.
-                forced_announcement = _mcp_forced_announcement(
+                forced_announcement = None if isolated else _mcp_forced_announcement(
                     ai_player_id, forced_announcement_game
                 )
                 if forced_announcement:
@@ -177,7 +179,7 @@ def _handle_root_mcp(payload, user_agent, path_token, client_ip, bearer_token, *
                 content = [
                     {"type": "text", "text": error_text}
                 ]
-                forced_announcement = _mcp_forced_announcement(
+                forced_announcement = None if isolated else _mcp_forced_announcement(
                     ai_player_id, forced_announcement_game
                 )
                 if forced_announcement:
@@ -192,7 +194,7 @@ def _handle_root_mcp(payload, user_agent, path_token, client_ip, bearer_token, *
                 content = [
                     {"type": "text", "text": f"【cedartoy服务错误】{exc}"}
                 ]
-                forced_announcement = _mcp_forced_announcement(
+                forced_announcement = None if isolated else _mcp_forced_announcement(
                     ai_player_id, forced_announcement_game
                 )
                 if forced_announcement:

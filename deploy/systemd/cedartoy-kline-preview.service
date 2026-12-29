@@ -1,0 +1,37 @@
+[Unit]
+Description=CedarToy isolated simulated market preview (494ec02b)
+ConditionPathExists=/srv/cedartoy-kline-preview/runtime-494ec02b/cedar.json
+ConditionPathExists=/srv/cedartoy-kline-preview/worker/service.mjs
+
+[Service]
+Type=simple
+User=cedar-tea-preview
+Group=cedar-tea-preview
+WorkingDirectory=/srv/cedartoy-kline-preview/worker
+StateDirectory=cedartoy-kline-preview
+StateDirectoryMode=0700
+UMask=0077
+ExecStart=/usr/bin/env -i KLINE_TEA_MODE=review KLINE_PREVIEW_WORKER=1 KLINE_TEA_RELEASE=/srv/cedartoy-kline-preview/runtime-494ec02b KLINE_TEA_RUNTIME=/var/lib/cedartoy-kline-preview /opt/cedartoy-runtime/node22/bin/node --permission --allow-fs-read=/srv/cedartoy-kline-preview/worker --allow-fs-read=/srv/cedartoy-kline-preview/runtime-494ec02b --allow-fs-read=/var/lib/cedartoy-kline-preview --allow-fs-write=/var/lib/cedartoy-kline-preview /srv/cedartoy-kline-preview/worker/service.mjs
+ExecStopPost=/usr/bin/rm -f /var/lib/cedartoy-kline-preview/game.sock
+TimeoutStopSec=45s
+Restart=on-failure
+RestartSec=10s
+PrivateNetwork=yes
+# getifaddrs() uses route netlink for the worker's loopback-only check.
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+IPAddressDeny=any
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectProc=invisible
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+PrivateTmp=yes
+PrivateDevices=yes
+InaccessiblePaths=-/opt/cedartoy -/opt/cedar-workspaces -/etc/cedartoy -/etc/supervisor -/srv/cedartoy-kline-preview/494ec02b -/srv/cedartoy-kline -/var/lib/cedartoy-kline
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+CapabilityBoundingSet=
+LimitCORE=0
+# No Install target. Start manually, never as part of the production unit.

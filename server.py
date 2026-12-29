@@ -50,6 +50,8 @@ from save_locks import save_directory_locks
 import game_activity
 import jungle_author_stats
 import wake_author_stats
+import kline_tea
+from kline_tea import feedback as kline_feedback, stats as kline_stats
 
 # Shared accounting implementation also imported by the standalone soup service.
 api_costs = import_module("turtle-soup.backend.api_costs")
@@ -1307,14 +1309,15 @@ def _account_username_aliases(user):
     )
 
 
-def _current_account(raw_token, *, allow_pending_deletion=False, diagnostic=None):
+def _current_account(raw_token, *, allow_pending_deletion=False, diagnostic=None, read_only=False):
     return auth._current_account(
         raw_token, allow_pending_deletion=allow_pending_deletion,
         diagnostic=diagnostic,
         AI_OPAQUE_TOKEN_FORMAT_VERSION=AI_OPAQUE_TOKEN_FORMAT_VERSION,
         AI_OPAQUE_TOKEN_PREFIX=AI_OPAQUE_TOKEN_PREFIX,
         _McpError=_McpError,
-        _db_connect=_db_connect,
+        read_only=read_only,
+        _db_connect=(lambda: closing(_read_only_connect(TURTLE_DB_PATH))) if read_only else _db_connect,
         _jwt_decode=_jwt_decode,
         _jwt_unverified_payload=_jwt_unverified_payload,
         _opaque_ai_token_hash=_opaque_ai_token_hash,
@@ -3082,7 +3085,7 @@ ANTI_ADDICTION_DEFAULT_LOCK_MINUTES = anti_addiction.ANTI_ADDICTION_DEFAULT_LOCK
 ANTI_ADDICTION_DEFAULT_ALLOW_SELF_RESET = anti_addiction.ANTI_ADDICTION_DEFAULT_ALLOW_SELF_RESET
 IDENTITY_GAMES = IDENTITY_GAMES | research_scales.MCP_GAMES | frozenset(personality_tests.TITLES)
 ANTI_ADDICTION_TEST_GAMES = anti_addiction.ANTI_ADDICTION_TEST_GAMES | research_scales.MCP_GAMES | frozenset(personality_tests.TITLES)
-ANTI_ADDICTION_MINI_GAMES = anti_addiction.ANTI_ADDICTION_BASE_MINI_GAMES | frozenset(VENDOR_GAMES) | {"shared_craft"}
+ANTI_ADDICTION_MINI_GAMES = anti_addiction.ANTI_ADDICTION_BASE_MINI_GAMES | frozenset(VENDOR_GAMES) | {"shared_craft", "kline_tea"}
 
 
 def _guest_player_id(raw):
@@ -3701,6 +3704,8 @@ def _tool_list_games(path_token=None, *, arguments=None):
         f"turtle_soup·海龟汤·南山君 | duel·双弈·南山君&Clio | tarot·{RITUAL_DISPLAY_NAME}·林默Moon | ai_life·AI人生桌游·乐诶雷女士 | detroit·底特律：变人·如火如風的容 | fishing·AI钓鱼·初一 | bar·空杯俱乐部·西兰花 | forest·格林童话境遇·阿尢 | moonlit·月幕万象·苏苏脆脆 | eco·瓶中生态·南山君&Clio | ciyuwu·词与物·{AUTHORS['ciyuwu']['name'].split('（', 1)[0]} | leek·韭菜修炼之道·贰拾壹 | delve·下矿·包工头 | nowhere·乌有乡·{AUTHORS['nowhere']['name'].split('（', 1)[0]} | travel·旅行·沈澈&sevenleft | arcade·街机厅·多肉饲养员 | burger·午间汉堡铺·飞鸢 | crucible_echoes·坩埚余响·athok | jungle·雨林求生·忍柒&许衡 | imitator_td·植物大战丧尸随机版·すみか | puzzle_box·解谜盲盒·Runsheng_ | memoria·Memoria Station·雨刀 | white_room·白房间·雨刀 | candle·烛·略略 | wake·唤醒叙事·略略 | shared_craft·共同手作间·嘞噫黎 | market·出门买菜上桌吃饭·{AUTHORS['market']['name'].split('（', 1)[0]} | workkk·AI打工人·💤 | garden_cat·花园与猫咪·乐诶雷女士 | "
         f"{camping_label}·露营广场·乐诶雷女士"
     )
+    if kline_tea.enabled() and (not kline_tea.preview.selected() or kline_tea.preview.listed(sys.modules[__name__], path_token)):
+        games += " | kline_tea·K线茶话会·西宁&徵远"
     if autochess_adapter.enabled():
         games += " | autochess·弈间·江川雪"
     extra = " | ".join(f"{game}·{research_scales.RESEARCH_TITLES[game]}·{research_scales.SCALES[game].spec.get('author_short', research_scales.SCALES[game].spec['author'].split(',')[0])}" for game in sorted(research_scales.MCP_GAMES))
@@ -3742,6 +3747,7 @@ _STATS_AUTHOR_LISTS = {
     "autochess": "AUTOCHESS_AUTHOR_USER_IDS",
     "jungle": "JUNGLE_AUTHOR_USER_IDS",
     "wake": "WAKE_AUTHOR_USER_IDS",
+    "kline_tea": "KLINE_TEA_AUTHOR_USER_IDS",
 }
 
 
@@ -3749,6 +3755,12 @@ def _can_view_game_stats(game, authenticated_id):
     """Only call with the ID established by platform authentication for this request."""
     if game not in _STATS_AUTHOR_LISTS or type(authenticated_id) is not int or authenticated_id <= 0:
         return False
+    if game == kline_tea.GAME and kline_tea.preview.selected():
+        try:
+            kline_tea.preview.roster(sys.modules[__name__], authenticated_id)
+            return True
+        except _McpError:
+            return False
     with closing(_read_only_connect(TURTLE_DB_PATH)) as conn:
         row = conn.execute("SELECT is_admin FROM toy_users WHERE id=? AND deleted_at IS NULL",
                            (authenticated_id,)).fetchone()
@@ -3765,6 +3777,14 @@ def _read_game_stats(game, account, params):
         raise _McpError(-32001, "未获本游戏统计查看授权")
     if game == "autochess":
         return autochess_adapter._fetch_author_stats(account, params.get("range", "1h"))
+    if game == "kline_tea":
+        kline_tea.require_enabled()
+        try:
+            return kline_stats.read(sys.modules[__name__], params)
+        except ValueError as exc:
+            raise _McpError(-32602, str(exc)) from None
+        except (sqlite3.Error, OSError):
+            raise _McpError(-32603, "暂时无法读取统计") from None
     if game not in {"jungle", "wake"}:
         raise _McpError(-32602, "未知的游戏统计")
     period = params.get("range", "7d")
@@ -3781,15 +3801,29 @@ def _read_game_stats(game, account, params):
 def _stats_guide(game, data, token):
     if token:
         try:
-            allowed = _can_view_game_stats(game, _current_account(token)["id"])
+            user = (_current_account(token, read_only=True) if game == "kline_tea" and kline_tea.preview.selected()
+                    else _current_account(token))
+            if game == "kline_tea" and user.get("is_ai"):
+                view, handle = kline_feedback.grants(sys.modules[__name__], user)
+                if view:
+                    data["guide"] += '\n本作意见簿 action="feedback"，params 可传 page。'
+                if handle:
+                    data["guide"] += ('回复 feedback_reply 或结单 feedback_close，params 复制条目的 ref、revision，'
+                                      '传本次唯一 client_id，重试不变。回复另传 body（1–600 字），仅 can_reply 为真时可回复。')
+            allowed = _can_view_game_stats(game, user["id"]) and (game != "kline_tea" or user.get("is_ai"))
         except (_McpError, sqlite3.Error, OSError):
             allowed = False
         if allowed:
             periods = "10m/1h/6h/12h/24h" if game == "autochess" else "/".join(jungle_author_stats.WINDOWS)
             if game == "wake":
                 periods = "/".join(wake_author_stats.WINDOWS)
+            if game == "kline_tea":
+                periods = "/".join(kline_stats.WINDOWS)
             data["guide"] += (f'\n\n【本作管理统计·只读】play(game="{game}", action="stats", '
                               f'params={{"range":"1h"}})；可选 {periods}，仅返回匿名聚合数据。')
+            if game == "kline_tea":
+                data["guide"] += ('\n通信筛选 mode=all/human_solo/agent_solo/sync/independent/unlinked。'
+                                  '自选 range=custom，start_date 和 end_date 用 YYYY-MM-DD，北京时间含首尾，可与 mode 同用。')
     return json.dumps(data, ensure_ascii=False)
 
 
@@ -3811,6 +3845,17 @@ def _tool_get_guide(arguments, *, path_token=None):
             else:
                 guide += "\n" + (GUIDE_DIR / "_feedback_admin.md").read_text(encoding="utf-8")
         return json.dumps({"game": game, "guide": guide}, ensure_ascii=False)
+    if game == "kline_tea":
+        kline_tea.require_enabled()
+        if kline_tea.preview.selected():
+            kline_tea.preview.authenticate(sys.modules[__name__], path_token, ai=True)
+        guide = (kline_tea.ROOT / "guide.txt").read_text(encoding="utf-8")
+        if kline_tea.preview.selected():
+            guide = guide.replace("无绑定时使用独立个人空间，仅开 agent_solo。", "仅当前绑定的授权总管可用。")
+            guide += "内部试玩·模拟行情。"
+        if os.getenv("KLINE_TEA_MODE") == "review":
+            guide += "隔离试用仅含模拟行情。"
+        return _stats_guide(game, {"game": game, "guide": guide}, path_token)
     if game == "autochess":
         guide = (Path(__file__).resolve().parent / "autochess_adapter/guide.txt").read_text()
         return _stats_guide(game, {"game": game, "guide": guide}, path_token)
@@ -4177,6 +4222,46 @@ def _tool_play(
         except annual.Error as exc:
             raise _McpError(-32003 if exc.status == 403 else -32602, str(exc)) from None
         return json.dumps(result, ensure_ascii=False, separators=(",", ":"))
+    if arguments.get("game") == "kline_tea":
+        kline_tea.require_enabled()
+        private = kline_tea.preview.selected()
+        user = (kline_tea.preview.authenticate(sys.modules[__name__], path_token, ai=True)
+                if private else authenticated_account or _current_account(path_token))
+        if not user.get("is_ai"):
+            raise _McpError(-32001, "请使用人类网页入口")
+        action = arguments.get("action")
+        if action in ("stats", "feedback", "my_feedback", "feedback_reply", "feedback_close"):
+            params = _deserialize_object_param(arguments.get("params"), "params")
+            if params is not None and not isinstance(params, dict):
+                raise _McpError(-32602, "params 必须是对象")
+            if action != "stats":
+                value = kline_feedback.execute(sys.modules[__name__], user, action, params or {})
+                return json.dumps(value, ensure_ascii=False)
+            return json.dumps(_read_game_stats("kline_tea", user, params or {}), ensure_ascii=False)
+        if private:
+            # Never enter platform play bookkeeping, announcements, saves or history.
+            result = kline_tea.play(sys.modules[__name__], user, arguments)
+            kline_tea.preview.authenticate(sys.modules[__name__], path_token, ai=True)
+            return result
+        context = _anti_addiction_context("kline_tea", user, str(user["id"]))
+        if action == "rest":
+            return json.dumps(_anti_addiction_rest(context, str(user["id"])), ensure_ascii=False)
+        blocked = _anti_addiction_preflight("kline_tea", context)
+        if blocked:
+            return json.dumps(blocked, ensure_ascii=False)
+        result = kline_tea.play(sys.modules[__name__], user, arguments)
+        if not result.fields.get("isError"):
+            text = result.content[0]["text"]
+            try:
+                value = json.loads(text)
+            except ValueError:
+                value = {"text": text}
+            value = _finalize_play_response(
+                value, game="kline_tea", action=action, account_user=user,
+                account_player_id=str(user["id"]), guest_player_id=None, slot=1,
+                anti_context=context, announce_player_id=str(user["id"]), activity_params={})
+            result.content[0]["text"] = json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+        return result
     if arguments.get("game") == "shared_craft":
         maintenance = _game_maintenance("shared_craft")
         if maintenance:
@@ -4975,6 +5060,8 @@ class CedarToyHandler(BaseHTTPRequestHandler):
             )
 
     def do_POST(self):
+        if self.path.startswith(kline_tea.PAGE):
+            return kline_tea.serve(self, sys.modules[__name__])
         if wake_author_stats.handles(self.path):
             return wake_author_stats.serve(self, sys.modules[__name__])
         if jungle_author_stats.handles(self.path):
@@ -5037,6 +5124,8 @@ class CedarToyHandler(BaseHTTPRequestHandler):
         )
 
     def do_GET(self):
+        if self.path.startswith(kline_tea.PAGE):
+            return kline_tea.serve(self, sys.modules[__name__])
         if wake_author_stats.handles(self.path):
             return wake_author_stats.serve(self, sys.modules[__name__])
         if jungle_author_stats.handles(self.path):
@@ -5106,6 +5195,8 @@ class CedarToyHandler(BaseHTTPRequestHandler):
         )
 
     def do_OPTIONS(self):
+        if self.path.startswith(kline_tea.PAGE):
+            return kline_tea.serve(self, sys.modules[__name__])
         if wake_author_stats.handles(self.path):
             return wake_author_stats.serve(self, sys.modules[__name__])
         if jungle_author_stats.handles(self.path):
@@ -8179,6 +8270,8 @@ a{{color:#c9afff}}
             logger.error("tarot homepage integration unavailable: %s", exc)
             self._send_html_file(TOY_INDEX_PATH)
             return
+        if kline_tea.enabled() and not kline_tea.preview.selected():
+            source = source.replace("/* isolated review card */", json.dumps(kline_tea.card(), ensure_ascii=False) + ",")
         source = _prefill_puzzle_box_homepage_metric(source)
         try:
             body = TAROT_WEB.homepage_index(source)

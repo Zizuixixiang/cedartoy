@@ -264,6 +264,20 @@ class IngressTests(unittest.IsolatedAsyncioTestCase):
         self.assertLessEqual(intervals[2][2],intervals[2][3])
         self.assertEqual(len(backend),2)
 
+    async def test_preview_does_not_measure_gateway_or_main(self):
+        async def upstream(request):
+            return self.main_response(json.loads(request.content), dict(request.headers))
+        with patch.object(tech, 'submit') as submit:
+            async with httpx.AsyncClient(transport=httpx.MockTransport(upstream)) as client:
+                app = edge.create_app(http_client=client, shared_secret='test-secret', statistics=True)
+                async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test') as outer:
+                    for name in ('get_guide', 'play'):
+                        call = {'id':1, 'method':'tools/call', 'params':{'name':name, 'arguments':{'game':'kline_tea'}}}
+                        self.main_response(call, {})
+                        response = await outer.post('/mcp', json=call)
+                        self.assertEqual(response.headers['Cache-Control'], 'no-store')
+            submit.assert_not_called()
+
     async def test_switch_retry_and_exhaustion(self):
         costs = import_module('turtle-soup.backend.api_costs')
         @costs.count_pool_switches

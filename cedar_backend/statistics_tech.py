@@ -122,6 +122,14 @@ def measuring_wait(enabled):
             call.wb = call.now()
 
 
+def isolated_game_call(payload):
+    params = payload.get("params") if isinstance(payload, dict) else None
+    if not isinstance(params, dict) or params.get("name") not in ("play", "get_guide"):
+        return False
+    args = params.get("arguments")
+    return isinstance(args, dict) and args.get("game") == "kline_tea"
+
+
 def begin():
     call = Call()
     return call, _current.set(call)

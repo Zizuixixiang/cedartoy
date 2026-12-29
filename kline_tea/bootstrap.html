@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>4399 · CEDAR TOY</title>
+<p role="status">正在核验登录状态…</p><a href="/">返回 4399</a>
+<script>
+(async () => {
+  const token = () => localStorage.getItem('cedartoy_token');
+  const who = token();
+  try {
+    if (!who) throw Error();
+    const response = await fetch(location.pathname, {method:'POST', credentials:'omit',
+      cache:'no-store', redirect:'error', signal:AbortSignal.timeout(10000),
+      headers:{Authorization:'Bearer '+who,'Content-Type':'application/json'}, body:'{}'});
+    if (!response.ok || !response.headers.get('Content-Type')?.startsWith('text/html')) throw Error();
+    const html = await response.text();
+    if (token() !== who) throw Error();
+    document.open();
+    document.write(html);
+    document.close();
+  } catch {
+    document.querySelector('p').textContent = '入口不可用，请返回 4399 核验登录状态。';
+  }
+})();
+</script></html>

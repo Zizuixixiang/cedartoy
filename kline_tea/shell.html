@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>K线茶话会 · CEDAR TOY</title>
+<style>
+body{margin:0;background:#f6f2ee;color:#27231f;font:14px/1.5 system-ui,sans-serif}
+main{margin:12vh auto;padding:16px;max-width:32rem}a{color:#245d60;display:inline-block;padding:12px 0}
+iframe{display:block;border:0;width:100%;height:100dvh}
+</style>
+<main><p role="status">正在进入茶话会…</p><a href="/">返回 4399</a></main>
+<script>
+'use strict';
+const main=document.querySelector('main');
+const token=()=>localStorage.getItem('cedartoy_token');
+const who=token();
+let frame,port,page,nonce,stopped=false;
+function stop(reason) {
+  stopped=true; port?.close(); frame?.remove(); page=null; nonce=null;
+  main.hidden=false; main.querySelector('p').textContent=reason;
+}
+async function post(request) {
+  if (!who || who!==token()) throw Error('请回到 4399 登录后再进入。');
+  const res=await fetch('/kline-tea/game',{method:'POST',credentials:'omit',redirect:'error',
+    headers:{Authorization:'Bearer '+who,'Content-Type':'application/json'},
+    body:JSON.stringify(request),signal:AbortSignal.timeout(35000)});
+  if (stopped || who!==token() || [401,403,404].includes(res.status)) throw Error('登录已变化，请重新进入。');
+  return {status:res.status,value:await res.json()};
+}
+function show(query) {
+  if (stopped || who!==token()) return;
+  port?.close(); frame?.remove();
+  frame=document.createElement('iframe');
+  frame.title='K线茶话会';
+  frame.setAttribute('sandbox','allow-scripts allow-modals allow-forms');
+  nonce=crypto.randomUUID();
+  const config=JSON.stringify({__teaQuery:query,__teaNonce:nonce}).replaceAll('<','\\u003c');
+  frame.srcdoc=page.replace('<script>',()=>'<script>Object.assign(window,'+config+');');
+  main.hidden=true;
+  document.body.append(frame);
+}
+window.addEventListener('message',event=>{
+  if (!nonce || event.source!==frame.contentWindow || event.origin!=='null' ||
+      event.data?.ready!==nonce || event.ports.length!==1) return;
+  nonce=null;
+  const channel=port=event.ports[0];
+  channel.onmessage=async ({data})=>{
+    if (channel!==port) return;
+    if (typeof data.navigate==='string' && data.navigate.length<2048) return show(data.navigate);
+    const {path,body,intent}=data.request||{};
+    if (typeof path!=='string'||!path.startsWith('/api/')) return;
+    try { channel.postMessage({id:data.id,...await post({path,body,intent})}); }
+    catch(e) {
+      if (who!==token() || e.message.startsWith('登录')) stop('登录已变化，请重新进入。');
+      else channel.postMessage({id:data.id,status:503,value:{error:'连接中断，请重试。'}});
+    }
+  };
+});
+window.addEventListener('storage',()=>{if(who!==token())stop('登录已变化，请重新进入。');});
+window.addEventListener('pagehide',()=>stop('请重新进入。'));
+async function recheck() {
+  if (stopped || !page || document.hidden) return;
+  try { await post({path:'/api/profiles'}); }
+  catch { stop('无法确认当前权限，请重新进入。'); }
+}
+document.addEventListener('visibilitychange',recheck);
+setInterval(recheck,30000);
+window.addEventListener('pageshow',e=>{if(e.persisted)location.reload();});
+post({path:'/'}).then(({value})=>{
+  if (!value.page) return stop(value.error||'茶话会暂时不可用。');
+  page=value.page; show('');
+}).catch(()=>stop(who?'连接中断，请刷新重试。':'请回到 4399 登录后再进入。'));
+</script></html>

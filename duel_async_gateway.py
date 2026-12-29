@@ -824,6 +824,7 @@ def create_app(
         game = args.get("game") if isinstance(args, dict) and _is_root_mcp_path(request.url.path) else None
         # Without a shared hop proof ordinary proxied calls are counted by main.
         request.scope["measure_tool"] = ("statistics_call" in request.scope and is_call and "id" in payload
+            and not statistics_tech.isolated_game_call(payload)
             and (bool(request.app.state.shared_secret) or game in ("autochess", "duel")))
         if game == "autochess":
             if trace is not None:

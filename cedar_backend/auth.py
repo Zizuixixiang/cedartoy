@@ -306,7 +306,7 @@ def _create_account_token(user, *,
     return token
 
 
-def _current_account(raw_token, *, allow_pending_deletion,
+def _current_account(raw_token, *, allow_pending_deletion, read_only=False,
     AI_OPAQUE_TOKEN_FORMAT_VERSION,
     AI_OPAQUE_TOKEN_PREFIX,
     _McpError,
@@ -395,7 +395,7 @@ def _current_account(raw_token, *, allow_pending_deletion,
             return user
         if diagnostic is not None:
             diagnostic("activity_update")
-        if update_activity(conn, user_id, user.get("last_active_at")):
+        if not read_only and update_activity(conn, user_id, user.get("last_active_at")):
             if diagnostic is not None:
                 diagnostic("activity_committed")
             user = _row_dict(conn.execute("SELECT * FROM toy_users WHERE id = ?", (user_id,)).fetchone())

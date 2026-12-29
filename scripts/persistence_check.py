@@ -494,6 +494,13 @@ if __name__ == "__main__":
         sys.exit(subprocess.call([
             os.environ.get("AUTOCHESS_TEST_NODE", "node"), "--import", "tsx", "test/cedartoy-persistence.ts",
         ], cwd=ROOT / "vendor" / "autochess"))
+    if sys.argv[1:] == ["--kline-tea"]:
+        if not all(os.getenv(key) for key in ("KLINE_TEST_SOURCE", "KLINE_TEST_NODE")):
+            sys.exit("需要隔离网络、KLINE_TEST_SOURCE 和 KLINE_TEST_NODE，见 docs/KLINE_TEA.md")
+        sys.exit(subprocess.call([
+            sys.executable, "-m", "unittest", "-v",
+            "tests_toy.test_kline_tea.Integration.test_rounds_persistence",
+        ], cwd=ROOT))
     if sys.argv[1:] == ["--shared-craft"]:
         # Bound account rooms cannot use the legacy guest runner. This targeted
         # chain creates disposable accounts and all stores under TemporaryDirectory.
@@ -556,5 +563,5 @@ if __name__ == "__main__":
             "tests.test_monopoly_integration.MonopolyIntegrationTests.test_build_sell_mortgage_redeem_and_consensual_trade_are_persisted",
         ], cwd=duel))
     if sys.argv[1:]:
-        sys.exit("用法：persistence_check.py [--memoria|--garden-cat|--autochess|--duel-monopoly|--duel-bomb-plane|--duel-carcassonne|--duel-ka-wu-xing|--duel-liars-bar|--nowhere|--jungle|--wake|--candle|--deeptalk|--research-scales|--personality-tests|--shared-craft]")
+        sys.exit("用法：persistence_check.py [--memoria|--garden-cat|--autochess|--duel-monopoly|--duel-bomb-plane|--duel-carcassonne|--duel-ka-wu-xing|--duel-liars-bar|--nowhere|--jungle|--wake|--candle|--deeptalk|--research-scales|--personality-tests|--shared-craft|--kline-tea]")
     sys.exit(main())

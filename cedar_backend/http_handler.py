@@ -8,7 +8,7 @@ from urllib.parse import parse_qs
 
 from research_scales import SCALES
 from .personality_tests import TITLES as PERSONALITY_TESTS
-from . import travel_postcards
+from . import travel_postcards, statistics_tech
 
 
 def do_POST(
@@ -300,7 +300,7 @@ def do_POST(
         self._send_empty(status=202)
         return
 
-    if payload.get("method") == "tools/call" and "id" in payload:
+    if payload.get("method") == "tools/call" and "id" in payload and not statistics_tech.isolated_game_call(payload):
         start = getattr(self, "_start_tool_statistics", None)
         if start is not None:
             start()
@@ -342,7 +342,10 @@ def do_POST(
         )
     call_params = payload.get("params")
     call_args = call_params.get("arguments") if isinstance(call_params, dict) else None
-    private_result = isinstance(call_args, dict) and call_args.get("game") in ("aidep", "wake", "annual")
+    private_result = (
+        isinstance(call_args, dict) and call_args.get("game") in ("aidep", "wake", "annual", "kline_tea")
+        or isinstance(call_params, dict) and (call_params.get("name") == "list_games" or call_params.get("game") == "kline_tea")
+    )
     self._send_json(response, extra_headers={"Cache-Control": "no-store"} if private_result else None)
 
 
