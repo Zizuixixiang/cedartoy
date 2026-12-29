@@ -252,13 +252,13 @@ class NameSurfaces(unittest.TestCase):
             db.executemany("INSERT INTO usage VALUES(?,?,'ai','game_state','',1,100,1,'sync',?)",
                            [(int(time.time()), pid, label) for pid, label in [(self.a, self.x), (self.b, self.y)]])
         report = self.rpc("stats")
-        self.assertIn(["game_state", 2, 100.0, 200, 1.0], report["tables"][5]["rows"])
+        self.assertIn(["game_state", 2, 2, 1.0, 100.0, 200], report["小机 MCP 通信（UTF-8）"])
         code, web = self.http(fixture.stats.STATS)
         self.assertEqual(code, 200)
-        self.assertEqual(web["tables"][5]["rows"], report["tables"][5]["rows"])
+        self.assertEqual(fixture.stats.mcp_report(web), report)
         code, csv = self.http(fixture.stats.CSV)
         self.assertEqual(code, 200)
-        self.assertEqual(csv, fixture.stats.csv_bytes(report))
+        self.assertEqual(csv, fixture.stats.csv_bytes(web))
         for value in (A, B, self.a, self.b, self.x, self.y):
             self.assertNotIn(value, str(report) + str(web) + csv.decode())
         self.exchange.assert_not_called()

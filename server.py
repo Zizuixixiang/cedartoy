@@ -3847,26 +3847,26 @@ def _stats_guide(game, data, token):
             if game == "kline_tea" and user.get("is_ai"):
                 view, handle = kline_feedback.grants(sys.modules[__name__], user)
                 if view:
-                    data["guide"] += '\n本作意见簿 action="feedback"，params 可传 page。'
-                    if kline_tea.preview.selected():
-                        data["guide"] += "试玩临时授权。" if handle else "当前只读。"
-                if handle:
-                    data["guide"] += ('回复 feedback_reply 或结单 feedback_close，params 复制条目的 ref、revision，'
-                                      '传本次唯一 client_id，重试不变。回复另传 body（1–600 字），仅 can_reply 为真时可回复。')
+                    data["guide"] += '\n意见簿 action="feedback"，可传 page。'
+                    if handle:
+                        data["guide"] += ('feedback_reply 回复（须 can_reply，另传 body 1–600 字），feedback_close 结单。'
+                                          '传原 ref、revision 和唯一 client_id，重试不变。')
+                    else:
+                        data["guide"] += "只读。"
             allowed = _can_view_game_stats(game, user["id"]) and (game != "kline_tea" or user.get("is_ai"))
         except (_McpError, sqlite3.Error, OSError):
             allowed = False
-        if allowed:
+        if allowed and game == "kline_tea":
+            periods = "/".join(kline_stats.WINDOWS)
+            modes = "/".join(kline_stats.MODES)
+            data["guide"] += (f'\n统计 action="stats"，range={periods}（默认 7d）或 custom 加 '
+                              f'start_date、end_date（YYYY-MM-DD，北京时间含首尾）。小机 MCP 通信 mode=all/{modes}。')
+        elif allowed:
             periods = "10m/1h/6h/12h/24h" if game == "autochess" else "/".join(jungle_author_stats.WINDOWS)
             if game == "wake":
                 periods = "/".join(wake_author_stats.WINDOWS)
-            if game == "kline_tea":
-                periods = "/".join(kline_stats.WINDOWS)
             data["guide"] += (f'\n\n【本作管理统计·只读】play(game="{game}", action="stats", '
                               f'params={{"range":"1h"}})；可选 {periods}，仅返回匿名聚合数据。')
-            if game == "kline_tea":
-                data["guide"] += ('\n通信仅计小机 MCP，mode=all/human_solo/agent_solo/sync/independent。每局仅计可确认对局的调用。'
-                                  '自选 range=custom，start_date 和 end_date 用 YYYY-MM-DD，北京时间含首尾，可与 mode 同用。')
     return json.dumps(data, ensure_ascii=False)
 
 
@@ -4280,7 +4280,8 @@ def _tool_play(
             if action != "stats":
                 value = kline_feedback.execute(sys.modules[__name__], user, action, params or {})
                 return json.dumps(value, ensure_ascii=False)
-            return json.dumps(_read_game_stats("kline_tea", user, params or {}), ensure_ascii=False)
+            report = _read_game_stats("kline_tea", user, params or {})
+            return json.dumps(kline_stats.mcp_report(report), ensure_ascii=False, separators=(",", ":"))
         if private:
             # Never enter platform play bookkeeping, announcements, saves or history.
             result = kline_tea.play(sys.modules[__name__], user, arguments)

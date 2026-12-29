@@ -218,10 +218,10 @@ def communication(db, begin, now, mode, *, web=False):
     args = [*MODES, begin, now]
     if mode != "all":
         args.append(mode)
-    calls, addressed, players, rounds, size, people = db.execute(source + """
+    calls, addressed, players, rounds, size = db.execute(source + """
         SELECT coalesce(sum(calls),0),sum(CASE WHEN game IS NOT NULL THEN calls ELSE 0 END),
                count(DISTINCT CASE WHEN game IS NOT NULL THEN actor END),count(DISTINCT game),
-               sum(bytes),count(DISTINCT actor)
+               sum(bytes)
         FROM tools""", args).fetchone()
 
     def per_round(count, people):
@@ -229,22 +229,22 @@ def communication(db, begin, now, mode, *, web=False):
             return None
         return round(count / rounds, 2) if people >= 2 and rounds >= 2 else SMALL
 
-    def byte_stats(count, size, people):
+    def byte_stats(count, size):
         if not count:
             return None, None
-        return (round(size / count, 1), size) if people >= 2 else (SMALL, SMALL)
+        return round(size / count, 1), size
 
-    average, cumulative = byte_stats(calls, size, people)
+    average, cumulative = byte_stats(calls, size)
     totals = dict(calls=calls, addressed=addressed or 0, rounds=rounds, per_round=per_round(addressed, players),
                   bytes_per_call=average, bytes=cumulative)
     rows = []
     tool_rounds = {}
-    for cmd, count, size, people, assigned, actors, games in db.execute(source + """
-            SELECT cmd,sum(calls),sum(bytes),count(DISTINCT actor),
+    for cmd, count, size, assigned, actors, games in db.execute(source + """
+            SELECT cmd,sum(calls),sum(bytes),
                    sum(CASE WHEN game IS NOT NULL THEN calls ELSE 0 END),
                    count(DISTINCT CASE WHEN game IS NOT NULL THEN actor END),count(DISTINCT game)
             FROM tools GROUP BY cmd ORDER BY 2 DESC,cmd""", args):
-        rows.append([cmd, count, *byte_stats(count, size, people), per_round(assigned, actors)])
+        rows.append([cmd, count, *byte_stats(count, size), per_round(assigned, actors)])
         tool_rounds[cmd] = games
     table = group("小机 MCP 通信", "工具 调用次数 每次返回字节 累计返回字节 每局调用次数", rows,
                   "每局调用次数仅计有对局的调用，统一除以筛选范围内的去重局数。返回文本按 UTF-8 计。")
@@ -283,33 +283,63 @@ def report_db(server):
         raise
 
 
+def _summary_tables(data, *, compact=False):
+    """The same row order and units for CSV and the MCP table projection."""
+    summary = data["summary"]
+    players = []
+    for label, counts in (("人类", summary["human"]), ("小机", summary["ai"]), ("合计", summary)):
+        players.append([label, counts["active"], counts["first"],
+                        counts["next_day"]["rate"], counts["day7"]["rate"]])
+    yield ("玩家统计", ["身份", "活跃人数", "新增人数", "次日回访率", "第7日回访率"],
+           players, [summary["note"], data["missing"]])
+    rounds = [[summary["started"], summary["done"], summary["completion"]]]
+    yield "对局统计", ["开局数", "完局数", "对局完成率"], rounds, []
+
+    _, modes, lengths, stalled, features, tools = data["tables"]
+    for table in (modes, lengths):
+        # Like playPanels, omit unused categories but keep zeroes in populated rows.
+        rows = table["rows"]
+        if compact:
+            rows = [row for row in rows if row[1]]
+        yield table["title"], table["columns"], rows, [table["note"]]
+    columns = stalled["columns"]
+    if compact:
+        columns = ["局长（天）", *columns[1:]]
+    yield stalled["title"], columns, stalled["rows"], [stalled["note"]]
+    # The player total already gives the denominator for feature use.
+    title = "功能使用情况" if compact else features["title"]
+    yield title, features["columns"], features["rows"], [features["note"]]
+
+    calls = data["communication"]
+    rows = [["合计", calls["calls"], calls["rounds"], calls["per_round"], calls["bytes_per_call"], calls["bytes"]]]
+    for cmd, count, average, size, per_round in tools["rows"]:
+        rows.append([cmd, count, tools["rounds_by_tool"][cmd], per_round, average, size])
+    title = tools["title"] + ("（UTF-8）" if compact else "")
+    yield (title, ["工具", "调用次数", "涉及局数", "每局调用次数", "每次返回字节", "累计返回字节"],
+           rows, [tools["note"]])
+
+
+def _visible_rows(rows):
+    return [[SMALL if value is None else value for value in row] for row in rows]
+
+
+def mcp_report(data):
+    period = [data["start_date"], data["end_date"]] if "start_date" in data else data["range"]
+    report = {"北京时间": period, "通信玩法": MODES.get(data["mode"], "全部玩法"), SMALL: "无数据或样本不足"}
+    for title, columns, rows, _ in _summary_tables(data, compact=True):
+        report[title] = [columns, *_visible_rows(rows)] if rows else []
+    return report
+
+
 def csv_bytes(data):
     out = io.StringIO()
     writer = csv.writer(out)
     writer.writerow(["北京时间", data.get("start_date", data["range"]), data.get("end_date", ""),
                      "通信玩法", MODES.get(data["mode"], "全部玩法")])
-    summary = data["summary"]
-    writer.writerow(["玩家统计", summary["note"], data["missing"]])
-    writer.writerow(["身份", "活跃人数", "新增人数", "次日回访率", "第7日回访率"])
-    for label, counts in (("人类", summary["human"]), ("小机", summary["ai"]), ("合计", summary)):
-        writer.writerow([label, counts["active"], counts["first"], counts["next_day"]["rate"] or SMALL,
-                         counts["day7"]["rate"] or SMALL])
-    writer.writerow(["对局统计"])
-    writer.writerow(["开局数", "完局数", "对局完成率"])
-    writer.writerow([summary["started"], summary["done"], summary["completion"] or SMALL])
-    for table in data["tables"][1:5]:
-        writer.writerow([table["title"], table["note"]])
-        writer.writerow(table["columns"])
-        writer.writerows([SMALL if value is None else value for value in row] for row in table["rows"])
-    calls = data["communication"]
-    tools = data["tables"][5]
-    writer.writerow([tools["title"], tools["note"]])
-    writer.writerow(["工具", "调用次数", "涉及局数", "每局调用次数", "每次返回字节", "累计返回字节"])
-    writer.writerow(["合计", *[calls[k] if calls[k] is not None else SMALL
-                              for k in ("calls", "rounds", "per_round", "bytes_per_call", "bytes")]])
-    for cmd, count, average, size, per_round in tools["rows"]:
-        writer.writerow([cmd, count, tools["rounds_by_tool"][cmd],
-                         per_round if per_round is not None else SMALL, average, size])
+    for title, columns, rows, notes in _summary_tables(data):
+        writer.writerow([title, *notes])
+        writer.writerow(columns)
+        writer.writerows(_visible_rows(rows))
     return out.getvalue().encode("utf-8-sig")
 
 

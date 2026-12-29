@@ -213,14 +213,14 @@ class Integration(unittest.TestCase):
             g=self.rpc("game_start",dict(mode=mode,trading_days=15),agent)
             profile=self.rpc("player_profiles",who=agent)["profile"]["id"]
             self.assertEqual(self.web("/api/player/v3?profile_id="+profile)["round"],g["round"])
-        tables=self.rpc("stats")["tables"]
-        self.assertEqual([row[1] for row in tables[1]["rows"]],[1]*4)
-        self.assertEqual(tables[2]["rows"][0][1:4],[4,"100.0%",2])
-        calls={r[0]:r[1] for t in tables[5:] for r in t["rows"]}
+        tables = self.rpc("stats")
+        self.assertEqual([row[1] for row in tables["按玩法"][1:]], [1]*4)
+        self.assertEqual(tables["按局长"][1][1:4], [4,"100.0%",2])
+        calls = {r[0]:r[1] for r in tables["小机 MCP 通信（UTF-8）"][2:]}
         self.assertEqual(calls["game_move"],15)
         self.assertFalse(any(cmd.startswith("web.") for cmd in calls))
-        self.assertEqual(tables[4]["rows"][3][1], 1)
-        self.assertEqual(self.rpc("stats", {"mode":"human_solo"})["communication"]["calls"], 0)
+        self.assertEqual(tables["功能使用情况"][4][1], 1)
+        self.assertEqual(self.rpc("stats", {"mode":"human_solo"})["小机 MCP 通信（UTF-8）"][1][1], 0)
         with stats.report_db(server) as db:
             self.assertEqual(db.execute("SELECT count(*) FROM usage WHERE role='human'").fetchone()[0], 0)
             self.assertEqual([r[0] for r in db.execute("SELECT feature FROM web_activity ORDER BY feature")],
@@ -228,11 +228,65 @@ class Integration(unittest.TestCase):
         self.assertNotIn(first,str(tables))
         for mode, cmd in [("agent_solo", "game_move"),
                           ("sync", "game_start"), ("independent", "game_start")]:
-            selected = self.rpc("stats", {"mode":mode})["tables"][5]["rows"]
+            selected = self.rpc("stats", {"mode":mode})["小机 MCP 通信（UTF-8）"][2:]
             counts = {row[0]: row[1] for row in selected}
             self.assertEqual(counts[cmd], 15 if cmd.endswith("move") else 1)
             self.assertNotIn("player_profiles", counts)
         self.assertIn("player_profiles", calls)
+
+    def test_management_visibility_by_credential(self):
+        for path in (False, True):
+            credentials = {"path_token" if path else "bearer_token": self.tokens[15]}
+            tools = server._handle_root_mcp({"jsonrpc":"2.0","method":"tools/list","id":1},
+                                            **credentials)["result"]["tools"]
+            play = next(t for t in tools if t["name"] == "play")
+            games = self.rpc("list_games", who=15, path=path)
+            self.assertIn(tea.GAME, games)
+            guide = self.rpc("get_guide", who=15, path=path)["guide"]
+            self.assertIn('"action":"feedback"', guide)  # Nested player submission.
+            self.assertIn('action="my_feedback"', guide)
+            surfaces = [games, guide, str(play), str(self.rpc("player_profiles", who=15, path=path))]
+            for action in ("stats", "feedback", "feedback_reply", "feedback_close"):
+                denied = self.rpc(action, {"player_id":13}, who=15, path=path, ok=False)
+                self.assertIn("权限" if action != "stats" else "授权", denied)
+                surfaces.append(denied)
+            for value in surfaces:
+                for name in ('action="stats"', 'action="feedback"', "feedback_reply", "feedback_close", "can_reply"):
+                    self.assertNotIn(name, value)
+            self.assertFalse({"stats","feedback_reply","feedback_close"} & {t["name"] for t in tools})
+            stats_only = self.rpc("get_guide", path=path)["guide"]
+            self.assertIn('action="stats"', stats_only)
+            self.assertNotIn('action="feedback"', stats_only)
+            self.assertNotIn("feedback_reply", stats_only)
+
+    def test_one_agent_compact_report(self):
+        from datetime import datetime
+        clock = self.stack.enter_context(patch.object(stats, "time"))
+        clock.time.return_value = datetime(2026, 12, 30, 12, tzinfo=stats.BJ).timestamp()
+        stamp = int(datetime(2026, 12, 26, tzinfo=stats.BJ).timestamp())
+        with sqlite3.connect(self.runtime / "review/analytics.sqlite") as db:
+            for cmd, size in (("player_profiles",300), ("tea_board.feedback",172)):
+                db.execute("INSERT INTO usage VALUES(?,?,?,?,?,?,?,?,?,?)",
+                           (stamp,"single-secret","ai",cmd,"",3,size,0,"unlinked",""))
+        query = dict(start_date="2026-12-24", end_date="2026-12-30")
+        web = self.http(stats.STATS,11,query)[1]
+        csv = self.http(stats.CSV,11,query)[1].decode("utf-8-sig")
+        self.assertEqual(web["communication"], dict(calls=6, addressed=0, rounds=0, per_round=None,
+                                                    bytes_per_call=78.7, bytes=472))
+        self.assertEqual(web["tables"][5]["rows"], [
+            ["player_profiles",3,100,300,None], ["tea_board.feedback",3,57.3,172,None]])
+        report = self.rpc("stats", query)
+        self.assertEqual(self.rpc("stats", dict(query, range="custom", mode="all"), path=True), report)
+        self.assertEqual(self.rpc("stats"), report)
+        self.assertEqual(report["北京时间"], list(query.values()))
+        self.assertEqual(report["玩家统计"][1:], [[role,0,0,"—","—"] for role in ("人类","小机","合计")])
+        self.assertEqual(report["小机 MCP 通信（UTF-8）"][1:], [
+            ["合计",6,0,"—",78.7,472], ["player_profiles",3,0,"—",100,300], ["tea_board.feedback",3,0,"—",57.3,172]])
+        for row in report["小机 MCP 通信（UTF-8）"]:
+            self.assertIn(",".join(map(str, row)), csv)
+        for hidden in ("每日游玩","rounds_by_tool","eligible","addressed","summary","note","single-secret"):
+            self.assertNotIn(hidden, str(report))
+        self.assertNotIn("single-secret", str(web)+csv)
 
     def test_grants_and_feedback(self):
         self.assertEqual(self.http(stats.ACCESS)[1],{"allowed":True,"feedback":True,"stats":True,"handle":True})
@@ -292,7 +346,9 @@ class Integration(unittest.TestCase):
             for key, owner, done, elapsed in [("u","a",0,7),("v","b",0,8),("w","a",1,8),("z","a",0,6)]:
                 db.execute("INSERT INTO rounds VALUES(?,?,?,?,?,?,?,?)",
                            (key,owner,"human_solo",15,base,now-elapsed*86400,5,done))
-            tables = stats.aggregate(db, "all", now)["tables"]
+            data = stats.aggregate(db, "all", now)
+            tables = data["tables"]
+            self.assertEqual(stats.mcp_report(data)["连续 7 天未推进"], [["局长（天）","已走天数","未完成局数"],[15,5,2]])
             daily = {r[0]:r[1:] for r in tables[0]["rows"]}
             self.assertEqual(daily["2026-10-03"],[2,1,"1 / 50.0%","1 / 50.0%",1,1,stats.SMALL,stats.SMALL])
             self.assertIsNone(daily["2026-10-11"][2])
@@ -300,24 +356,25 @@ class Integration(unittest.TestCase):
             self.assertEqual(tables[4]["rows"][0],["复盘",1,"25.0%"])
             calls = {r[0]:r[1:] for r in tables[5]["rows"]}
             self.assertEqual(set(calls), {"game_move"})
-            self.assertEqual(calls["game_move"][1:], [stats.SMALL]*3)
+            self.assertEqual(calls["game_move"], [1,12,12,stats.SMALL])
             db.execute("UPDATE rounds SET advanced=? WHERE done=0",(now,))
             self.assertEqual(stats.aggregate(db,"all",now)["tables"][3]["rows"],[])
             db.executemany("INSERT INTO feedback(key,submitted,body) VALUES(?,?,?)",[(str(i),int(time.time())-i,str(i)) for i in range(12)])
             second = feedback.listing(db, {"page":2})
             self.assertEqual([x["body"] for x in second["items"]],["10","11"])
+        with patch.dict(os.environ, KLINE_TEA_FEEDBACK_AUTHOR_USER_IDS="13"):
+            self.assertEqual([x["body"] for x in self.rpc("feedback", {"page":2})["items"]], ["10","11"])
 
     def test_only_active_use_and_sharing_grants(self):
         self.rpc("tea_scene", {"op":"tea_notes"})
         self.rpc("player_profiles")
         self.web("/api/solo")
         self.web("/api/replays?kind=solo&all=1")
-        tables = self.rpc("stats")["tables"]
-        self.assertEqual(tables[0]["rows"][0][1:3],[0,0])
-        self.assertEqual(tables[0]["rows"][0][5:7],[0,0])
-        self.assertEqual(tables[4]["rows"][2][1],0)
+        tables = self.rpc("stats")
+        self.assertEqual([r[1:3] for r in tables["玩家统计"][1:]], [[0,0]]*3)
+        self.assertEqual(tables["功能使用情况"][3], ["个人笔记",0,"—"])
         self.rpc("tea_scene", {"op":"tea_notes","args":{"action":"list"}})
-        self.assertEqual(self.rpc("stats")["tables"][4]["rows"][2][1],1)
+        self.assertEqual(self.rpc("stats")["功能使用情况"][3][1],1)
         self.rpc("stats",who=11,ok=False)
         self.assertEqual(self.http(stats.FEEDBACK, 13)[0],403)
         self.assertEqual(self.http(stats.FEEDBACK, 14)[0],403)
@@ -347,20 +404,20 @@ class Integration(unittest.TestCase):
             self.web("/api/tea-social", dict(action="board", board_action="feedback",
                                              body="网页意见", client_id="same"))
         self.assertEqual(len(self.web("/api/my-feedback")["items"]), 1)
-        self.assertEqual(self.rpc("stats")["summary"]["active"], 0)
+        self.assertEqual(self.rpc("stats")["玩家统计"][3][1], 0)
         profile = self.web("/api/profiles")["profiles"][0]["id"]
         notes = "/api/tea-notes?profile_id=" + profile
         self.web(notes, intent="notes")
-        self.assertEqual(self.rpc("stats")["tables"][4]["rows"][2][1], 1)
+        self.assertEqual(self.rpc("stats")["功能使用情况"][3][1], 1)
         for _ in range(2):
             self.web(notes, intent="notes")
             self.web("/api/replays?kind=solo&all=1", intent="gallery")
             self.web("/api/replays?kind=solo&all=1", intent="review")
             self.web("/api/replays?kind=solo&all=1", intent="training")
         report = self.rpc("stats")
-        self.assertEqual([report["summary"]["human"][key] for key in ("active", "first")], [1, 1])
-        self.assertEqual(report["communication"]["calls"], 0)
-        self.assertEqual([r[1:] for r in report["tables"][4]["rows"]], [[1,"100.0%"]]*4)
+        self.assertEqual(report["玩家统计"][1][1:3], [1, 1])
+        self.assertEqual(report["小机 MCP 通信（UTF-8）"][1][1], 0)
+        self.assertEqual([r[1:] for r in report["功能使用情况"][1:]], [[1,"100.0%"]]*4)
         self.assertNotIn("普通闲话", str(report))
         self.assertNotIn("网页意见", str(report))
         with stats.report_db(server) as db:
@@ -377,11 +434,11 @@ class Integration(unittest.TestCase):
             for day in range(1,16):
                 self.web(web,dict(round=live_round,turn=day,action="skip"))
                 board = self.rpc("game_move",{**board["nextMove"]["arguments"],"action":"skip"},agent)
-        tables = self.rpc("stats")["tables"]
-        self.assertEqual([r[3] for r in tables[1]["rows"]],[0,0,1,1])
-        calls = {r[0]:r[1:] for r in tables[5]["rows"]}
-        count, average, size, per_round = calls["game_move"]
-        self.assertEqual((count,per_round),(30,15))
+        report = self.rpc("stats")
+        self.assertEqual([(r[0],r[3]) for r in report["按玩法"][1:]], [("一起翻",1),("结算见",1)])
+        calls = {r[0]:r[1:] for r in report["小机 MCP 通信（UTF-8）"][2:]}
+        count, rounds, per_round, average, size = calls["game_move"]
+        self.assertEqual((count,rounds,per_round),(30,2,15))
         self.assertGreater(size,0)
         self.assertEqual(round(size/count,1),average)
         self.assertNotIn("web.move", calls)
@@ -422,9 +479,14 @@ class Integration(unittest.TestCase):
                 self.assertEqual(self.http(path,11)[0],403)  # bound to the AI admin
             self.assertEqual(self.http(stats.ACCESS,11)[0],403)
             self.assertEqual(self.http(stats.ACCESS,14)[0],403)
-            self.assertIn("tables",self.rpc("stats",path=True))
-            self.assertNotIn("feedback_reply",self.rpc("get_guide")["guide"])
-            self.assertNotIn("ref",self.rpc("feedback")["items"][0])
+            self.assertIn("玩家统计",self.rpc("stats",path=True))
+            guide = self.rpc("get_guide")["guide"]
+            self.assertIn('action="feedback"', guide)
+            self.assertIn("只读", guide)
+            readonly = self.rpc("feedback")["items"][0]
+            for field in ("feedback_reply", "feedback_close", "revision", "can_reply", "ref"):
+                self.assertNotIn(field, guide)
+                self.assertNotIn(field, readonly)
             self.assertNotIn("ref",self.http(stats.FEEDBACK,12)[1]["items"][0])
             for action in ("reply","close"):
                 params = dict(ref=item["ref"], revision=0, client_id=action)
@@ -451,9 +513,12 @@ class Integration(unittest.TestCase):
                                      "KLINE_TEA_AUTHOR_USER_IDS":""}):
             self.assertFalse(self.http(stats.ACCESS)[1]["stats"])
             self.assertEqual(self.http(stats.STATS)[0],403)
-            self.assertIn("feedback_reply",self.rpc("get_guide",path=True)["guide"])
+            guide = self.rpc("get_guide",path=True)["guide"]
+            self.assertNotIn('action="stats"', guide)
+            for field in ("feedback_reply","feedback_close","ref","revision","client_id","can_reply"):
+                self.assertIn(field, guide)
             self.rpc("stats",ok=False)
-            items = self.rpc("feedback")["items"]
+            items = self.rpc("feedback", {"page":1}, path=True)["items"]
             rows = {r["body"]:r for r in items}
             ref = rows["来自玩家"]["ref"]
             message = dict(action="reply",ref=ref,revision=0,client_id="unique",body="已收到")
@@ -513,10 +578,11 @@ class Integration(unittest.TestCase):
             body={**query,"mode":mode}
             data=self.rpc("stats",body)
             web = self.http(stats.STATS,11,body)[1]
-            totals = [t.pop("summary") for t in web["tables"][5:]]
-            self.assertEqual(web, data)
-            self.assertEqual(data["summary"]["ai"]["next_day"]["rate"], "50.0%")
-            self.assertEqual(data["summary"]["day7"]["rate"], "0.0%")
+            totals = [t["summary"] for t in web["tables"][5:]]
+            self.assertEqual(data, stats.mcp_report(web))
+            self.assertEqual(data["玩家统计"][2][3:], ["50.0%", "0.0%"])
+            self.assertEqual(data["玩家统计"][3][4], "0.0%")
+            self.assertEqual(data["通信玩法"], stats.MODES.get(mode, "全部玩法"))
             if mode == "sync":
                 self.assertEqual(totals, [dict(calls=11, rounds=2, per_round=4)])
             if mode == "all":
@@ -524,22 +590,23 @@ class Integration(unittest.TestCase):
             if mode == "independent":
                 self.assertEqual(totals[0]["per_round"], stats.SMALL)
             csv_data = self.http(stats.CSV,11,body)[1]
-            self.assertEqual(csv_data,stats.csv_bytes(data))
-            table=data["tables"][5]
-            self.assertEqual(table["rows"][0][1] if table["rows"] else 0,count)
-            if mode=="sync":
-                self.assertEqual(table["rows"][0],["game_move",7,25,175,3.5])
-                self.assertIn(["game_move","7","2","3.5","25.0","175"],list(csv.reader(io.StringIO(csv_data.decode("utf-8-sig")))))
-                self.assertNotIn("tea_notes",str(table))
-                self.assertIsNone(next(r[-1] for r in table["rows"] if r[0]=="game_review"))
-            if mode=="all":
-                self.assertEqual(len(data["tables"]), 6)
-                self.assertEqual(table["rows"][0], ["tea_notes",55,stats.SMALL,stats.SMALL,None])
-                self.assertEqual(table["rows"][1], ["game_move",13,25,325,4.33])
-            if mode=="independent":
-                self.assertEqual(table["rows"][0][2:], [stats.SMALL]*3)
-        extended=self.rpc("stats",{**query,"end_date":"2026-01-04"})["tables"][5]
-        self.assertEqual(extended["rows"][0][1:],[10,25,250,5])
+            self.assertEqual(csv_data,stats.csv_bytes(web))
+            tools = data["小机 MCP 通信（UTF-8）"]
+            self.assertEqual(tools[2][1] if len(tools)>2 else 0, count)
+            exported = list(csv.reader(io.StringIO(csv_data.decode("utf-8-sig"))))
+            for row in tools:
+                self.assertIn(list(map(str, row)), exported)
+            if mode == "sync":
+                self.assertEqual(tools[2], ["game_move",7,2,3.5,25,175])
+                self.assertNotIn("tea_notes",str(tools))
+                self.assertEqual(next(r[3] for r in tools if r[0]=="game_review"), "—")
+            if mode == "all":
+                self.assertEqual(tools[2], ["tea_notes",55,0,"—",25,1375])
+                self.assertEqual(tools[3], ["game_move",13,3,4.33,25,325])
+            if mode == "independent":
+                self.assertEqual(tools[2], ["game_move",6,1,"—",25,150])
+        extended = self.rpc("stats",{**query,"end_date":"2026-01-04"})["小机 MCP 通信（UTF-8）"]
+        self.assertEqual(extended[2][1:],[10,2,5,25,250])
         for bad in (dict(mode="unlinked"),dict(mode="guess"),dict(start_date="2026-01-04"),dict(end_date="2026-02-30"),
                     dict(range="7d"),dict(end_date=None),dict(start_date="20260103")):
             params={**query,**bad}
@@ -567,10 +634,9 @@ class Integration(unittest.TestCase):
             self.assertFalse(self.http(stats.FEEDBACK)[1]["items"][0]["can_reply"])
             self.assertEqual(self.web("/api/my-feedback")["items"],[])
             self.assertEqual(self.rpc("my_feedback")["items"],[])
-            tables=self.rpc("stats")["tables"]
-            self.assertEqual(tables[0]["rows"][0][1],1)
-            self.assertEqual(tables[5]["rows"],[])
-            self.assertEqual(len(tables), 6)
+            report = self.rpc("stats")
+            self.assertEqual(report["玩家统计"][1][1], 1)
+            self.assertEqual(report["小机 MCP 通信（UTF-8）"][1:], [["合计",0,0,"—","—","—"]])
             with sqlite3.connect(file) as db:
                 self.assertEqual(db.execute("SELECT cmd,calls,bytes FROM usage").fetchall(), [("web.move",5,200)])
             self.stop_worker()
@@ -656,7 +722,9 @@ class Integration(unittest.TestCase):
             self.assertEqual(self.http(stats.FEEDBACK, 11, {"action":action})[0], 403)
             self.rpc("feedback_"+action, ok=False)
         report = self.rpc("stats")
-        self.assertEqual(self.http(stats.CSV)[1], stats.csv_bytes(report))
+        web = self.http(stats.STATS)[1]
+        self.assertEqual(report, stats.mcp_report(web))
+        self.assertEqual(self.http(stats.CSV)[1], stats.csv_bytes(web))
         for secret in ("Fixture", "隔离意见", game["round"]):
             self.assertNotIn(secret, str(report))
         self.assertEqual(before, (server.TURTLE_DB_PATH.read_bytes(), self.db.read_bytes()))

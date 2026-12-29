@@ -122,7 +122,7 @@ class TeaStats(unittest.TestCase):
         self.assertEqual(selected["summary"], all_modes["summary"])
         self.assertEqual(selected["communication"]["calls"], 18)
         self.assertEqual(selected["tables"][5]["rows"][0], ["game_move", 10, 30, 300, 5])
-        self.assertEqual(selected["tables"][5]["rows"][-1][2:], [stats.SMALL]*3)
+        self.assertEqual(selected["tables"][5]["rows"][-1][2:], [10, 20, stats.SMALL])
         self.assertEqual(self.report(mode="human_solo")["communication"],
                          dict(calls=0, addressed=0, rounds=0, per_round=None, bytes_per_call=None, bytes=None))
         with self.assertRaises(ValueError):
@@ -150,15 +150,15 @@ class TeaStats(unittest.TestCase):
         self.assertEqual(combined["communication"], dict(calls=10, addressed=8, rounds=2, per_round=4, bytes_per_call=23, bytes=230))
         self.assertEqual(combined["tables"][5]["rows"], [["game_review",10,23,230,4]])
         sync = self.report(mode="sync")
-        self.assertEqual(sync["communication"], dict(calls=4, addressed=3, rounds=1, per_round=stats.SMALL, bytes_per_call=stats.SMALL, bytes=stats.SMALL))
-        self.assertEqual(sync["tables"][5]["rows"], [["game_review",4,stats.SMALL,stats.SMALL,stats.SMALL]])
+        self.assertEqual(sync["communication"], dict(calls=4, addressed=3, rounds=1, per_round=stats.SMALL, bytes_per_call=17.5, bytes=70))
+        self.assertEqual(sync["tables"][5]["rows"], [["game_review",4,17.5,70,stats.SMALL]])
 
     def test_old_calls_keep_their_source_without_borrowing_a_mode(self):
         self.visit(0, "a", "ai", cmd="web.move", mode="unlinked", count=12)
         self.visit(0, "a", "ai", cmd="web.move", mode="sync", key="real", count=2)
         self.visit(0, "b", "ai", cmd="game_move", mode="unknown", count=7)
         calls = self.report()["communication"]
-        self.assertEqual(calls, dict(calls=7, addressed=0, rounds=0, per_round=None, bytes_per_call=stats.SMALL, bytes=stats.SMALL))
+        self.assertEqual(calls, dict(calls=7, addressed=0, rounds=0, per_round=None, bytes_per_call=2.9, bytes=20))
         self.assertEqual(self.report(mode="sync")["communication"]["calls"], 0)
         self.assertEqual(self.report(mode="independent")["communication"]["calls"], 0)
 
@@ -170,21 +170,40 @@ class TeaStats(unittest.TestCase):
         self.assertEqual(web_only["summary"]["active"], 0)
         self.assertEqual(web_only["communication"]["calls"], 0)
         self.assertEqual(web_only["tables"][5]["rows"], [])
-        for cmd in ("player_profiles", "tea_board.feedback"):
-            self.visit(0, "a", "ai", cmd=cmd, count=3, mode="unlinked", active=0)
+        for cmd, size in (("player_profiles", 300), ("tea_board.feedback", 172)):
+            self.visit(0, "a", "ai", cmd=cmd, count=3, size=size, mode="unlinked", active=0)
         mixed = self.report()
-        self.assertEqual(mixed["communication"], dict(calls=6, addressed=0, rounds=0, per_round=None, bytes_per_call=stats.SMALL, bytes=stats.SMALL))
+        self.assertEqual(mixed["communication"], dict(calls=6, addressed=0, rounds=0, per_round=None, bytes_per_call=78.7, bytes=472))
         self.assertEqual(mixed["summary"]["active"], 0)
         self.assertEqual(mixed["tables"][5]["rows"], [
-            [cmd, 3, stats.SMALL, stats.SMALL, None] for cmd in ("player_profiles", "tea_board.feedback")])
+            ["player_profiles", 3, 100, 300, None], ["tea_board.feedback", 3, 57.3, 172, None]])
         self.assertEqual(len(mixed["tables"]), 6)
         exported = stats.csv_bytes(mixed).decode()
-        self.assertIn("合计,6,0,—,—,—", exported)
+        self.assertIn("合计,6,0,—,78.7,472", exported)
+        self.assertEqual(stats.mcp_report(mixed)["小机 MCP 通信（UTF-8）"][1:], [
+            ["合计",6,0,"—",78.7,472], ["player_profiles",3,0,"—",100,300],
+            ["tea_board.feedback",3,0,"—",57.3,172]])
         for label in ("web.", "网页请求", "未关联", "公共及其他操作", "unlinked"):
             self.assertNotIn(label, str(mixed) + exported)
         for mode in stats.MODES:
             self.assertEqual(self.report(mode=mode)["communication"]["calls"], 0)
         self.assertEqual(self.db.execute("SELECT sum(calls) FROM usage").fetchone()[0], 25)
+
+    def test_zero_bytes_and_no_calls_are_distinct(self):
+        self.visit(1, "single", "ai", key="key", count=2, size=0)
+        for mode, expected in (("sync", [2,1,"—",0.0,0]), ("independent", [0,0,"—","—","—"])):
+            data = self.report(mode=mode)
+            report = stats.mcp_report(data)
+            self.assertEqual(report["小机 MCP 通信（UTF-8）"][1], ["合计", *expected])
+            self.assertEqual(report["通信玩法"], stats.MODES[mode])
+            self.assertEqual(report["北京时间"], ["2025-12-29", "2026-01-04"])
+            self.assertIn(["合计", *map(str,expected)], list(csv.reader(io.StringIO(stats.csv_bytes(data).decode()))))
+            if mode == "sync":
+                self.assertEqual(data["tables"][5]["rows"], [["game_move",2,0,0,"—"]])
+                self.assertEqual(report["小机 MCP 通信（UTF-8）"][2], ["game_move", *expected])
+            else:
+                self.assertIsNone(data["communication"]["bytes"])
+                self.assertEqual(len(report["小机 MCP 通信（UTF-8）"]), 2)
 
     def test_web_signals_and_legacy_history_share_one_cohort(self):
         self.visit(3, "h", cmd="web.tea-social")
@@ -238,6 +257,16 @@ class TeaStats(unittest.TestCase):
                      "功能使用情况（活跃玩家 10 人）", "个人笔记,3,30.0%", "2,1,50.0%"):
             self.assertIn(line, export)
         self.assertNotIn("每日游玩", export)
+        report = stats.mcp_report(data)
+        self.assertEqual(report["玩家统计"][1:], [
+            ["人类",4,3,"100.0%","50.0%"], ["小机",6,6,"16.7%","0.0%"], ["合计",10,9,"50.0%","20.0%"]])
+        self.assertEqual(report["对局统计"][1], [2,1,"50.0%"])
+        self.assertEqual(report["按玩法"][1:], [["一起翻",2,"100.0%",1,"50.0%"]])
+        self.assertEqual(report["按局长"][1:], [["15 日",2,"100.0%",1,"50.0%"]])
+        self.assertEqual(report["功能使用情况"][1:], data["tables"][4]["rows"])
+        self.assertEqual(report["连续 7 天未推进"], [])
+        for field in ("每日游玩", "eligible", "returned", "addressed", "rounds_by_tool", "note", "summary"):
+            self.assertNotIn(field, str(report))
 
     def test_only_complete_observation_days_and_unique_role_cohorts(self):
         for actor in ("repeat", "late", "never"):

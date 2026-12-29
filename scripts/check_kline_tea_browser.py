@@ -48,9 +48,9 @@ def seed_stats(fixture):
         for day in (-3, -2):
             db.execute("INSERT INTO usage VALUES(?,?,?,?,?,?,?,?,?,?)",
                        (base+day*86400,'h','human','web.tea-social','',19,931,1,'unlinked',''))
-        for cmd in ('player_profiles','tea_board.feedback'):
+        for cmd, size in (('player_profiles',300),('tea_board.feedback',172)):
             db.execute("INSERT INTO usage VALUES(?,?,?,?,?,?,?,?,?,?)",
-                       (base-3*86400,'ai1','ai',cmd,'',3,72,0,'unlinked',''))
+                       (base-3*86400,'ai1','ai',cmd,'',3,size,0,'unlinked',''))
 
         # A single selected day with later returns, including day seven.
         cohort = base - 20*86400
@@ -240,7 +240,7 @@ def check(fixture, browser, origin):
         assert 'player_profiles' in page.locator('.calls').inner_text()
         assert not page.locator('#tables details').count()
         select_day(page,'2025-12-27','2025-12-27')
-        assert totals() == ['6','0','—','—','—']
+        assert totals() == ['6','0','—','78.7','472']
         calls = page.locator('.calls').inner_text()
         assert 'player_profiles' in calls and 'tea_board.feedback' in calls
         assert all(x not in calls for x in ('web.', '网页请求', '未关联', '公共及其他操作'))

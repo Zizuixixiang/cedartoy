@@ -20,16 +20,19 @@ def check(file):
         params = dict(start_date=start, end_date=end, mode=mode)
         with patch.object(stats, "report_db", open_fixture):
             web = stats.read(None, params, web=True)
-            mcp = stats.read(None, params)
+            raw = stats.read(None, params)
+            mcp = stats.mcp_report(raw)["小机 MCP 通信（UTF-8）"]
         tables = web["tables"][5:]
         summaries = [t.pop("summary") for t in tables]
-        assert web == mcp
-        data = list(csv.reader(io.StringIO(stats.csv_bytes(mcp).decode("utf-8-sig"))))
+        assert web == raw
+        data = list(csv.reader(io.StringIO(stats.csv_bytes(raw).decode("utf-8-sig"))))
         assert data[0][1:3] == [start, end]
         counts = Counter()
         for table in tables:
             for cmd, count, average, size, per_round in table["rows"]:
                 values = [table["rounds_by_tool"][cmd], per_round, average, size]
+                assert [cmd, count, *[stats.SMALL if x is None else x for x in values]] in mcp[2:]
+                assert average == round(size/count, 1)
                 counts[cmd] += count
                 assert [cmd, str(count), *[stats.SMALL if x is None else str(x) for x in values]] in data
         assert len(tables) == 1 and not any(cmd.startswith("web.") for cmd in counts)
@@ -38,6 +41,8 @@ def check(file):
         assert set(total) == {"calls", "rounds", "addressed", "per_round", "bytes_per_call", "bytes"}
         assert ["合计", *[str(total[k]) if total[k] is not None else stats.SMALL
                          for k in ("calls", "rounds", "per_round", "bytes_per_call", "bytes")]] in data
+        assert mcp[1] == ["合计", *[total[k] if total[k] is not None else stats.SMALL
+                                  for k in ("calls", "rounds", "per_round", "bytes_per_call", "bytes")]]
         assert stats.SMALL == "—"
         for secret in ("测试正文不能出现在统计中", "explicit fixture feedback", "test-family", "test-profile"):
             assert secret not in str(web) and secret not in str(data)
