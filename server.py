@@ -20,7 +20,7 @@ import sys
 import time
 import urllib.parse
 from dataclasses import dataclass
-from contextlib import closing, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from email.message import EmailMessage
 from http.cookies import CookieError, SimpleCookie
 from pathlib import Path
@@ -3279,8 +3279,10 @@ def _delete_garden_cat_save(player_id):
     )
 
 
-def _camping_plaza_save_admin(action, *, timeout=20, **payload):
-    return save_management._camping_plaza_save_admin(CAMPING_PLAZA_BASE, _McpError, httpx, action, timeout=timeout, **payload)
+def _camping_plaza_save_admin(action, *, timeout=20, summary_post=None, **payload):
+    return save_management._camping_plaza_save_admin(
+        CAMPING_PLAZA_BASE, _McpError, httpx, action, timeout=timeout, summary_post=summary_post, **payload,
+    )
 
 
 def _migrate_camping_plaza_save(old_player_id, target_player_id, *, migration_receipt=None):
@@ -3300,9 +3302,9 @@ def _delete_camping_plaza_save(player_id):
     )
 
 
-def _camping_plaza_save_summary(player_id, *, timeout=20):
+def _camping_plaza_save_summary(player_id, *, timeout=20, summary_post=None):
     return save_management._camping_plaza_save_summary(
-        player_id, timeout=timeout,
+        player_id, timeout=timeout, summary_post=summary_post,
         CAMPING_PLAZA_DB_PATH=CAMPING_PLAZA_DB_PATH,
         _McpError=_McpError,
         _camping_plaza_save_admin=_camping_plaza_save_admin,
@@ -3537,9 +3539,9 @@ def _delete_save(arguments, raw_token):
     )
 
 
-def _account_saves_for_user(user, *, migrate_legacy=True):
+def _account_saves_for_user(user, *, migrate_legacy=True, camping_post=None):
     return save_management._account_saves_for_user(
-        user, migrate_legacy=migrate_legacy,
+        user, migrate_legacy=migrate_legacy, camping_post=camping_post,
         SESSIONS_DB_PATH=SESSIONS_DB_PATH,
         VendorCmdError=VendorCmdError,
         _account_slot_player_ids=_account_slot_player_ids,
@@ -3618,9 +3620,9 @@ def _filtered_account_web_saves(raw_token, game):
     )
 
 
-def _account_web_saves(raw_token):
+def _account_web_saves(raw_token, *, camping_post=None):
     return save_management._account_web_saves(
-        raw_token,
+        raw_token, camping_post=camping_post,
         _account_saves_for_user=_account_saves_for_user,
         _current_account=_current_account,
         _db_connect=_db_connect,
@@ -3654,9 +3656,32 @@ def _duel_history_for_user(user, *, limit=DUEL_HISTORY_LIMIT):
     )
 
 
+@contextmanager
+def _history_camping_post():
+    """Share one loopback connection and charge only Camping I/O to the budget."""
+    with ExitStack() as stack:
+        client = None
+        remaining = 4.0
+
+        def post(url, *, json, timeout):
+            nonlocal client, remaining
+            if remaining <= 0:
+                raise httpx.TimeoutException("Camping Plaza 历史摘要读取超时")
+            if client is None:
+                client = stack.enter_context(httpx.Client(trust_env=False))
+            start = time.monotonic()
+            try:
+                return client.post(url, json=json, timeout=min(timeout, 2.0, remaining))
+            finally:
+                remaining -= time.monotonic() - start
+
+        yield post
+
+
 def _account_web_history(raw_token):
     """History page payload: save summaries plus separate Duel room history."""
-    result = _account_web_saves(raw_token)
+    with _history_camping_post() as post:
+        result = _account_web_saves(raw_token, camping_post=post)
     result["self"]["deeptalk_history"] = DeeptalkStore(SESSIONS_DB_PATH).history(result["self"]["user"])
     result["self"]["duel_history"] = _duel_history_for_user(
         result["self"]["user"]

@@ -12,6 +12,7 @@ import json
 import secrets
 from .personality_tests import TITLES as PERSONALITY_TITLES
 from contextlib import ExitStack
+from functools import partial
 
 from research_scales import SCALES
 from save_locks import save_directory_locks
@@ -418,10 +419,11 @@ def _delete_garden_cat_save(player_id, *,
     }
 
 
-def _camping_plaza_save_admin(CAMPING_PLAZA_BASE, _McpError, httpx, /, action, *, timeout, **payload):
+def _camping_plaza_save_admin(CAMPING_PLAZA_BASE, _McpError, httpx, /, action, *, timeout, summary_post=None, **payload):
     """Ask the resident Camping Plaza adapter to manage its SQLite snapshot."""
+    post = summary_post if action == "summary" and summary_post is not None else httpx.post
     try:
-        response = httpx.post(
+        response = post(
             f"{CAMPING_PLAZA_BASE}/internal/saves/{action}",
             json=payload,
             timeout=timeout,
@@ -477,13 +479,15 @@ def _delete_camping_plaza_save(player_id, *,
     return {"target": f"camping_plaza/{player_id}", "rows": 1}
 
 
-def _camping_plaza_save_summary(player_id, *, timeout,
+def _camping_plaza_save_summary(player_id, *, timeout, summary_post=None,
     CAMPING_PLAZA_DB_PATH,
     _McpError,
     _camping_plaza_save_admin,
 ):
     if not CAMPING_PLAZA_DB_PATH.is_file():
         return None
+    if summary_post is not None:
+        _camping_plaza_save_admin = partial(_camping_plaza_save_admin, summary_post=summary_post)
     try:
         result = _camping_plaza_save_admin("summary", player_id=player_id, timeout=timeout)
     except _McpError as exc:
@@ -1177,7 +1181,7 @@ def _delete_save(arguments, raw_token, *,
     }
 
 
-def _account_saves_for_user(user, *, migrate_legacy,
+def _account_saves_for_user(user, *, migrate_legacy, camping_post=None,
     SESSIONS_DB_PATH,
     VendorCmdError,
     _account_slot_player_ids,
@@ -1288,6 +1292,8 @@ def _account_saves_for_user(user, *, migrate_legacy,
                     summary["last_active"] = row["last_active"]
                     entry.clear()
                     entry.update({"slot": slot, **summary})
+    if camping_post is not None:
+        _camping_plaza_save_summary = partial(_camping_plaza_save_summary, summary_post=camping_post)
     vendor_summaries = {
         "ai_life": ai_life_adapter.save_summary,
         "bar": bar_adapter.save_summary,
@@ -1454,7 +1460,7 @@ def _filtered_account_web_saves(raw_token, game, *,
     return result
 
 
-def _account_web_saves(raw_token, *,
+def _account_web_saves(raw_token, *, camping_post=None,
     _account_saves_for_user,
     _current_account,
     _db_connect,
@@ -1462,6 +1468,8 @@ def _account_web_saves(raw_token, *,
     _row_dict,
 ):
     user = _current_account(raw_token)
+    if camping_post is not None:
+        _account_saves_for_user = partial(_account_saves_for_user, camping_post=camping_post)
     own = _account_saves_for_user(user, migrate_legacy=False)
     with _db_connect() as conn:
         rows = conn.execute(
