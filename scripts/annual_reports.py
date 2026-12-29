@@ -1,9 +1,9 @@
-"""Freeze the roster at New Year, publish once the trusted day buckets close."""
+"""Publish the early 2026 batch or settle a year after the trusted day buckets close."""
 import argparse
 from bisect import bisect_right
 from collections import defaultdict
 from contextlib import closing
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from functools import lru_cache
 import hmac
 import json
@@ -71,35 +71,59 @@ def _profile(uid, ai, name, kind, icon, created, rank, group, until, completed, 
                 **({"_frozen": frozen} if frozen else {}))
 
 
+def _profiles(db, sessions, year, start, end, *, early=False):
+    with closing(stats.read_only(sessions)) as src:
+        completed = _completed(src, start, end)
+    soup = annual_records.soup_snapshot(db, year, end)
+    cutoff = datetime.fromtimestamp(end, stats.BJ).strftime("%Y-%m-%d %H:%M:%S")
+    # Include the last observed day, even if only part of it was collected.
+    until = stats.local_date(end-1) + timedelta(days=1)
+    rows = db.execute("""SELECT id,is_ai,username,avatar_type,avatar_value,created_at,
+        row_number() OVER (ORDER BY created_at,id),
+        row_number() OVER (PARTITION BY is_ai ORDER BY created_at,id)
+        FROM toy_users WHERE created_at<? AND (deleted_at IS NULL OR (? AND deleted_at>=?))
+        AND is_ai IN (0,1)""", (cutoff, not early, cutoff))
+    return {row[0]: _profile(*row, until, completed, soup) for row in rows}
+
+
+def _state(db, year):
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE name='annual_years'").fetchone():
+        return None
+    row = db.execute("SELECT published FROM annual_years WHERE year=?", (year,)).fetchone()
+    if not row:
+        return None
+    if row[0]:
+        return "archived"
+    early = annual.early_batch(db, year)
+    if not early:
+        return "pending"
+    return "frozen" if early.frozen else "early"
+
+
 def _freeze(db, sessions, year, start, end, now):
     if now >= end + stats.DAY:
         raise ValueError("缺少年末在册快照，不能用当前账号补算历史顺序")
     # Pin latest-result metadata before it can be replaced. Prepare ranks and all
     # serialized rows outside the account write reservation.
-    with closing(stats.read_only(sessions)) as src:
-        completed = _completed(src, start, end)
-    soup = annual_records.soup_snapshot(db, year, end)
-    cutoff = f"{year+1}-01-01 00:00:00"
-    rows = db.execute("""SELECT id,is_ai,username,avatar_type,avatar_value,created_at,
-        row_number() OVER (ORDER BY created_at,id),
-        row_number() OVER (PARTITION BY is_ai ORDER BY created_at,id)
-        FROM toy_users WHERE created_at<? AND (deleted_at IS NULL OR deleted_at>=?)
-        AND is_ai IN (0,1)""", (cutoff, cutoff))
-    profiles = []
-    for uid, ai, name, kind, icon, created, rank, group in rows:
-        profile = _profile(uid, ai, name, kind, icon, created, rank, group, date(year+1, 1, 1), completed, soup)
-        profiles.append((uid, year, ai, json.dumps(profile, ensure_ascii=False)))
+    profiles = [(uid, year, int(p["is_ai"]), json.dumps(p, ensure_ascii=False))
+                for uid, p in _profiles(db, sessions, year, start, end).items()]
     with db:
         db.execute("BEGIN IMMEDIATE")
         annual.install(db)
-        if db.execute("SELECT 1 FROM annual_years WHERE year=?", (year,)).fetchone():
+        state = _state(db, year)
+        if state not in (None, "early"):
             return
         if db.execute("SELECT 1 FROM sqlite_master WHERE name='account_deletion_jobs'").fetchone():
             if db.execute("""SELECT 1 FROM account_deletion_jobs WHERE status='complete'
                           AND completed_at_epoch>=? LIMIT 1""", (end,)).fetchone():
                 raise ValueError("跨年后已有账号彻底注销，请使用零点一致性副本核验")
-        db.executemany("INSERT INTO annual_reports VALUES(?,?,?,?,NULL)", profiles)
-        db.execute("INSERT INTO annual_years(year) VALUES(?)", (year,))
+        if state == "early":
+            # The live reports and exchanges remain intact throughout collector retries.
+            db.executemany("INSERT INTO annual_final_profiles VALUES(?,?,?,?)", profiles)
+            db.execute("UPDATE annual_early SET frozen=1 WHERE year=?", (year,))
+        else:
+            db.executemany("INSERT INTO annual_reports VALUES(?,?,?,?,NULL)", profiles)
+            db.execute("INSERT INTO annual_years(year) VALUES(?)", (year,))
 
 
 def _game_key(game, names):
@@ -111,7 +135,7 @@ def _game_key(game, names):
         return game
 
 
-def _activity(src, key, roster, start, end, *, accounts, full_roster=False):
+def _activity(src, key, roster, start, end, *, accounts, full_roster=False, include_tea=True):
     tag = hmac.digest(key, b"cedartoy:statistics:v1", "sha256").hex()
     if src.execute("SELECT version,key_tag FROM statistics_format").fetchall() != [(stats.VERSION, tag)]:
         raise ValueError("统计库版本或去重密钥不匹配")
@@ -126,7 +150,11 @@ def _activity(src, key, roster, start, end, *, accounts, full_roster=False):
         return None
     names = {g["game"]: g["name"] for g in public_stats._activity_catalog(
         index_path=ROOT / "index.html", ritual_display_name="星轨塔罗", identity_games=frozenset())}
-    names.update(tests="测试", kline_tea="K线茶话会")  # The tea card is injected at runtime.
+    names["tests"] = "测试"
+    if include_tea:
+        names["kline_tea"] = "K线茶话会"  # The tea card is injected at runtime.
+    else:
+        names.pop("kline_tea", None)
     # The collector only merges events inside coverage, including partial first/last buckets.
     stops = [right for _, right in coverage]
     digest = stats.identity_digest(key)
@@ -383,40 +411,101 @@ def build_reports(result, roster, start, end, accounts, sessions, duel, tarot, p
     return reports
 
 
-def generate(accounts, sessions, statistics, key_file, year, *, now=None, duel=None, tarot=None, soup_days=None, kline_runtime=None):
+def generate(accounts, sessions, statistics, key_file, year, *, now=None, duel=None, tarot=None,
+             soup_days=None, kline_runtime=None, early_2026=False):
     now = time.time() if now is None else now
     start, end = (stats.midnight(date(y, 1, 1)) for y in (year, year+1))
-    if year < annual.FIRST_YEAR or now < end:
+    if early_2026:
+        if year != 2026 or not end-2*stats.DAY <= now < end:
+            raise ValueError("提前正式发布仅限北京时间 2026 年 12 月 30–31 日")
+    elif year < annual.FIRST_YEAR or now < end:
         raise ValueError("年度尚未结束或不在支持范围")
     with closing(sqlite3.connect(Path(accounts).resolve().as_uri()+"?mode=rw", uri=True, timeout=10)) as db:
-        installed = db.execute("SELECT 1 FROM sqlite_master WHERE name='annual_years'").fetchone()
-        if not installed or not db.execute("SELECT 1 FROM annual_years WHERE year=?", (year,)).fetchone():
-            _freeze(db, sessions, year, start, end, now)
-        if db.execute("SELECT published FROM annual_years WHERE year=?", (year,)).fetchone()[0]:
+        state = _state(db, year)
+        if state == "archived":
             return "已归档"
-        rows = db.execute("SELECT user_id,is_ai,profile FROM annual_reports WHERE year=?", (year,)).fetchall()
-        roster = [(uid, ai) for uid, ai, _ in rows]
+        if early_2026 and state is not None:
+            if state == "early":
+                return "已提前发布"
+            raise ValueError("年末名单已冻结，不能提前发布")
+        if not early_2026 and state in (None, "early"):
+            _freeze(db, sessions, year, start, end, now)
+            state = _state(db, year)
+            if state == "archived":
+                return "已归档"
         with closing(stats.read_only(statistics)) as src:
             src.execute("BEGIN")
+            if early_2026:
+                # Read the checkpoint and partial day buckets in the same snapshot.
+                end = stats.checkpoint(src)
+                if type(end) is not int or not start < end <= now:
+                    raise ValueError("统计采集时间无效")
+                as_of = datetime.fromtimestamp(end, stats.BJ).strftime("%Y-%m-%d %H:%M:%S")
+                profiles = _profiles(db, sessions, year, start, end, early=True)
+                if not profiles:
+                    raise ValueError("提前发布名单为空")
+            else:
+                table = "annual_final_profiles" if state == "frozen" else "annual_reports"
+                profiles = {uid: json.loads(profile) for uid, profile in db.execute(
+                    f"SELECT user_id,profile FROM {table} WHERE year=?", (year,))}
+            roster = [(uid, int(p["is_ai"])) for uid, p in profiles.items()]
             key = load_key(key_file)
-            result = _activity(src, key, roster, start, end, accounts=accounts, full_roster=True)
+            # No review actors or private game labels in the public 2026 batch.
+            include_tea = year != 2026 or (kline_runtime is not None and
+                                           os.getenv("KLINE_TEA_MODE") not in ("preview", "review"))
+            result = _activity(src, key, roster, start, end, accounts=accounts, full_roster=True,
+                               include_tea=include_tea)
         if result is None:
+            if early_2026:
+                raise ValueError("暂无可用统计覆盖")
             return "等待统计覆盖至年末"
-        profiles = {uid: json.loads(profile) for uid, _, profile in rows}
-        del rows
         reports = build_reports(result, roster, start, end, accounts, sessions, duel, tarot, profiles,
                                 soup_days=soup_days, key=key, kline_runtime=kline_runtime)
-        del result  # Release the per-owner day masks before serializing the archive.
-        updates = [(json.dumps(report, ensure_ascii=False, separators=(",", ":")),
-                    json.dumps(profiles[uid], ensure_ascii=False), uid, year)
-                   for uid, report in reports.items()]
-        # Publish atomically. A concurrent deletion cannot resurrect any account.
-        with db:
-            db.execute("BEGIN IMMEDIATE")
-            db.executemany("""UPDATE annual_reports SET report=?,profile=? WHERE user_id=? AND year=?
-                              AND report IS NULL""", updates)
-            db.execute("UPDATE annual_years SET published=1 WHERE year=?", (year,))
-        return "归档完成"
+        del result
+        if reports.keys() != profiles.keys():
+            raise ValueError("年报名单不完整")
+        rows = [(uid, year, ai, json.dumps(profiles[uid], ensure_ascii=False),
+                 json.dumps(reports[uid], ensure_ascii=False, separators=(",", ":"))) for uid, ai in roster]
+        return _publish(db, year, state, roster, rows, as_of if early_2026 else None)
+
+
+def _publish(db, year, state, roster, rows, as_of):
+    """Recheck the state under the writer lock. Never replace pairs or entries."""
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        current = _state(db, year)
+        if current == "archived":
+            return "已归档"
+        if current != state:
+            if as_of and current == "early":
+                return "已提前发布"
+            raise ValueError("生成期间归档状态已变化，请重试")
+        if as_of:
+            annual.install(db)
+            live = dict(db.execute("""SELECT id,is_ai FROM toy_users WHERE created_at<?
+                                     AND deleted_at IS NULL AND is_ai IN (0,1)""", (as_of,)))
+            if live != dict(roster):
+                raise ValueError("生成期间在册账号已变化，请重试")
+            db.execute("INSERT INTO annual_years(year) VALUES(?)", (year,))
+            if db.executemany("INSERT INTO annual_reports VALUES(?,?,?,?,?)", rows).rowcount != len(rows):
+                raise ValueError("年报写入不完整")
+            db.execute("INSERT INTO annual_early(year,as_of) VALUES(?,?)", (year, as_of))
+            return "已提前发布 %d 份，足迹截至北京时间 %s" % (len(rows), as_of)
+        if state == "frozen":
+            # Do not reinsert anyone purged while reports were being assembled.
+            if dict(db.execute("SELECT user_id,is_ai FROM annual_final_profiles WHERE year=?",
+                               (year,))) != dict(roster):
+                raise ValueError("生成期间冻结名单已变化，请重试")
+            db.execute("DELETE FROM annual_reports WHERE year=?", (year,))
+            if db.executemany("INSERT INTO annual_reports VALUES(?,?,?,?,?)", rows).rowcount != len(rows):
+                raise ValueError("年报写入不完整")
+            db.execute("DELETE FROM annual_final_profiles WHERE year=?", (year,))
+            db.execute("DELETE FROM annual_early WHERE year=?", (year,))
+        else:
+            db.executemany("""UPDATE annual_reports SET profile=?,report=? WHERE user_id=? AND year=?
+                              AND report IS NULL""", ((p, r, uid, y) for uid, y, _, p, r in rows))
+        db.execute("UPDATE annual_years SET published=1 WHERE year=?", (year,))
+    return "归档完成"
 
 
 def add_sources(parser):
@@ -456,9 +545,14 @@ def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
     add_sources(parser)
-    parser.add_argument("--year", type=int, default=datetime.now(stats.BJ).year-1)
+    parser.add_argument("--year", type=int)
+    parser.add_argument("--early-2026", action="store_true", help="仅 12 月 30–31 日提前正式发布全量年报，不发公告")
     parser.add_argument("--announce-2026", action="store_true", help="2026 正式归档后发布一次年报公告")
     args = parser.parse_args()
+    if args.early_2026 and (args.announce_2026 or args.year not in (None, 2026)):
+        parser.error("--early-2026 仅限 2026，不能同时发公告")
+    if args.year is None:
+        args.year = 2026 if args.early_2026 else datetime.now(stats.BJ).year-1
     announce = args.announce_2026
     del args.announce_2026
     print(generate(**vars(args)))

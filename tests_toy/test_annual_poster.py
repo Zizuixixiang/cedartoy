@@ -236,6 +236,37 @@ class PosterTests(unittest.TestCase):
         self.read(key, 404)
         self.assertNotIn("preview", self.read(self.issue()[0]))
 
+    def test_early_formal_links_pin_batch_and_reveals(self):
+        c = self.case
+        c.main_games()
+        c.prepare_preview()
+        private, _ = self.issue()
+        c.early()
+        self.read(private,404)
+        stamp = "2026-12-30 23:59:00"
+        issued = c.mcp(30,"poster",path=True)
+        self.assertEqual(issued["as_of"],stamp)
+        key = urlsplit(issued["url"]).fragment
+        data = self.read(key)
+        self.assertEqual(data["as_of"],stamp)
+        self.assertNotIn("preview",data)
+        args = dict(year=2026,pair=c.mcp(30,"report")["partners"][0]["pair"])
+        c.web(21,"submit",text="正式",revision=0,confirm=True,**args)
+        c.mcp(30,"submit",text="互寄",revision=0,confirm=True,**args)
+        self.assertNotIn("letters",self.read(key))
+        annual.datetime.now.return_value = annual_preview.OPEN - timedelta(seconds=10)
+        fresh = urlsplit(c.mcp(30,"poster",**args)["url"]).fragment
+        self.assertEqual(self.read(fresh)["letters"]["peer_text"],"正式")
+        annual.datetime.now.return_value = annual_preview.OPEN
+        self.assertIn("等待",c.generate())
+        self.assertEqual(self.read(fresh)["as_of"],stamp)
+        c.collect(c.cutoff,fixture.END)
+        c.generate()
+        self.read(fresh,404)
+        final = self.read(self.issue()[0])
+        self.assertEqual(final["letters"]["peer_text"],"正式")
+        self.assertNotIn("as_of",final)
+
     def test_preview_unbind(self):
         self.case.main_games()
         self.case.prepare_preview()

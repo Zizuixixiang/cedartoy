@@ -3711,12 +3711,26 @@ def _account_favorites(raw_token, arguments, *, human_only=False):
         )
 
 
+def _annual_discovery():
+    """None before launch permits private discovery. Fail closed on pause or DB error."""
+    try:
+        with closing(_read_only_connect(TURTLE_DB_PATH)) as db:
+            batch = annual.early_batch(db)
+            if batch:
+                return batch.as_of if batch.enabled else False
+    except sqlite3.Error:
+        return False
+
+
 def _annual_listed(path_token):
     now = annual.datetime.now(annual.BJ)
     if now.year > annual.FIRST_YEAR:
         return True
-    if now.year != annual.FIRST_YEAR or not path_token:
+    if now.year != annual.FIRST_YEAR:
         return False
+    batch = _annual_discovery()
+    if batch is not None or not path_token:
+        return bool(batch)
     try:
         user = _current_account(path_token, read_only=True)
     except (_McpError, sqlite3.Error, ValueError):
@@ -3875,7 +3889,11 @@ def _tool_get_guide(arguments, *, path_token=None):
         arguments = {**arguments, "game": "nowhere"}
     game = arguments.get("game")
     if game == "annual":
-        return json.dumps({"game": game, "guide": annual.GUIDE}, ensure_ascii=False)
+        data = {"game": game, "guide": annual.GUIDE}
+        if annual.datetime.now(annual.BJ).year in (2026, 2027) and (stamp := _annual_discovery()):
+            data["as_of"] = stamp
+            data["guide"] = annual.EARLY_GUIDE
+        return json.dumps(data, ensure_ascii=False)
     if game == "list_games":
         return json.dumps({"game": game, "guide": (GUIDE_DIR / "list_games.md").read_text(encoding="utf-8")}, ensure_ascii=False)
     if game == "feedback":
@@ -6755,9 +6773,12 @@ a{{color:#c9afff}}
         try:
             result = _account_me(_extract_bearer(self.headers))
             if (annual.datetime.now(annual.BJ).year == annual.FIRST_YEAR
-                    and not result["user"]["is_ai"] and not result.get("pending_deletion")
-                    and annual.preview_available(result["user"], _db_connect)):
-                result["annual_preview"] = True
+                    and not result["user"]["is_ai"] and not result.get("pending_deletion")):
+                batch = _annual_discovery()
+                if batch:
+                    result["annual_open"] = True
+                elif batch is None and annual.preview_available(result["user"], _db_connect):
+                    result["annual_preview"] = True
             self._send_json(result)
         except _McpError as exc:
             self._send_json({"error": exc.message}, status=401 if exc.code == -32001 else 400)

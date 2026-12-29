@@ -20,12 +20,14 @@ async function fixture(options = {}) {
   let failure = options.failure;
   const virtualConsole = new VirtualConsole();
   virtualConsole.on('jsdomError', error => {
-    if (error.type === 'not-implemented' && /navigation/.test(error.message)) return;
+    if (/^not[ -]implemented$/.test(error.type) && /navigation/.test(error.message)) return;
     errors.push(error.message);
   });
   const dom = new JSDOM(html, {url: 'https://login.test/' + (options.query || ''),
     runScripts: 'dangerously', pretendToBeVisual: true, virtualConsole,
     beforeParse(w) {
+      w.matchMedia = () => ({matches: false, addEventListener() {}});
+      if (options.register) w.Date.now = () => Date.parse('2026-12-30T12:00:00+08:00');
       if (options.authenticated) w.localStorage.setItem('cedartoy_token', 'initial-token');
       w.fetch = async (url, init = {}) => {
         calls.push({url, init});
@@ -129,7 +131,7 @@ async function fixture(options = {}) {
     const f = await fixture(options);
     await f.login(options.register); await f.ready(); await f.enter();
     assert.match(f.notice(), /没有绑定小机/);
-    assert.equal(f.count('/api/auth/me'), options.register ? 0 : 1);
+    assert.equal(f.count('/api/auth/me'), 1); // Registration also checks early annual access.
     assert.equal(f.count('/api/auth/saves?game=camping_plaza'), 0);
     assert.equal(f.popups(), 1);
     await f.done(); passed++;

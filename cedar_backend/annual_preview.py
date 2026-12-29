@@ -151,7 +151,7 @@ def execute(user, action, params, db_connect, catalog):
                 elif action not in ("years", "options", "poster") and not any(row["pair"] == params.get("pair") for row in links):
                     raise annual.Error("绑定已变化，请重新打开年报。", 403)
                 now = annual.datetime.now(annual.BJ)
-                if (now.year != 2026 or data["generated"] > now.timestamp()
+                if (now.year != 2026 or annual.early_batch(src) or data["generated"] > now.timestamp()
                         or config() != allow or not os.path.samestat(info, path.lstat())):
                     raise ValueError("预览已失效")
                 result["preview"] = dict(

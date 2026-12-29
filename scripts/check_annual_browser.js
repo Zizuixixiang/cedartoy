@@ -8,6 +8,8 @@ const {spawn}=require('node:child_process');
 const {chromium}=require('playwright');
 const preview=process.argv.includes('--preview');
 const entries=process.argv.includes('--entries');
+const early=process.argv.includes('--early');
+const cutoff='2026-12-30 15:42:17';
 const root=path.resolve(__dirname,'..');
 const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'annual-browser-'));
 const dir=process.env.ANNUAL_SCREENSHOTS||tmp;
@@ -89,16 +91,29 @@ async function check(){
   for(const width of [360,430,1280]){
     const ctx=await browser.newContext({viewport:{width,height:width===360?740:900},hasTouch:width<500,isMobile:width<500,reducedMotion:'reduce'});
     const page=await ctx.newPage(),errors=[];
-    const start=preview?'2026-12-30T23:59:30+08:00':entries?'2027-12-31T23:59:45+08:00':'2028-01-01T00:00:00+08:00';
+    const start=early||preview?'2026-12-30T23:59:30+08:00':entries?'2027-12-31T23:59:45+08:00':'2028-01-01T00:00:00+08:00';
     await page.clock.install({time:new Date(start)});
     let annualRequests=0,historyRequests=0;
     page.setDefaultTimeout(6000);
     page.on('pageerror',e=>errors.push(e.message));
     await page.addInitScript(token=>{if(!localStorage.cedartoy_token)localStorage.cedartoy_token=token;},tokens[21]);
-    await page.route('**/*',route=>{
+    const user={id:21,username:'小熊',is_ai:false};
+    let annualOpen=early||undefined,unread=early,settled=false;
+    await page.route('**/*',async route=>{
       const u=new URL(route.request().url());
       if(u.origin!==origin) return route.abort();
-      if(u.pathname==='/api/annual') annualRequests++;
+      if(u.pathname==='/api/annual'){
+        annualRequests++;
+        if(early){
+          const {action}=route.request().postDataJSON();
+          if(action==='years') return route.fulfill({json:{years:[2026]}});
+          if(action==='report'&&!settled){
+            const response=await route.fetch(),data=await response.json();
+            data.profile.days_here=364;
+            return route.fulfill({response,json:{...data,as_of:cutoff}});
+          }
+        }
+      }
       if(['/annual','/api/annual'].includes(u.pathname)) return route.continue();
       if(u.pathname==='/api/auth/history'){
         historyRequests++;
@@ -108,7 +123,15 @@ async function check(){
           machines:[{username:'月亮',saves:{}}]}});
       }
       if(u.pathname==='/') return route.fulfill({contentType:'text/html',body:fs.readFileSync(path.join(root,'index.html'))});
-      if(u.pathname==='/api/auth/me') return route.fulfill({json:{user:{id:21,username:'小熊',is_ai:false},bindings:[],annual_preview:preview}});
+      if(u.pathname==='/api/auth/me') return route.fulfill({json:{user,bindings:[],annual_preview:preview,annual_open:annualOpen}});
+      if(early && ['/api/auth/login','/api/auth/register'].includes(u.pathname)) return route.fulfill({json:{user,token:tokens[21]}});
+      if(early && u.pathname==='/api/announcements'){
+        const notice={id:'annual_2026_20270101',title:'2026 年度报告',type:'notice',unread,
+          content:'这一年的足迹和寄语都在这里。'.repeat(6)+'\nMCP account(action="annual",pair="'+'abcdef'.repeat(28)+'")'};
+        return route.fulfill({json:{authenticated:true,unread_count:Number(unread),
+          announcements:[notice,{...notice,id:notice.id+'_other',unread:false}]}});
+      }
+      if(early && u.pathname==='/api/announcements/read') unread=false;
       if(u.pathname==='/api/auth/favorites') return route.fulfill({json:{self:{games:[]}}});
       if(u.pathname==='/api/auth/avatar') return route.fulfill({json:{supported:true,type:'emoji'}});
       return route.fulfill({json:{}});
@@ -190,6 +213,93 @@ async function check(){
       },{png:buf.toString('base64'),runs}));
     }
     await page.goto(origin);
+    if(early){
+      const mine='[data-bottom-action="mine"]';
+      const button=page.getByRole('button',{name:'查看我的年度报告',exact:true});
+      for(const mode of ['popup','bell']){
+        if(mode==='bell'){
+          await page.goto(origin);
+          await page.waitForSelector('#authArea .username-text');
+          await click(mine);
+          assert.equal(await page.getAttribute('#mineAnnual','href'),'/annual');
+          await page.keyboard.press('Escape');
+          // Exercise preformatted commands too, without loading the Markdown CDN.
+          await page.evaluate(()=>{ window.marked={parse:s=>'<pre><code>'+s+'</code></pre>'}; });
+          await click('#notificationBell');
+          await click('[data-announcement-toggle="annual_2026_20270101_other"]');
+          assert.equal(await button.count(),0);
+          await click('[data-announcement-toggle="annual_2026_20270101"]');
+        }
+        await button.waitFor();
+        assert.equal(await page.locator('#announcementList .announcement-annual').count(),1);
+        assert((await button.boundingBox()).height>=44);
+        assert(await page.locator('#announcementList,.announcement-body:visible,.announcement-content:visible,.announcement-content pre:visible')
+          .evaluateAll(nodes=>nodes.every(n=>n.scrollWidth<=n.clientWidth)));
+        await button.scrollIntoViewIfNeeded();
+        await shot(mode);
+        if(width<500) await button.tap();
+        else await button.press('Enter');
+        await page.waitForSelector('.avatar');
+        assert.equal(page.url(),origin+'/annual');
+        assert.equal(await page.innerText('#asOf'),'截至 '+cutoff);
+        assert.doesNotMatch(await page.innerText('body'),/预览|互动不带入|年末/);
+        if(mode==='popup'){
+          await shot('early');
+          await jump('寄语');
+          await page.waitForSelector('textarea');
+          await download('early-poster');
+          const printed=await page.evaluate(()=>window.printed.join(''));
+          assert(printed.includes('截至 '+cutoff));
+          assert.doesNotMatch(printed,/预览|互动不带入|年末|星光和软糖/);
+        }
+      }
+      annualOpen=undefined;
+      await page.goto(origin);
+      await page.waitForSelector('#authArea .username-text');
+      await click(mine);
+      assert.equal(await page.locator('#mineAnnual').count(),0);
+      annualOpen='true';
+      await page.evaluate(()=>loadMe());
+      assert.equal(await page.locator('#mineAnnual').count(),0);
+      annualOpen=true;
+      for(const register of [false,true]){
+        await click('#mineLogout');
+        await page.keyboard.press('Escape');
+        await click(mine);
+        if(register) await click('#loginModeRegister');
+        await page.fill('#loginUser','TestHuman');
+        await page.fill('#loginPass','fixture-password');
+        if(register) await page.fill('#loginConfirmPass','fixture-password');
+        await click('#loginSubmit');
+        await page.waitForSelector('#authArea .username-text');
+        await click(mine);
+        await page.waitForSelector('#mineAnnual');
+      }
+      await page.clock.fastForward(86400000+30000); // Jan 1 in Beijing
+      settled=true;
+      annualOpen=undefined;
+      await click('#mineAnnual');
+      await page.waitForSelector('.avatar');
+      assert.match(await page.innerText('.metric'),/到年末/);
+      assert.equal(await page.locator('#preview:visible,#asOf:visible').count(),0);
+      await download('settled-poster');
+      assert.doesNotMatch(await page.evaluate(()=>window.printed.join('')),/预览|截至/);
+      await page.goto(origin);
+      await page.waitForSelector('#authArea .username-text');
+      await click(mine);
+      const toMidnight=await page.evaluate(()=>Date.parse('2027-01-16T00:00:00+08:00')-Date.now());
+      await page.clock.fastForward(toMidnight-1000);
+      assert(await page.locator('#mineAnnual').isVisible());
+      await page.clock.fastForward(1000);
+      assert.equal(await page.locator('#mineAnnual').count(),0);
+      await page.keyboard.press('Escape');
+      await click('[data-bottom-action="history"]');
+      await page.waitForSelector('#historyAnnual');
+      assert.deepEqual(errors,[]);
+      await ctx.close();
+      console.log(width+'px early release passed');
+      continue;
+    }
     if(entries){
       const mine='[data-bottom-action="mine"]',history='[data-bottom-action="history"]';
       const link=page.locator('#historyAnnual');

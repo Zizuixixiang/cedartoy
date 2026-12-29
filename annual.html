@@ -82,7 +82,8 @@ small,.hint,.code { font-size:13px; line-height:1.55; color:var(--muted) }
 .game small { display:block; margin-top:2px }
 .game b { white-space:nowrap }
 .field { display:grid; gap:6px; font-size:16px; font-weight:700; grid-template-columns:minmax(0,1fr) }
-#preview { text-align:center; padding:7px 8px; background:#fff2f5; color:var(--berry) }
+#preview, #asOf { text-align:center; padding:7px 8px }
+#preview { background:#fff2f5; color:var(--berry) }
 #partnerRow { padding:12px 16px; border-bottom:2px dashed var(--shadow); font-size:13px }
 #partner { flex:1; max-width:75% }
 #solo { padding:10px 16px 0 }
@@ -141,6 +142,7 @@ dialog .buttons>* { flex:1 }
 <section class="frame">
   <canvas id="sky" width="168" height="49" aria-hidden="true"></canvas>
   <p class="hint" id="preview" hidden></p>
+  <p class="hint" id="asOf" hidden></p>
   <nav id="steps" aria-label="年报章节" hidden></nav>
   <div class="row" id="partnerRow" hidden><label for="partner">搭档</label><select id="partner"></select></div>
   <p id="solo" class="hint" hidden></p>
@@ -361,8 +363,8 @@ function reset() {
 function clearAll(message) {
   reset();
   clearTimeout(expiry);
-  $('preview').hidden=true;
-  $('preview').textContent='';
+  $('preview').hidden=$('asOf').hidden=true;
+  $('preview').textContent=$('asOf').textContent='';
   report=null;
   pages=[];
   drafts.clear();
@@ -441,6 +443,9 @@ async function load(year,retainedDrafts) {
       $('preview').hidden=false;
       checkDeadline();
       if(g!==generation) return;
+    } else if(data.as_of) {
+      $('asOf').textContent='截至 '+data.as_of;
+      $('asOf').hidden=false;
     }
     $('year').replaceChildren(...years.map(y=>new Option(y+' 年',y)));
     $('year').value=data.year;
@@ -478,7 +483,7 @@ function intro(box) {
   info.append(node('strong',p.name),hint(p.joined+' 初次见面'));
   who.append(node('span',p.avatar,'avatar'),info);
   const metric=node('div',null,'metric');
-  metric.append(report.preview?'已相识':'到年末，已相识',node('strong',p.days_here,'digits'),'天');
+  metric.append(report.preview||report.as_of?'已相识':'到年末，已相识',node('strong',p.days_here,'digits'),'天');
   const ranks=node('div',null,'ranks');
   ranks.append('全站第 ',node('strong',p.rank.toLocaleString()),' 位 · '+(p.is_ai?'小机':'人类')+'第 ',node('strong',p.category_rank.toLocaleString()),' 位');
   box.append(who,metric,ranks);
@@ -968,7 +973,9 @@ function printPoster(data) {
   for(let x=0;x<420;x+=14) for(let y=0;y<height;y+=14) rect(x,y,2,2,'#eddfe9');
   rect(23,23,382,height-38,'#e4d6e8');rect(17,17,384,height-34,'#a390bb');rect(21,21,376,height-42,'white');
   text('CEDAR TOY',38,46,16,ink,900);
-  text(data.preview?'年报预览 · 截至 '+data.preview.as_of.slice(0,16):data.year+'   /   个人年报',382,46,14,data.preview?accent:muted,700,'right',225);
+  const caption=data.preview?'年报预览 · 截至 '+data.preview.as_of.slice(0,16)
+    :data.as_of?'截至 '+data.as_of:data.year+'   /   个人年报';
+  text(caption,382,46,14,data.preview?accent:muted,700,'right',225);
   c.save();c.translate(21,68);c.scale(376/168,376/168);landscape(c,data.year);c.restore();
   rect(40,199,55,55,'#e6dff0');
   text(p.avatar,68,228,35,ink,400,'center',52);

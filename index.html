@@ -1895,8 +1895,9 @@
       transform: rotate(-45deg);
     }
     .announcement-toggle[aria-expanded="true"] .announcement-arrow { transform: rotate(45deg); }
-    .announcement-body { display: grid; gap: 9px; padding: 0 14px 14px; min-width: 0; }
+    .announcement-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 9px; padding: 0 14px 14px; min-width: 0; }
     .announcement-body[hidden] { display: none; }
+    .announcement-annual { min-height: 44px; white-space: normal; color: var(--screen-bg); }
 
     .announcement-meta {
       color: var(--pink-dark);
@@ -5958,6 +5959,8 @@
             <div class="announcement-body" id="announcement-body-${itemIndex}" ${expanded ? "" : "hidden"}>
               <div class="announcement-meta">${escapeHtml(announcementTargetLabel(item.target_game))}${pollLabel}</div>
               <div class="announcement-content">${renderAnnouncementMarkdown(item.content || "")}</div>
+              ${item.id === "annual_2026_20270101" && item.type !== "poll"
+                ? '<button type="button" class="pixel-btn announcement-annual">查看我的年度报告</button>' : ""}
               ${poll}
             </div>
           </article>
@@ -6890,10 +6893,11 @@
     }
 
     // Entry placement only. The annual API checks identity, release and preview access.
+    const firstAnnualSettlement = Date.parse("2027-01-01T00:00:00+08:00");
     function annualEntry(now = Date.now()) {
       if (!me?.user || me.user.is_ai || me.pending_deletion || me.user.deletion) return "";
+      if (now < firstAnnualSettlement) return me.annual_open === true || me.annual_preview === true ? "mine" : "";
       const bj = new Date(now + 8 * 3600000);
-      if (bj.getUTCFullYear() < 2027) return me.annual_preview ? "mine" : "";
       return bj.getUTCMonth() === 0 && bj.getUTCDate() < 16 ? "mine" : "history";
     }
 
@@ -7250,12 +7254,13 @@
       return me.bindingsLoading ? "正在读取绑定小机，请稍候" : "绑定信息读取失败，请重新点击游戏入口重试";
     }
 
-    // Login does not return bindings. Keep unknown distinct from a confirmed empty list;
-    // refresh only this data, without replaying loadMe's announcement/auth side effects.
-    async function loadLoginBindings() {
+    // Sync session flags without replaying loadMe's announcement/auth side effects.
+    // Registration already has a confirmed empty binding list.
+    async function loadLoginDetails() {
       const session = me;
       const requestToken = token();
-      if (!session || session.bindings !== null || session.bindingsLoading) return;
+      if (!session || session.bindingsLoading) return;
+      const needsBindings = session.bindings === null;
       session.bindingsLoading = true;
       const isCurrent = () => me === session && token() === requestToken;
       try {
@@ -7263,18 +7268,19 @@
         if (!res.ok) throw new Error("bindings unavailable");
         const data = await res.json();
         if (!isCurrent()) return;
-        if (data.user?.id !== session.user.id || !Array.isArray(data.bindings)) throw new Error("invalid bindings");
-        session.bindings = data.bindings;
+        if (data.user?.id !== session.user.id || (needsBindings && !Array.isArray(data.bindings))) throw new Error("invalid session");
+        if (needsBindings) session.bindings = data.bindings;
         session.annual_preview = data.annual_preview;
+        session.annual_open = data.annual_open;
       } catch (_) {
         // Keep the authenticated session and unknown bindings so the entry can retry.
       } finally {
         session.bindingsLoading = false;
-        if (isCurrent()) {
+        if (isCurrent() && needsBindings) {
           renderPuzzleBox();
           if ($("mineDrawer").classList.contains("show")) renderMine();
           if (currentGame().id === "arcade") loadArcadeBankStatus();
-        }
+        } else if (isCurrent()) updateAnnualEntry();
       }
     }
 
@@ -9043,7 +9049,7 @@
         }
         const session = me, requestToken = token(), gameId = currentGame().id;
         showToast("正在重试读取绑定小机…");
-        await loadLoginBindings();
+        await loadLoginDetails();
         if (me !== session || token() !== requestToken || currentGame().id !== gameId) return;
         if (bindingsNotice()) {
           showToast(bindingsNotice());
@@ -10438,6 +10444,7 @@
     }
 
     function renderAuth() {
+      updateAnnualEntry();
       void refreshPrivateCard();
       // Invalidate even when loadMe exits early (logout / expired identity).
       if (gameStats.identity !== candleIdentity()) clearGameStats();
@@ -10624,6 +10631,7 @@
       try {
         const res = await fetch("/api/auth/me", {
           headers: headers(false),
+          cache: "no-store",
           signal: controller.signal,
         });
         if (res.status === 401) throw new Error("auth failed");
@@ -10713,10 +10721,13 @@
         }
         localStorage.setItem("cedartoy_user_id", data.user.id);
         const needsBindings = endpoint === "/api/auth/login" && !data.pending_deletion && !data.user.deletion;
-        me = {user: data.user, bindings: needsBindings ? null : [], pending_deletion: Boolean(data.pending_deletion)};
+        me = {user: data.user, bindings: needsBindings ? null : [], pending_deletion: Boolean(data.pending_deletion),
+          annual_preview: data.annual_preview, annual_open: data.annual_open};
         resetFavorites();
         loadFavorites();
-        if (needsBindings) loadLoginBindings();
+        const needsAnnual = endpoint === "/api/auth/register" && !data.pending_deletion && !data.user.deletion
+          && !data.user.is_ai && data.annual_open === undefined && Date.now() < firstAnnualSettlement;
+        if (needsBindings || needsAnnual) loadLoginDetails();
         machineState = {loaded: false, loading: false, machines: [], error: ""};
         emailSecurityState = {loaded: false, loading: false, bound: false, maskedEmail: "", error: ""};
         const continueCraftRoom = craftRoomPending;
@@ -11415,6 +11426,7 @@
     $("searchInput").addEventListener("blur", () => document.body.classList.remove("searching"));
     $("notificationBell").addEventListener("click", openAnnouncementList);
     $("announcementList").addEventListener("click", (event) => {
+      if (event.target.closest(".announcement-annual")) location.assign("/annual");
       const button = event.target.closest("[data-announcement-toggle]");
       if (button) toggleAnnouncement(button);
     });

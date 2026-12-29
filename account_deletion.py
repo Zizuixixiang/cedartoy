@@ -519,6 +519,7 @@ def _purge_main_private(
             ("legacy_ai_token_hashes", "user_id = ?", (user_id,)),
             ("binding_tokens", "ai_user_id = ?", (user_id,)),
             ("annual_reports", "user_id = ?", (user_id,)),
+            ("annual_final_profiles", "user_id = ?", (user_id,)),
             ("annual_pairs", "human_id = ? OR ai_id = ?", (user_id, user_id)),
             ("user_bindings", "human_user_id = ? OR ai_user_id = ?", (user_id, user_id)),
             ("anti_addiction_settings", "ai_user_id = ?", (user_id,)),
@@ -708,6 +709,7 @@ def dry_run_summary(
         counts = {}
         for table, column in (
             ("annual_reports", "user_id"),
+            ("annual_final_profiles", "user_id"),
             ("players", "user_id"),
             ("password_reset_tokens", "user_id"),
             ("operit_ai_sessions", "user_id"),

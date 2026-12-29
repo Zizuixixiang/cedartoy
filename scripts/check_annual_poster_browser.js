@@ -11,19 +11,21 @@ const origin = 'https://annual.invalid';
 const key = 'a'.repeat(43);
 const data = {
   year: 2026, profile: {name:'月亮🌙', avatar:'🌙', joined:'2026-09-27',
-    days_here:96, rank:4, category_rank:2, is_ai:true},
+    days_here:95, rank:4, category_rank:2, is_ai:true},
   title:'一瓶宇宙的园丁', active_days:12, game_count:3,
-  games:[{name:'瓶中生态', days:10, record:'12 月 31 日打卡'}, {name:'花园与猫咪', days:6},
+  games:[{name:'瓶中生态', days:10, record:'12 月 29 日打卡'}, {name:'花园与猫咪', days:6},
     {name:'测试', days:1}], highlights:{mind:{completed:1,completion_days:1}},
   peak_month:12, months:[{month:12,active_days:8}]
 };
 
-async function check(browser, width, dir) {
+async function check(browser, width, dir, preview=false) {
+  const label=width+(preview?'-preview':'');
   const mobile = width < 500;
   const badges=['夜航员','花园常客','开服元老','推理高手','同频搭档'];
   if(width===430) badges.push(...Array.from({length:64},(_,i)=>'冒险收藏家'+(i+1)),'漫长的旅途'.repeat(8));
   const letters={text:'晚安🌙明天见'.repeat(33)+'月末',peer_name:'小熊 <伙伴>',peer_text:'给月亮的回信'.repeat(33)+'信尾'};
-  let payload={...data,badges,gold:['开服元老','夜航员','同频搭档'],letters,...(width===430?{preview:{as_of:'2026-12-30 23:59'}}:{})};
+  const cutoff='2026-12-30 15:42:17';
+  let payload={...data,badges,gold:['开服元老','夜航员','同频搭档'],letters,...(preview?{preview:{as_of:'2026-12-30 23:59'}}:{as_of:cutoff})};
   const page = await browser.newPage({viewport:{width,height:mobile?800:900}, isMobile:mobile,
     hasTouch:mobile, reducedMotion:'reduce', serviceWorkers:'block'});
   page.setDefaultTimeout(5000);
@@ -68,6 +70,11 @@ async function check(browser, width, dir) {
   const lines=await page.evaluate(()=>window.lines);
   const printed=lines.map(l=>l.s).join('');
   assert(printed.includes(data.title));
+  if(preview) assert.match(printed,/年报预览.*2026-12-30 23:59.*互动不带入正式版/);
+  else {
+    assert(printed.includes('截至 '+cutoff));
+    assert.doesNotMatch(printed,/预览|互动不带入|年末/);
+  }
   assert(printed.includes(['夜航员','开服元老','同频搭档','花园常客','推理高手',...badges.slice(5)].join('')));
   assert(printed.includes(data.profile.name+letters.text+letters.peer_name+letters.peer_text));
   assert(!(await page.innerText('#sharedPoster')).includes(letters.peer_name));
@@ -86,13 +93,13 @@ async function check(browser, width, dir) {
       return pixels.some((v,i)=>i%4===1&&v<160);
     });
   },sample));
-  await page.screenshot({path:path.join(dir,width+'-view.png'),fullPage:true});
+  await page.screenshot({path:path.join(dir,label+'-view.png'),fullPage:true});
   const event = page.waitForEvent('download');
   if(mobile) await download.tap();
   else { await page.keyboard.press('Tab'); await page.keyboard.press('Enter'); }
   const file = await event;
-  assert.equal(file.suggestedFilename(),'CedarToy-2026'+(width===430?'-preview':'')+'.png');
-  const png = path.join(dir,width+'-poster.png');
+  assert.equal(file.suggestedFilename(),'CedarToy-2026'+(preview?'-preview':'')+'.png');
+  const png = path.join(dir,label+'-poster.png');
   await file.saveAs(png);
   const bytes = fs.readFileSync(png);
   assert.equal(bytes.toString('ascii',1,4),'PNG');
@@ -119,7 +126,7 @@ async function check(browser, width, dir) {
   await img.waitFor();
   const legacy=await page.evaluate(()=>window.lines.map(l=>l.s).join(''));
   assert.match(legacy,/2027.*个人年报/);
-  assert.doesNotMatch(legacy,/夜航员|同频搭档|晚安|小熊|回信/);
+  assert.doesNotMatch(legacy,/夜航员|同频搭档|晚安|小熊|回信|截至|预览/);
   assert(await img.evaluate((el,h)=>el.naturalHeight<h,bytes.readUInt32BE(20)));
   assert.equal(await page.evaluate(()=>window.accountReads),0);
   assert.deepEqual(requests,[key,'b'.repeat(43),key].map(token=>({
@@ -127,7 +134,7 @@ async function check(browser, width, dir) {
   })));
   assert.deepEqual(errors,[]);
   await page.close();
-  console.log(width+'px passed');
+  console.log(label+' passed');
 }
 
 async function run(){
@@ -137,6 +144,7 @@ async function run(){
   try {
     browser = await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_PATH});
     for(const width of [360,430,1280]) await check(browser,width,dir);
+    await check(browser,430,dir,true);
   } finally {
     if(browser) await browser.close();
     if(!process.env.ANNUAL_SCREENSHOTS) fs.rmSync(dir,{recursive:true,force:true});

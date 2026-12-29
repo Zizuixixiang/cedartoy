@@ -130,6 +130,8 @@ def _snapshot(uid, params, db_connect):
     try:
         result = annual._dispatch({"id": uid, "is_ai": True}, "poster", params, db_connect, tuple)
         data = result["data"]
+        if "as_of" in result:
+            data["as_of"] = result["as_of"]
         if "preview" in result:
             as_of = result["preview"]["as_of"]
             if not isinstance(as_of, str):
@@ -164,7 +166,10 @@ def issue(user, params, db_connect):
         if len(_links) >= LIMIT:
             raise annual.Error("海报链接暂时已满，请稍后重试。", 503)
         _links[hashlib.sha256(token.encode()).digest()] = (deadline, uid, data["year"], scope, stamp)
-    return {"url": ORIGIN + PAGE + "#" + token, "expires_at": deadline.isoformat()}
+    link = {"url": ORIGIN + PAGE + "#" + token, "expires_at": deadline.isoformat()}
+    if "as_of" in data:
+        link["as_of"] = data["as_of"]
+    return link
 
 
 def _redeem(token, db_connect):

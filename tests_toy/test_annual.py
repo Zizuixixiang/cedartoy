@@ -211,19 +211,22 @@ class AnnualTests(unittest.TestCase):
         self.web(30,"report",403)
         self.mcp(21,"report",error=True)
 
+    def me(self, uid):
+        handler = object.__new__(server.CedarToyHandler)
+        handler.headers = {"Authorization":"Bearer "+self.tokens[uid]}
+        response = {}
+        handler._send_json = lambda result, **kw: response.update(result)
+        with patch.object(server.avatar_appearances, "selected", return_value=None):
+            handler._handle_api_me()
+        self.assertEqual(response["user"]["id"], uid)
+        return response
+
     def test_preview_entries_use_current_binding(self):
         self.main_games()
         self.prepare_preview()
 
         def mine(uid):
-            handler = object.__new__(server.CedarToyHandler)
-            handler.headers = {"Authorization":"Bearer "+self.tokens[uid]}
-            response = {}
-            handler._send_json = lambda result,**kw: response.update(result)
-            with patch.object(server.avatar_appearances,"selected",return_value=None):
-                handler._handle_api_me()
-            self.assertEqual(response["user"]["id"],uid)
-            return response.get("annual_preview",False)
+            return self.me(uid).get("annual_preview", False)
 
         self.assertTrue(mine(21))
         self.assertFalse(mine(16))
@@ -246,6 +249,236 @@ class AnnualTests(unittest.TestCase):
         self.assertFalse(self.listed(40))
         self.web(21,"report",425)
         self.mcp(40,"report",error=True)
+
+    def early(self, now=None, year=2026):
+        return job.generate(self.accounts, self.sessions, self.stats, self.key, year,
+                            now=now if now is not None else self.cutoff+30, early_2026=True,
+                            duel=self.duel, tarot=self.tarot)
+
+    def test_early_batch_cli_atomicity_and_pause(self):
+        self.cutoff = END-60
+        annual.datetime.now.return_value = datetime.fromtimestamp(END-30, stats.BJ)
+        for now, year in ((END-61, 2026), (END, 2026), (END-30, 2027), (END-172801, 2026)):
+            with self.assertRaises(ValueError):
+                self.early(now, year)
+        argv = ["annual_reports","--early-2026","--accounts",str(self.accounts),
+                "--sessions",str(self.sessions),"--statistics",str(self.stats),"--key-file",str(self.key),
+                "--duel",str(self.duel),"--tarot",str(self.tarot)]
+        with (patch.object(job.time, "time", return_value=END-30), patch.object(os, "umask"),
+              patch("sys.stderr", new_callable=io.StringIO), patch("sys.stdout", new_callable=io.StringIO)):
+            for extra in (["--announce-2026"], ["--year", "2027"]):
+                with patch("sys.argv",argv+extra), self.assertRaises(SystemExit):
+                    job.main()
+            with sqlite3.connect(self.accounts) as db:
+                db.execute("ALTER TABLE user_bindings ADD COLUMN created_at TEXT")
+                db.execute("ALTER TABLE toy_users ADD COLUMN is_admin DEFAULT 0")
+                annual.install(db)
+                db.execute("""CREATE TRIGGER fail_row BEFORE INSERT ON annual_reports
+                              WHEN NEW.user_id=30 BEGIN SELECT RAISE(ABORT,'stop'); END""")
+            with patch("sys.argv",argv), self.assertRaises(sqlite3.IntegrityError):
+                job.main()
+            with sqlite3.connect(self.accounts) as db:
+                for table in ("annual_years", "annual_reports", "annual_early"):
+                    self.assertEqual(db.execute(f"SELECT count(*) FROM {table}").fetchone()[0],0)
+                db.execute("DROP TRIGGER fail_row")
+            self.assertFalse(self.listed(30))
+            self.web(21, "years", 425)
+            self.assertNotIn("annual_open", self.me(21))
+            with patch("sys.argv",argv), patch.object(announcements,"create_announcement",side_effect=AssertionError):
+                job.main()
+                with patch.object(job,"build_reports",side_effect=AssertionError):
+                    job.main()
+        self.assertTrue(self.listed(None))
+        with sqlite3.connect(self.accounts) as db:
+            self.assertEqual(db.execute("SELECT count(*),count(report) FROM annual_reports").fetchone(),(5,5))
+            db.execute("UPDATE annual_early SET enabled=0")
+        self.assertNotIn("annual_open", self.me(21))
+        self.assertFalse(self.listed(30))
+        self.web(21,"report",503)
+        self.mcp(30,"report",error=True)
+
+    def test_early_partial_december_and_unrevealed_entries(self):
+        self.cutoff = from_bj("2026-12-30 12:05:00")
+        annual.datetime.now.return_value = datetime.fromtimestamp(self.cutoff+30, stats.BJ)
+        first = from_bj("2026-12-01")
+        self.stats = self.root/"december.db"
+        with sqlite3.connect(self.stats) as db:
+            stats.initialize(db, self.key.read_bytes())
+        with sqlite3.connect(self.sessions) as db:
+            db.executemany("INSERT INTO game_activity_events VALUES(?,'eco','30','ai','play')",
+                           [(first+d*stats.DAY,) for d in range(30)])
+            db.execute("INSERT INTO game_activity_events VALUES(?,'kline_tea','30','ai','play')",(first,))
+            db.execute("INSERT INTO game_activity_events VALUES(?,'travel','30','ai','play')",(self.cutoff,))
+        self.collect(first,self.cutoff)
+        self.early()
+        a = self.mcp(30,"report")
+        self.assertEqual(a["active_days"],30)
+        self.assertEqual(a["streak_to"],"2026-12-30")
+        self.assertEqual(a["game_count"],1)
+        self.assertNotIn("差一点就全勤",str(a))
+        self.assertNotIn("茶话会",str(a))
+        args = dict(year=2026,pair=a["partners"][0]["pair"])
+        self.mcp(30,"save",text="草稿",revision=0,**args)
+        self.mcp(30,"submit",text="只寄一封",revision=1,confirm=True,**args)
+        self.web(21,"choose",favorite="eco",**args)
+        annual.datetime.now.return_value = datetime.fromtimestamp(END,stats.BJ)
+        self.assertIn("等待",self.generate())
+        self.web(21,"save",text="等待结算时写的",revision=0,**args)
+        self.collect(self.cutoff,END)
+        self.generate()
+        status = self.web(21,"status",**args)
+        self.assertFalse(status["choice"]["unlocked"])
+        self.assertTrue(status["letter"]["peer_submitted"])
+        self.assertEqual(status["letter"]["text"],"等待结算时写的")
+        self.assertNotIn("只寄一封",str(status))
+        self.assertTrue(self.mcp(30,"choose",favorite="eco",**args)["choice"]["same"])
+        self.assertEqual(self.web(21,"submit",text="回信",revision=1,confirm=True,**args)
+                         ["letter"]["peer_text"],"只寄一封")
+        self.assertEqual(self.mcp(30,"report")["active_days"],31)
+
+    def test_early_formal_preview_cutover_and_new_year(self):
+        self.main_games()
+        self.prepare_preview()
+        old = dict(year=2026,pair=self.mcp(30,"report")["partners"][0]["pair"])
+        self.web(21,"submit",text="私测信",revision=0,confirm=True,**old)
+        self.mcp(30,"choose",favorite="eco",**old)
+        private = self.snapshot.read_bytes()
+        with sqlite3.connect(self.accounts) as db:
+            db.execute("UPDATE toy_users SET created_at='2026-12-30 23:59:00' WHERE id=16")
+            db.execute("UPDATE toy_users SET created_at='2026-12-30 23:58:59' WHERE id=40")
+        with sqlite3.connect(self.sessions) as db:
+            db.executemany("INSERT INTO test_results VALUES(?,'dnd',?)",
+                           [("21:4",self.cutoff-1),("30:5",self.cutoff-1)])
+        self.assertIn("提前发布",self.early())
+        stamp = "2026-12-30 23:59:00"
+        with (patch.object(annual_preview, "config", side_effect=AssertionError),
+              patch.object(job, "_activity", side_effect=AssertionError)):
+            for uid in (21,16):
+                me = self.me(uid)
+                self.assertIs(me["annual_open"], True)
+                self.assertNotIn("annual_preview",me)
+            self.assertNotIn("annual_open",self.me(30))
+            self.assertTrue(self.listed(40))
+            self.assertTrue(self.listed(30,path=True))
+            guide = json.loads(server._tool_get_guide({"game":"annual"}))
+            self.assertEqual(guide["as_of"],stamp)
+            self.assertIn("保留互动", guide["guide"])
+            self.assertEqual(self.web(21,"years"),dict(years=[2026],pending=None,as_of=stamp))
+            self.assertEqual(self.mcp(30,"years",path=True),self.web(21,"years"))
+            self.assertEqual(self.web(16,"years")["years"],[])
+            self.assertIn("元旦",self.web(16,"report",404)["error"])
+            self.web(None,"report",401)
+            self.web(30,"report",403)
+            self.mcp(21,"report",error=True)
+            for year in (2025, 2027, "2026", True):
+                self.web(21,"report",404,year=year)
+                self.mcp(30,"report",year=year,error=True)
+            h = self.web(21,"report")
+            a = self.mcp(30,"report",user_id=21)
+            self.assertEqual(self.mcp(40,"report")["profile"]["days_here"],1)
+            self.assertEqual([h["profile"][k] for k in ("rank","category_rank","days_here","tests")],
+                             [2,1,95,2])
+            self.assertEqual(h["coverage"][-1][1],stamp)
+            self.assertEqual(a["profile"]["rank"],3)
+            self.assertIn("截止",a["basis"])
+            self.assertEqual(h["partners"][0]["badges"],a["partners"][0]["badges"])
+            self.assertIn("另一个我",{b["name"] for b in h["partners"][0]["badges"] if b.get("gold")})
+            self.assertIn("测试狂魔",{b["name"] for b in h["badges"] if b.get("gold")})
+            args = dict(year=2026,pair=a["partners"][0]["pair"])
+            self.assertNotEqual(args,old)
+            self.web(21,"submit",403,text="旧页面",revision=1,confirm=True,**old)
+            self.web(21,"choose",403,favorite="eco",preview=True,**args)
+            self.mcp(30,"choose",error=True,favorite="eco",**old)
+            self.mcp(40,"status",error=True,**args)
+            state = self.web(21,"status",**args)
+            self.assertEqual(state["letter"]["revision"],0)
+            self.assertFalse(state["choice"]["peer_submitted"])
+            options = self.mcp(30,"options")
+            self.assertNotIn("kline_tea",str(options))
+            self.assertEqual(options,self.web(21,"options"))
+            for data in (h, a, state, options, self.mcp(30,"choose",favorite="eco",**args),
+                         self.web(21,"choose",favorite="eco",**args),
+                         self.web(21,"save",text="新稿",revision=0,**args),
+                         self.web(21,"submit",text="新信",revision=1,confirm=True,**args),
+                         self.mcp(30,"submit",text="回信",revision=0,confirm=True,**args)):
+                self.assertEqual(data["as_of"],stamp)
+                self.assertNotIn("preview",data)
+                self.assertNotIn("预览",str(data))
+        self.assertEqual(self.snapshot.read_bytes(),private)
+        revealed = self.mcp(30,"status",**args)
+        self.assertTrue(revealed["choice"]["same"])
+        self.assertEqual(revealed["letter"]["peer_text"],"新信")
+        with sqlite3.connect(self.accounts) as db:
+            encrypted = db.execute("SELECT * FROM annual_entries ORDER BY kind,role").fetchall()
+            db.execute("UPDATE toy_users SET username='元旦' WHERE id=21")
+            db.execute("INSERT INTO toy_users(id,username,is_ai,created_at) VALUES(65,'年末',1,'2026-12-31 23:59:59')")
+        self.assertEqual(self.early(),"已提前发布")
+        before = self.web(21,"report")
+        annual.datetime.now.return_value = datetime.fromtimestamp(END,stats.BJ)
+        self.assertIn("等待",self.generate())
+        self.assertEqual(self.web(21,"report"),before)
+        self.assertEqual(self.mcp(30,"status",**args),revealed)
+        self.assertEqual(self.web(16,"years")["pending"],2026)
+        with sqlite3.connect(self.sessions) as db:
+            db.execute("DELETE FROM test_results")
+        self.collect(self.cutoff,END+60)
+        with sqlite3.connect(self.accounts) as db:
+            db.execute("""CREATE TRIGGER reject_final BEFORE UPDATE OF published ON annual_years
+                          BEGIN SELECT RAISE(ABORT,'stop'); END""")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.generate()
+        self.assertEqual(self.web(21,"report"),before)
+        with sqlite3.connect(self.accounts) as db:
+            db.execute("DROP TRIGGER reject_final")
+        self.assertEqual(self.generate(),"归档完成")
+        self.assertEqual(self.generate(),"已归档")
+        self.assertNotIn("annual_open",self.me(21))
+        self.assertNotIn("as_of",json.loads(server._tool_get_guide({"game":"annual"})))
+        self.assertEqual(self.web(16,"years"),dict(years=[2026],pending=None))
+        final = self.web(21,"report")
+        self.assertNotIn("as_of",final)
+        self.assertEqual([final["profile"][k] for k in ("name","days_here","tests")],["元旦",96,3])
+        self.assertGreater(final["active_days"],before["active_days"])
+        self.assertEqual(final["partners"][0]["pair"],args["pair"])
+        revealed.pop("as_of")
+        self.assertEqual(self.mcp(30,"status",**args),revealed)
+        self.assertIn("默契百分百",str(self.mcp(30,"report")))
+        with sqlite3.connect(self.accounts) as db:
+            self.assertEqual(db.execute("SELECT * FROM annual_entries ORDER BY kind,role").fetchall(),encrypted)
+            self.assertEqual(db.execute("SELECT count(*) FROM annual_final_profiles").fetchone()[0],0)
+            self.assertEqual(db.execute("SELECT user_id FROM annual_reports WHERE user_id>=60").fetchall(),[(65,)])
+            self.assertEqual(db.execute("PRAGMA integrity_check").fetchone()[0],"ok")
+
+    def test_early_purge_and_preexisting_announcement(self):
+        self.cutoff = END-60
+        annual.datetime.now.return_value = datetime.fromtimestamp(END-30,stats.BJ)
+        self.early()
+        args = dict(year=2026,pair=self.mcp(30,"report")["partners"][0]["pair"])
+        self.web(21,"choose",favorite="eco",**args)
+        with patch.object(announcements, "datetime", wraps=datetime) as clock:
+            clock.now.return_value = annual.datetime.now.return_value
+            announcements.create_announcement("annual_2026_20270101","notice","提前开啦","原文","all",
+                pinned_until="2027-01-16 00:00:00",if_absent=True,db_path=self.sessions)
+        annual.datetime.now.return_value = datetime.fromtimestamp(END,stats.BJ)
+        self.assertIn("等待",self.generate())
+        with sqlite3.connect(self.accounts) as db:
+            db.execute("DELETE FROM user_bindings WHERE id=1")
+            self.assertEqual(db.execute("SELECT count(*) FROM annual_entries").fetchone()[0],0)
+            db.execute("UPDATE toy_users SET deletion_requested_at_epoch=1,scheduled_delete_at_epoch=2 WHERE id=30")
+            db.execute("INSERT INTO account_deletion_jobs(job_id,user_id,lease_token) VALUES('job',30,'lease')")
+        self.web(21,"status",403,**args)
+        self.mcp(30,"report",error=True)
+        account_deletion._purge_main_private(self.accounts,"job",30,["30"],END+1,"lease")
+        self.collect(END-60,END)
+        with patch.object(job,"datetime",wraps=datetime) as clock:
+            clock.now.return_value = annual.datetime.now.return_value
+            self.assertEqual(job.announce_2026(self.accounts,self.sessions),"等待正式归档")
+            self.assertEqual(self.generate(),"归档完成")
+            self.assertIn("跳过",job.announce_2026(self.accounts,self.sessions))
+        self.assertNotIn(30,self.archived())
+        with sqlite3.connect(self.sessions) as db:
+            self.assertEqual(db.execute("SELECT title,content,created_at,pinned_until FROM announcements").fetchall(),
+                             [("提前开啦","原文","2026-12-31 23:59:30","2027-01-16 00:00:00")])
 
     def test_annual_notice_is_once_only_and_pin_expires(self):
         def post():
