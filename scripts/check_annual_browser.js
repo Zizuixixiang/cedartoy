@@ -81,6 +81,13 @@ async function check(){
       };
     });
     const click=s=>page.locator(s).click();
+    const steps=page.locator('#steps');
+    const step=name=>steps.getByRole('button',{name,exact:true});
+    async function jump(name){
+      if(width<500) await step(name).tap({position:{x:6,y:6}});
+      else await step(name).click();
+      assert.deepEqual(await steps.locator('[aria-current="page"]').allTextContents(),[name]);
+    }
     async function shot(name){
       assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),name);
       await page.screenshot({path:path.join(dir,width+'-'+name+'.png'),fullPage:true});
@@ -116,8 +123,42 @@ async function check(){
       await page.selectOption('#year','2026');
       await page.waitForSelector('.avatar');
     }
+    assert.deepEqual(await steps.locator('button').allTextContents(),['初遇','足迹','默契','寄语']);
+    assert(await steps.locator('button').evaluateAll(ns=>ns.every(n=>n.offsetHeight>=44&&n.offsetWidth>=44)));
+    assert.equal(await page.locator('#prev,#next,details,summary').count(),0);
+    assert.equal(await page.innerText('.ranks .hint'),preview?'当前在册注册顺序':'年末在册注册顺序');
+    assert.equal(await page.locator('#page>p').textContent(),preview?
+      '从 9 月 27 日起，活跃了 5 天。':'从 12 月 25 日起，活跃了 5 天。');
     await shot('intro');
+    if(width===360){
+      const enlarged=await page.addStyleTag({content:'#steps button { font-size:26px }'});
+      assert(await steps.locator('button').evaluateAll(ns=>ns.every(n=>n.scrollWidth<=n.clientWidth)));
+      await enlarged.evaluate(n=>n.remove());
+    }
     const plain=await download('plain');
+    if(width===1280){
+      // Release an unlocked response only after navigating away from its pair.
+      let release;
+      const hold=new Promise(resolve=>{release=resolve;});
+      await page.route('**/api/annual',async route=>{await hold; await route.continue();},{times:1});
+      const pending=page.waitForRequest('**/api/annual');
+      await jump('寄语');
+      assert.equal((await pending).postDataJSON().action,'status');
+      await jump('足迹');
+      const done=page.waitForResponse('**/api/annual');
+      release();
+      await (await done).finished();
+      assert.equal(await page.locator('#include').isVisible(),false);
+      assert.equal(await page.locator('.letter').count(),0);
+    }else{
+      await jump('寄语');
+      if(width===360) await page.fill('#text','还没保存的小熊🐻');
+      else await page.waitForSelector('.letter.peer');
+      await jump('足迹');
+    }
+    await page.waitForSelector('.game');
+    assert.doesNotMatch(await page.innerText('#page'),/排序|同天数|自然日|时段不含|\d+:\d+:\d+/);
+    await jump('初遇');
     if(width===360){
       const cdp=await ctx.newCDPSession(page);
       for(const [type,x] of [['touchStart',300],['touchMove',176],['touchEnd',0]]) {
@@ -137,7 +178,12 @@ async function check(){
     assert(expected.every(line=>painted.includes(line)));
     assert(!painted.join('').includes('星光和软糖'));
     await shot('games');
-    await click('#next');
+    if(width===1280){
+      await page.keyboard.press('ArrowLeft');
+      assert(await step('初遇').evaluate(n=>n===document.activeElement));
+      await step('默契').press('Enter');
+      assert.equal(await step('默契').getAttribute('aria-current'),'page');
+    }else await jump('默契');
     await page.waitForSelector('.title');
     if(width===360){
       await page.selectOption('#favorite','eco');
@@ -145,9 +191,10 @@ async function check(){
     }
     await page.getByText(/选到一起了/).waitFor();
     await shot('choice');
-    await click('#next');
+    await jump('寄语');
     if(width===360){
       await page.waitForSelector('#text');
+      assert.equal(await page.inputValue('#text'),'还没保存的小熊🐻');
       assert.equal(await page.locator('#include').isVisible(),false);
       assert(!((await page.locator('body').innerText()).includes('星光和软糖')));
       await page.fill('#text','熊'.repeat(201));
@@ -200,7 +247,8 @@ async function check(){
     assert.equal(await page.inputValue('#text'),'');
     assert.equal(await page.locator('#include').isVisible(),false);
     assert.equal(await page.locator('.letter').count(),0);
-    await click('#prev');
+    await page.fill('#text','第二位搭档的草稿');
+    await jump('默契');
     await page.waitForSelector('#choose');
     await shot('other');
     await page.selectOption('#partner',{index:2});
@@ -208,25 +256,55 @@ async function check(){
     assert.equal(await page.locator('#choose,#favorite').count(),0);
     assert(!((await page.locator('body').innerText()).includes('选到一起了')));
     await shot('unavailable');
-    await click('#next');
+    await jump('寄语');
     await page.waitForSelector('#text');
     assert.equal(await page.inputValue('#text'),'');
     await page.fill('#text','今年也可以寄信');
     assert.equal(await page.isEnabled('#submit'),true);
+    await page.selectOption('#partner',{index:1});
+    await page.waitForSelector('#text');
+    assert.equal(await page.inputValue('#text'),'第二位搭档的草稿');
     await page.selectOption('#partner',{index:0});
     await page.waitForSelector('.letter.peer');
     assert.equal(await page.locator('#include').isChecked(),false);
+    // The regular fixture has a game on New Year's Day. Also test a two-page
+    // report and an unbound player with a coverage gap, using browser-only data.
+    const variants=async route=>{
+      if(route.request().postDataJSON().action!=='report') return route.continue();
+      const response=await route.fetch(),data=await response.json();
+      if(data.year===2027){
+        Object.assign(data,{games:[],game_count:0,title:null,talk_days:0,active_days:0});
+        data.profile.tests=0;
+      }else{
+        data.partners=[];
+        data.coverage.unshift(['2026-09-27 05:01:43','2026-10-01 00:00:00']);
+      }
+      await route.fulfill({response,json:data});
+    };
+    await page.route('**/api/annual',variants);
     await page.selectOption('#year','2027');
     await page.waitForSelector('.avatar');
-    for(let i=1;i<5 && await page.locator('#next').isVisible();i++) await click('#next');
-    assert.equal(await page.locator('#next').isVisible(),false);
+    assert.deepEqual(await steps.locator('button').allTextContents(),['初遇','寄语']);
+    await jump('寄语');
     await page.waitForSelector('#text');
     assert.equal(await page.inputValue('#text'),'');
     assert.equal(await page.locator('#include').isVisible(),false);
+    await shot('short');
+    await page.selectOption('#year','2026');
+    await page.waitForSelector('.avatar');
+    await page.unroute('**/api/annual',variants);
+    assert.match(await page.innerText('#page'),/部分时段缺少记录/);
+    assert.deepEqual(await steps.locator('button').allTextContents(),['初遇','足迹','称号']);
+    await jump('称号');
+    await page.waitForSelector('.title');
+    assert.equal(await page.locator('#partner').isVisible(),false);
+    await shot('unbound');
     await page.evaluate(t=>{localStorage.cedartoy_token=t;},tokens[16]);
     await page.reload();
     await page.waitForSelector('.avatar');
-    assert.equal(await page.locator('nav').isVisible(),false);
+    assert.equal(await steps.isVisible(),false);
+    assert.equal(await steps.locator('button').count(),0);
+    assert.match(await page.innerText('#page'),/暂无活跃记录/);
     await page.selectOption('#year','2026');
     await page.waitForSelector('.avatar');
     await shot('empty');

@@ -10,8 +10,8 @@
 :root { --purple:#beb1d1; --shadow:#e6dff0; --edge:#8678a0; --pink:#e6a8b1; --ink:#50465c; --muted:#70647b; --berry:#974461 }
 body { margin:0; background-color:#fdf6f7; background-image:linear-gradient(#beb1d128 1px,transparent 1px),linear-gradient(90deg,#beb1d128 1px,transparent 1px); background-size:20px 20px; color:var(--ink); font:16px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif }
 main { width:min(100%,494px); margin:auto; padding:max(env(safe-area-inset-top),10px) 16px calc(18px + env(safe-area-inset-bottom)); overflow-wrap:anywhere }
-header,nav,.row,.profile,.buttons,.game,.metric { display:flex; align-items:center; gap:10px }
-header,nav,.row,.game { justify-content:space-between }
+header,.row,.profile,.buttons,.game,.metric { display:flex; align-items:center; gap:10px }
+header,.row,.game { justify-content:space-between }
 header { min-height:52px; margin-bottom:10px }
 .brand,.code,.digits { font:900 16px/1.25 ui-monospace,"Courier New",monospace; letter-spacing:1px }
 .brand { display:flex; align-items:center; gap:8px }
@@ -29,18 +29,17 @@ select { text-overflow:ellipsis }
 #year { max-width:100px; margin-left:auto }
 .frame,dialog { background:white; border:4px solid var(--purple); box-shadow:6px 6px 0 var(--shadow); color:var(--ink) }
 #sky { display:block; width:100%; height:auto; image-rendering:pixelated }
-#steps { display:flex; padding:0; margin:0; background:var(--shadow); border-bottom:3px solid var(--purple); list-style:none }
-#steps li { flex:1; font-size:13px; padding:7px 0; text-align:center; font-weight:bold; color:#696072 }
-#steps [aria-current] { background:#76638e; color:white }
-article { padding:clamp(16px,5vw,26px); min-height:288px }
+#steps { display:flex; background:var(--shadow); border-bottom:3px solid var(--purple) }
+#steps button { flex:1; padding:7px 0; font-size:13px; line-height:1.55; background:transparent; color:#696072; box-shadow:none; transform:none; -webkit-tap-highlight-color:#76638e26 }
+#steps [aria-current] { background:#76638e; color:white; text-decoration:underline; text-underline-offset:4px }
+#steps button:focus-visible { outline-color:currentColor; outline-offset:-4px }
+article { padding:clamp(16px,5vw,26px) }
 h1,h2,p { margin:0 }
 h1 { font-size:clamp(23px,6vw,28px); line-height:1.32; margin-bottom:16px }
 h1:focus { outline:none }
 h2 { font-size:18px; margin-bottom:8px }
 p+p,.field,.buttons,.notice { margin-top:12px }
-small,.hint,summary,.code { font-size:13px; line-height:1.55; color:var(--muted) }
-summary { cursor:pointer; padding:10px 0 }
-details p { font-size:13px; margin:0 0 8px }
+small,.hint,.code { font-size:13px; line-height:1.55; color:var(--muted) }
 .profile { gap:14px; margin-bottom:18px }
 .profile strong { display:block; font-size:18px }
 .avatar { flex:none; width:56px; height:56px; border:3px solid var(--purple); background:#f4effb; display:grid; place-items:center; font:32px/1 system-ui; border-radius:50% }
@@ -68,8 +67,6 @@ textarea { display:block; width:100%; min-height:116px; font-weight:400; line-he
 #feedback { color:#902947; font-size:14px; margin:0 16px }
 #feedback:not(:empty) { padding:12px 0 }
 #feedback button { margin-left:8px }
-nav { border-top:2px dashed var(--shadow); padding:14px 16px }
-#next { margin-left:auto }
 #share { margin-top:18px; text-align:center }
 #export { width:100% }
 #consent { display:flex; align-items:center; gap:8px; justify-content:center; min-height:44px; font-size:14px }
@@ -79,7 +76,7 @@ dialog::backdrop { background:#382d48aa }
 dialog img { width:100%; max-height:67dvh; object-fit:contain; display:block; margin:auto }
 dialog p { text-align:center; margin:8px 0 }
 dialog .buttons>* { flex:1 }
-@media (min-height:820px) { main { padding-top:4vh } article { min-height:342px } }
+@media (min-height:820px) { main { padding-top:4vh } }
 @media(max-width:370px) { main { padding-inline:13px } header { gap:6px } .brand { font-size:14px; gap:5px } header a { font-size:13px; padding-inline:7px } }
 @media(prefers-reduced-motion:reduce) { button:enabled:active,a:active { transform:none } }
 </style>
@@ -94,11 +91,10 @@ dialog .buttons>* { flex:1 }
 <section class="frame">
   <canvas id="sky" width="168" height="49" aria-hidden="true"></canvas>
   <p class="hint" id="preview" hidden></p>
-  <ol id="steps" aria-label="报告进度" hidden></ol>
+  <nav id="steps" aria-label="年报章节" hidden></nav>
   <div class="row" id="partnerRow" hidden><label for="partner">搭档</label><select id="partner"></select></div>
   <article><h1 id="heading" tabindex="-1">年度报告</h1><div id="page">正在翻开这一年…</div></article>
   <div id="feedback" role="status"></div>
-  <nav aria-label="报告翻页" hidden><button id="prev" class="secondary">← 上一页</button><button id="next">下一页 →</button></nav>
 </section>
 <div id="share" hidden>
   <label id="consent" hidden><input id="include" type="checkbox">海报带上已揭晓的两封寄语</label>
@@ -113,9 +109,10 @@ dialog .buttons>* { flex:1 }
 <script>
 'use strict';
 const $ = id => document.getElementById(id);
-const nav = document.querySelector('nav');
+const steps = $('steps');
+const drafts = new Map();
 const token = localStorage.getItem('cedartoy_token');
-let report, pair, state, pages=[], page=0, generation=0, busy=false, draft=null, poll, posterURL, expiry, deadline;
+let report, pair, state, pages=[], page=0, generation=0, busy=false, poll, posterURL, expiry, deadline;
 const node = (tag, value, cls='') => {
   const n=document.createElement(tag);
   n.className=cls;
@@ -192,7 +189,7 @@ function reset() {
   generation++;
   clearTimeout(poll);
   dismiss();
-  draft=state=pair=null;
+  state=pair=null;
   $('partnerRow').hidden=$('consent').hidden=true;
   $('feedback').replaceChildren();
 }
@@ -203,7 +200,9 @@ function clearAll(message) {
   $('preview').textContent='';
   report=null;
   pages=[];
-  $('year').hidden=$('steps').hidden=nav.hidden=$('share').hidden=true;
+  drafts.clear();
+  steps.replaceChildren();
+  $('year').hidden=steps.hidden=$('share').hidden=true;
   $('heading').textContent='年度报告';
   $('page').textContent=message;
   $('partner').replaceChildren();
@@ -252,7 +251,7 @@ async function load(year) {
         if(e.status!==404) throw e;
         $('page').replaceChildren();
       }
-      $('page').append(hint(pending+' 年的最后几分钟正在归档，完成后会自动刷新。'));
+      $('page').append(hint(pending+' 年足迹归档中，稍后自动刷新。'));
       poll=setTimeout(()=>load(),30000);
       return;
     }
@@ -281,14 +280,17 @@ async function load(year) {
     if(data.title) pages.push('默契');
     if(pair) pages.push('寄语');
     drawYear(data.year);
-    $('steps').hidden=nav.hidden=pages.length===1;
+    steps.hidden=pages.length===1;
+    if(!steps.hidden) steps.replaceChildren(...pages.map((name,i)=>
+      button('step-'+i,name==='默契'&&!pair?'称号':name,()=>{ if(i!==page) show(i); })
+    ));
     $('share').hidden=false;
     show(0);
     if(pending) $('feedback').textContent=pending+' 年正在归档，先看看往年吧。';
   } catch(e) { if(g===generation) failed(e,()=>load(year)); }
 }
 function intro(box) {
-  const {profile:p,active_days:days,year}=report;
+  const {profile:p,active_days:days,coverage}=report;
   const who=node('div',null,'profile'), info=node('div');
   info.append(node('strong',p.name),hint(p.joined+' 初次见面'));
   who.append(node('span',p.avatar,'avatar'),info);
@@ -297,23 +299,15 @@ function intro(box) {
   const ranks=node('div',null,'ranks');
   const row=node('p');
   row.append('全站第 ',node('strong',p.rank.toLocaleString()),' 位 · '+(p.is_ai?'小机':'人类')+'第 ',node('strong',p.category_rank.toLocaleString()),' 位');
-  ranks.append(row,hint('按 '+(report.preview?report.preview.roster_date+' ':year+' 年末')+'在册账号的注册顺序'));
+  ranks.append(row,hint(report.preview?'当前在册注册顺序':'年末在册注册顺序'));
   box.append(who,metric,ranks);
   if(report.pending) return;
-  if(days) {
-    const line=node('p');
-    line.append('这一年，记下了你 ',node('b',days+' 天'),' 的活跃足迹。');
-    box.append(line);
-  } else box.append(node('p','这段时间没记下游玩足迹。下次见，还是熟悉的头像。'));
-  box.append(coverage());
-}
-function coverage() {
-  const d=node('details');
-  const since=report.coverage[0][0].slice(5,10).replace('-','.');
-  d.append(node('summary','活跃记录从 '+since+' 起 · 北京时间'+(report.coverage.length>1?'，中间有缺段':'')));
-  d.append(node('p','仅统计已接入的有效操作，部分入口更晚开始。按自然日去重，以下时段不含终点。'));
-  for(const [a,b] of report.coverage) d.append(node('p',a+' 至 '+b));
-  return d;
+  const [,month,day]=coverage[0][0].slice(0,10).split('-').map(Number);
+  const line=node('p','从 '+month+' 月 '+day+' 日起，');
+  if(days) line.append('活跃了 ',node('b',days+' 天'),'。');
+  else line.append('暂无活跃记录。');
+  box.append(line);
+  if(coverage.length>1) box.append(hint('部分时段缺少记录。'));
 }
 function tracks(box) {
   const {games,profile,talk_days}=report;
@@ -325,13 +319,11 @@ function tracks(box) {
       row.append(node('span','0'+(i+1),'code'),info,node('b',g.days+' 天'));
       box.append(row);
     }
-    box.append(hint('按游玩天数排序，同天数看最近游玩日。'));
   }
   const extra=[];
   if(profile.tests) extra.push('完成 '+profile.tests+' 种测试');
   if(talk_days) extra.push('参与深聊 '+talk_days+' 天');
   if(extra.length) box.append(node('p',extra.join(' · '),'notice'));
-  box.append(coverage());
 }
 function chemistry(box) {
   if(report.title) {
@@ -339,8 +331,7 @@ function chemistry(box) {
     badge.append(node('small','最常玩 · '+report.games[0].name),report.title);
     box.append(badge);
   }
-  if(!pair) { box.append(hint('还没有同年在册的绑定搭档。你的称号，先自己收好。')); return; }
-  if(!state) return;
+  if(!pair||!state) return;
   const c=state.choice;
   if(!c.available) {
     box.append(node('p','今年无法互选最爱，仍可互相寄信。','notice'));
@@ -363,8 +354,8 @@ function chemistry(box) {
   }
 }
 function letterHint(l) {
-  if(l.submitted) return '已寄出。对方寄出前，还可以改寄。';
-  return (l.peer_submitted?'搭档的信到了。':'')+'两封都寄出才揭晓，之后不能改。';
+  if(l.submitted) return '已寄出，揭晓前可改寄。';
+  return (l.peer_submitted?'搭档的信到了。':'')+'双方寄出即揭晓，之后不可改。';
 }
 function letters(box) {
   if(!state) return;
@@ -384,6 +375,7 @@ function letters(box) {
   const field=node('label','写给搭档','field'), input=node('textarea'), count=node('small');
   input.id='text';
   input.placeholder='今年，有一句话想告诉你…';
+  const draft=drafts.get(pair);
   input.value=draft?.text??l.text;
   const revision=draft?.revision??l.revision;
   input.autocomplete='off';
@@ -399,7 +391,7 @@ function letters(box) {
     submit.disabled=save.disabled=!input.value.trim()||size>200;
     if(input.value.trim()===l.text) (l.submitted?submit:save).disabled=true;
   }
-  input.oninput=()=>{draft={text:input.value,revision};validate();};
+  input.oninput=()=>{drafts.set(pair,{text:input.value,revision});validate();};
   validate();
   box.append(field,count,actions);
 }
@@ -409,7 +401,7 @@ function renderPage(){
   $('heading').textContent=titles[name];
   box.replaceChildren();
   ({'初遇':intro,'足迹':tracks,'默契':chemistry,'寄语':letters})[name](box);
-  if(['默契','寄语'].includes(name)&&pair&&!state) box.append(hint('正在取回这份默契…'));
+  if(['默契','寄语'].includes(name)&&pair&&!state) box.append(hint('正在读取…'));
   $('consent').hidden=!state?.letter.unlocked;
 }
 function show(n){
@@ -419,22 +411,20 @@ function show(n){
   generation++;
   page=n;
   $('feedback').replaceChildren();
-  $('steps').replaceChildren(...pages.map((name,i)=>{
-    const li=node('li',name==='默契'&&!pair?'称号':name);
-    if(i===page) li.setAttribute('aria-current','step');
-    return li;
-  }));
+  const focusNav=steps.contains(document.activeElement);
+  for(const [i,step] of [...steps.children].entries()){
+    if(i===page) step.setAttribute('aria-current','page');
+    else step.removeAttribute('aria-current');
+  }
   const interactive=pair&&['默契','寄语'].includes(pages[page]);
   // Never paint a previous response while a new binding check is in flight.
   state=null;
   $('include').checked=false;
   $('partnerRow').hidden=!interactive;
   $('partner').disabled=report.partners.length===1;
-  $('prev').hidden=!page;
-  $('next').hidden=page===pages.length-1;
   renderPage();
   window.scrollTo(0,0);
-  $('heading').focus({preventScroll:true});
+  (focusNav?steps.children[page]:$('heading')).focus({preventScroll:true});
   if(interactive) refresh();
 }
 function current() { return {pair,year:report.year}; }
@@ -449,8 +439,9 @@ async function refresh(){
     if(g!==generation) return;
     const old=state;
     state=next;
+    if(next.letter.unlocked) drafts.delete(pair);
     if(!old || (pages[page]==='寄语'?next.letter.unlocked!==old.letter.unlocked ||
-        (draft===null && next.letter.revision!==old.letter.revision):
+        (!drafts.has(pair) && next.letter.revision!==old.letter.revision):
         JSON.stringify(old.choice)!==JSON.stringify(next.choice))) {
       const selection=$('favorite')?.value;
       renderPage();
@@ -474,7 +465,7 @@ async function send(action,data){
     const update=await api(action,{...current(),...data});
     if(g!==generation) return;
     Object.assign(state,update);
-    if(action!=='choose') draft=null;
+    if(action!=='choose') drafts.delete(pair);
     renderPage();
     if(action==='save') $('feedback').textContent='草稿已保存，只有你能看见。';
     schedule();
@@ -491,8 +482,6 @@ $('partner').onchange=()=>{
   pair=$('partner').value;
   show(page);
 };
-$('prev').onclick=()=>show(page-1);
-$('next').onclick=()=>show(page+1);
 document.addEventListener('keydown',e=>{
   if($('poster').open||e.target.closest('select,textarea,input')||e.altKey||e.ctrlKey) return;
   if(e.key==='ArrowRight') show(page+1);
