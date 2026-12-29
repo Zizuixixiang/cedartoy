@@ -13,6 +13,7 @@ from unittest.mock import patch
 from tests_toy.tarot_server_test_bootstrap import install_missing_optional_game_stubs
 install_missing_optional_game_stubs()
 import account_deletion
+import announcements
 import game_activity
 import server
 from cedar_backend import annual, annual_preview, operations_statistics as stats
@@ -176,6 +177,141 @@ class AnnualTests(unittest.TestCase):
         self.assertEqual(job.generate(self.accounts, None, None, None, 2026, now=END+86400), "已归档")
         self.assertEqual(self.web(21,"report"),report)
         self.assertEqual(self.web(16,"report")["games"],[])
+
+    def listed(self, uid, *, path=False):
+        token = self.tokens.get(uid)
+        reply = server._handle_root_mcp({"jsonrpc":"2.0","id":1,"method":"tools/call",
+            "params":{"name":"list_games","arguments":{}}},
+            **({"path_token":token} if path else {"bearer_token":token}))["result"]
+        self.assertFalse(reply["isError"])
+        return "个人: annual·年度报告·CedarToy" in reply["content"][0]["text"].splitlines()
+
+    def test_discovery_calendar_and_out_of_season_access(self):
+        self.publish()
+        for stamp in ("2026-12-31 23:59:59", "2027-01-01", "2027-01-15 23:59:59",
+                      "2027-01-16", "2027-12-31 23:59:59", "2028-01-01", "2028-01-16"):
+            with self.subTest(beijing=stamp):
+                now = from_bj(stamp)
+                annual.datetime.now.return_value = datetime.fromtimestamp(now, stats.BJ)
+                self.assertEqual(self.listed(30), now >= END)
+                self.assertEqual(self.listed(30, path=True), now >= END)
+                self.assertEqual(self.listed(None), now >= END)
+                guide = json.loads(server._tool_get_guide({"game":"account"}))["guide"]
+                self.assertIn('play(game="annual",action="years")',guide)
+        self.assertEqual(self.mcp(30,"years")["years"],[2026])
+        report = self.mcp(30,"report",year=2026,path=True)
+        args = dict(year=2026,pair=report["partners"][0]["pair"])
+        self.assertEqual(self.web(21,"report",year=2026)["partners"][0]["pair"],args["pair"])
+        self.mcp(30,"choose",favorite="eco",**args)
+        self.assertTrue(self.web(21,"choose",favorite="eco",**args)["choice"]["same"])
+        self.web(21,"submit",text="回看",revision=0,confirm=True,**args)
+        self.assertNotIn("回看",str(self.mcp(30,"status",**args)))
+        self.assertEqual(self.mcp(30,"submit",text="来信",revision=0,confirm=True,**args)["letter"]["peer_text"],"回看")
+        self.mcp(40,"status",error=True,**args)
+        self.web(30,"report",403)
+        self.mcp(21,"report",error=True)
+
+    def test_preview_entries_use_current_binding(self):
+        self.main_games()
+        self.prepare_preview()
+
+        def mine(uid):
+            handler = object.__new__(server.CedarToyHandler)
+            handler.headers = {"Authorization":"Bearer "+self.tokens[uid]}
+            response = {}
+            handler._send_json = lambda result,**kw: response.update(result)
+            with patch.object(server.avatar_appearances,"selected",return_value=None):
+                handler._handle_api_me()
+            self.assertEqual(response["user"]["id"],uid)
+            return response.get("annual_preview",False)
+
+        self.assertTrue(mine(21))
+        self.assertFalse(mine(16))
+        self.assertFalse(mine(30))
+        self.assertTrue(self.listed(30,path=True))
+        self.assertFalse(self.listed(None))
+        self.assertFalse(self.listed(40,path=True))
+        self.assertFalse(self.listed(40))
+        self.assertFalse(self.listed(21))
+        self.build_preview(refresh=True,expand_bindings=True)
+        self.assertTrue(self.listed(40))
+        with sqlite3.connect(self.accounts) as db:
+            db.execute("DELETE FROM user_bindings WHERE ai_user_id=30")
+        self.assertFalse(self.listed(30))
+        self.assertTrue(mine(21))
+        self.assertTrue(self.listed(40,path=True))
+        with sqlite3.connect(self.accounts) as db:
+            db.execute("DELETE FROM user_bindings")
+        self.assertFalse(mine(21))
+        self.assertFalse(self.listed(40))
+        self.web(21,"report",425)
+        self.mcp(40,"report",error=True)
+
+    def test_annual_notice_is_once_only_and_pin_expires(self):
+        def post():
+            return job.announce_2026(self.accounts,self.sessions)
+
+        with (patch.object(announcements,"DB_PATH",self.sessions),
+              patch.object(job,"datetime",wraps=datetime) as clock,
+              patch.object(announcements,"datetime",wraps=datetime) as delivery):
+            def at(stamp):
+                clock.now.return_value = delivery.now.return_value = datetime.fromtimestamp(stamp,stats.BJ)
+            at(END-1)
+            self.assertEqual(post(),"不在公告发布期")
+            at(END)
+            self.assertEqual(self.generate(),"等待统计覆盖至年末")
+            self.assertEqual(post(),"等待正式归档")
+            self.publish()
+            at(END+360)
+            with ThreadPoolExecutor(max_workers=3) as pool:
+                results = list(pool.map(lambda _: post(), range(3)))
+            self.assertEqual(results.count("已发布年报公告"),1)
+            with sqlite3.connect(self.sessions) as db:
+                row, = db.execute("""SELECT id,type,title,content,created_at,pinned_until,expires_at,
+                                    force_mcp_push,target_game,target_identity FROM announcements""")
+            self.assertEqual(row,("annual_2026_20270101","notice","2026 年度报告",
+                "从「我的」打开年度报告，回顾这一年的足迹。和搭档互选最爱、互寄新年寄语，双方提交后分别揭晓。1 月 16 日起可在「历史 → 我」底部回看。",
+                "2027-01-01 00:06:00","2027-01-16 00:00:00",None,0,"all",None))
+            at(END+15*86400-1)
+            self.assertIn("跳过",post())
+            for i in range(3):
+                announcements.create_announcement(str(i),"notice","新消息"+str(i),"合成消息","all")
+            self.assertEqual(server._web_announcements(self.tokens[21])["announcements"][0]["id"],row[0])
+            self.assertFalse(announcements.check_forced_mcp_announcements("30"))
+            self.assertIn(row[2],announcements.check_announcements("30","eco"))
+            self.assertIn("跳过",post())
+            self.assertFalse(announcements.check_announcements("30","eco"))
+            at(END+15*86400)
+            self.assertEqual(post(),"不在公告发布期")
+            items = server._web_announcements(self.tokens[21])["announcements"]
+            self.assertEqual((len(items),items[-1]["id"],items[-1]["created_at"]),(4,row[0],row[4]))
+            self.assertNotIn(row[2],announcements.check_announcements("40","eco"))
+            at(from_bj("2028-01-01"))
+            self.assertEqual(post(),"不在公告发布期")
+
+    def test_annual_notice_conflicts_and_archive_independence(self):
+        argv = ["annual_reports","--announce-2026","--year","2026","--accounts",str(self.accounts),
+                "--sessions",str(self.sessions),"--statistics",str(self.stats),"--key-file",str(self.key),
+                "--duel",str(self.duel),"--tarot",str(self.tarot)]
+        self.collect(END-60,END)
+        with (patch.object(job,"datetime",wraps=datetime) as clock, patch.object(job.time,"time",return_value=END+360),
+              patch("sys.argv",argv), patch("sys.stdout",new_callable=io.StringIO), patch.object(os,"umask")):
+            clock.now.return_value = datetime.fromtimestamp(END+360,stats.BJ)
+            with patch.object(announcements,"create_announcement",side_effect=sqlite3.OperationalError), self.assertLogs():
+                job.main()
+            self.assertEqual(self.web(21,"report")["year"],2026)
+            for i,(key,title) in enumerate((("other","2026 年度报告"),("annual_2026_20270101","原公告"))):
+                db_path = self.root/f"conflict{i}.db"
+                with patch.object(announcements,"DB_PATH",db_path):
+                    announcements.create_announcement(key,"notice",title,"保留原文","all")
+                self.assertIn("跳过",job.announce_2026(self.accounts,db_path))
+                with sqlite3.connect(db_path) as db:
+                    self.assertEqual(db.execute("SELECT id,title,content,pinned_until FROM announcements").fetchall(),
+                                     [(key,title,"保留原文",None)])
+            job.main()
+            job.main()
+            with sqlite3.connect(self.sessions) as db:
+                self.assertEqual(db.execute("SELECT count(*) FROM announcements").fetchone()[0],1)
 
     def test_real_tokens_isolation_discovery_and_choice(self):
         self.publish()

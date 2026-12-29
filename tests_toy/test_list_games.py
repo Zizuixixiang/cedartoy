@@ -1,4 +1,5 @@
 import copy
+from datetime import datetime
 import io
 import json
 import re
@@ -10,6 +11,12 @@ import server
 
 
 class ListGamesTests(unittest.TestCase):
+    def setUp(self):
+        # Assert the complete catalog independently of the day these tests run.
+        clock = patch.object(server.annual, "datetime", wraps=datetime)
+        clock.start().now.return_value = datetime(2027, 12, 1, tzinfo=server.annual.BJ)
+        self.addCleanup(clock.stop)
+
     def test_duel_is_listed(self):
         result = server._tool_list_games()
 

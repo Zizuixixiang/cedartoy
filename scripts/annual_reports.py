@@ -7,6 +7,7 @@ from datetime import date, datetime
 from functools import lru_cache
 import hmac
 import json
+import logging
 import os
 from pathlib import Path
 import re
@@ -384,12 +385,42 @@ def add_sources(parser):
     parser.add_argument("--key-file", type=Path, default=DATA/".statistics-key")
 
 
+def announce_2026(accounts, sessions):
+    """Cron only, after the independent archive transaction has committed."""
+    now = datetime.now(stats.BJ)
+    if now.year != 2027 or not annual.promotion_open(now):
+        return "不在公告发布期"
+    with closing(stats.read_only(accounts)) as db:
+        row = db.execute("""SELECT r.report FROM annual_reports r
+                            JOIN annual_years y ON y.year=r.year
+                            WHERE r.year=2026 AND y.published=1 AND r.is_ai=0
+                              AND r.report IS NOT NULL LIMIT 1""").fetchone()
+    if not row or "games" not in json.loads(row[0]):
+        return "等待正式归档"
+    import announcements
+    created = announcements.create_announcement(
+        ann_id="annual_2026_20270101", ann_type="notice", title="2026 年度报告",
+        content="从「我的」打开年度报告，回顾这一年的足迹。和搭档互选最爱、互寄新年寄语，双方提交后分别揭晓。1 月 16 日起可在「历史 → 我」底部回看。",
+        target_game="all", pinned_until="2027-01-16 00:00:00", force_mcp_push=False,
+        if_absent=True, db_path=sessions)
+    return "已发布年报公告" if created else "同 ID 或同标题公告已存在，跳过"
+
+
 def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
     add_sources(parser)
     parser.add_argument("--year", type=int, default=datetime.now(stats.BJ).year-1)
-    print(generate(**vars(parser.parse_args())))
+    parser.add_argument("--announce-2026", action="store_true", help="2026 正式归档后发布一次年报公告")
+    args = parser.parse_args()
+    announce = args.announce_2026
+    del args.announce_2026
+    print(generate(**vars(args)))
+    if announce and args.year == 2026:
+        try:
+            print(announce_2026(args.accounts, args.sessions))
+        except Exception:
+            logging.exception("年报公告发布失败，归档不受影响，可重试")
 
 
 if __name__ == "__main__":

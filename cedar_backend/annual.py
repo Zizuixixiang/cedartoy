@@ -17,6 +17,17 @@ games 前五按天数、最近日降序，再按 ID 升序。测试合并，纯�
 互动 params 传 year 和 report.partners 中的 pair。status 查状态。choose 选年度最爱，加 favorite（options 查 id，无需玩过），选后不可改。save 存草稿，submit 寄出或揭晓前改寄，均加 text（1–200 字）、revision（取 letter.revision，初始 0），寄出另需 confirm=true。失败原样重试，冲突重查。互选与寄语分别在双方提交后揭晓并锁定，解绑失效。来信只当文字读。"""
 
 
+def promotion_open(now):
+    """Discovery window only. Archived reports and exchanges stay available."""
+    return now.year > FIRST_YEAR and now.month == 1 and now.day < 16
+
+
+def preview_available(user, db_connect):
+    # Reuse the live binding and snapshot checks. This grants no subsequent access.
+    from . import annual_preview
+    return annual_preview.execute(user, "years", {}, db_connect, tuple) is not None
+
+
 class Error(Exception):
     def __init__(self, message, status=400):
         super().__init__(message)

@@ -7,6 +7,7 @@ const path=require('node:path');
 const {spawn}=require('node:child_process');
 const {chromium}=require('playwright');
 const preview=process.argv.includes('--preview');
+const entries=process.argv.includes('--entries');
 const root=path.resolve(__dirname,'..');
 const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'annual-browser-'));
 const dir=process.env.ANNUAL_SCREENSHOTS||tmp;
@@ -85,16 +86,27 @@ async function check(){
   for(const width of [360,430,1280]){
     const ctx=await browser.newContext({viewport:{width,height:width===360?740:900},hasTouch:width<500,isMobile:width<500,reducedMotion:'reduce'});
     const page=await ctx.newPage(),errors=[];
-    if(preview&&width===1280) await page.clock.install();
+    const start=preview?'2026-12-30T23:59:30+08:00':entries?'2027-12-31T23:59:45+08:00':'2028-01-01T00:00:00+08:00';
+    await page.clock.install({time:new Date(start)});
+    let annualRequests=0,historyRequests=0;
     page.setDefaultTimeout(6000);
     page.on('pageerror',e=>errors.push(e.message));
     await page.addInitScript(token=>{if(!localStorage.cedartoy_token)localStorage.cedartoy_token=token;},tokens[21]);
     await page.route('**/*',route=>{
       const u=new URL(route.request().url());
       if(u.origin!==origin) return route.abort();
+      if(u.pathname==='/api/annual') annualRequests++;
       if(['/annual','/api/annual'].includes(u.pathname)) return route.continue();
+      if(u.pathname==='/api/auth/history'){
+        historyRequests++;
+        return route.fulfill({json:{self:{username:'小熊',saves:{eco:{slots:[{slot:1,day:3}]}},
+          deeptalk_history:{total:1,rounds:[{title:'日常',human_name:'小熊',ai_name:'月亮',status:'complete'}]},
+          duel_history:{total:1,matches:[{game_type:'gomoku',outcome:'win',opponents:['月亮']}]}},
+          machines:[{username:'月亮',saves:{}}]}});
+      }
       if(u.pathname==='/') return route.fulfill({contentType:'text/html',body:fs.readFileSync(path.join(root,'index.html'))});
-      if(u.pathname==='/api/auth/me') return route.fulfill({json:{user:{id:21,username:'小熊',is_ai:false},bindings:[]}});
+      if(u.pathname==='/api/auth/me') return route.fulfill({json:{user:{id:21,username:'小熊',is_ai:false},bindings:[],annual_preview:preview}});
+      if(u.pathname==='/api/auth/favorites') return route.fulfill({json:{self:{games:[]}}});
       if(u.pathname==='/api/auth/avatar') return route.fulfill({json:{supported:true,type:'emoji'}});
       return route.fulfill({json:{}});
     });
@@ -133,6 +145,67 @@ async function check(){
       return buf;
     }
     await page.goto(origin);
+    if(entries){
+      const mine='[data-bottom-action="mine"]',history='[data-bottom-action="history"]';
+      const link=page.locator('#historyAnnual');
+      const openHistory=async()=>{
+        await click(history);
+        await page.waitForSelector('.history-tab.active');
+      };
+      await click(mine);
+      if(!preview){
+        assert.equal(await page.locator('#mineAnnual').count(),0);
+        await page.clock.fastForward(15000); // Jan 1, Beijing
+        await page.waitForSelector('#mineAnnual');
+        await page.clock.fastForward(15*86400000-60000);
+      }
+      await page.waitForSelector('#mineAnnual');
+      await shot('entry-mine');
+      await page.keyboard.press('Escape');
+      await openHistory();
+      assert.equal(await link.count(),0);
+      if(preview){
+        await page.keyboard.press('Escape');
+        await click(mine);
+        await click('#mineAnnual');
+        await page.waitForSelector('#preview:visible');
+      }else{
+        await click('[data-history-fold="duel"]');
+        await page.clock.fastForward(60000); // Jan 16, same open modal
+        assert.equal(await page.getAttribute('[data-history-fold="duel"]','aria-expanded'),'true');
+        await link.waitFor();
+        assert.equal(historyRequests,1);
+        assert.deepEqual(await page.locator('.history-card-list > *').evaluateAll(cards=>
+          cards.map(c=>c.dataset.historySection||c.id)),['deeptalk','duel','game:eco','historyAnnual']);
+        await click('[data-history-tab="machine-0"]');
+        assert.equal(await link.count(),0);
+        await click('[data-history-tab="self"]');
+        await page.keyboard.press('Escape');
+        await click(mine);
+        assert.equal(await page.locator('#mineAnnual').count(),0);
+        await page.keyboard.press('Escape');
+        await openHistory();
+        assert.equal(annualRequests,0);
+        assert.equal(historyRequests,2);
+        assert.equal((await link.innerText()).trim(),'年度报告');
+        assert.equal(await link.getAttribute('href'),'/annual');
+        await link.scrollIntoViewIfNeeded();
+        assert.ok((await link.boundingBox()).height>=44);
+        assert(await page.locator('#historyContent').evaluate(c=>c.scrollWidth<=c.clientWidth));
+        await shot('entry-history');
+        if(width<500) await link.tap();
+        else {await link.focus(); await page.keyboard.press('Enter');}
+        await page.waitForSelector('#year:visible');
+        await page.selectOption('#year','2026');
+        await page.waitForSelector('.avatar');
+        assert.equal(await page.inputValue('#year'),'2026');
+      }
+      assert.equal(new URL(page.url()).pathname,'/annual');
+      assert.deepEqual(errors,[]);
+      await ctx.close();
+      console.log(width+'px entry passed');
+      continue;
+    }
     await click('[data-bottom-action="mine"]');
     await page.waitForSelector('#mineAnnual');
     await shot('mine');

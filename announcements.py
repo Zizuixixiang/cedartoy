@@ -844,8 +844,13 @@ def create_announcement(
     allow_feedback=False,
     force_mcp_push=False,
     target_identity=None,
+    *,
+    if_absent=False,
+    db_path=None,
 ):
-    """运营侧写入一条通知/投票。重复 id 覆盖旧内容（已读记录不受影响）。
+    """运营侧写入一条通知/投票。重复 id 默认覆盖旧内容（已读记录不受影响）。
+
+    定时任务指定已有会话库 db_path。if_absent=True 时同 ID 或同标题均跳过并返回 None。
 
     ``force_mcp_push`` 默认关闭且只对 poll 生效；显式开启后，尚未真正展示过的
     小机身份会在下一次 MCP 工具请求中收到一次独立曝光。
@@ -867,10 +872,18 @@ def create_announcement(
             raise AnnouncementError("target_identity 须为非空身份字符串或 None。")
         target_identity = _announcement_identity(target_identity.strip())
 
-    with _connect() as conn:
+    with (_connect() if db_path is None else sqlite3.connect(
+            Path(db_path).resolve().as_uri() + "?mode=rw", uri=True)) as conn:
+        if if_absent:
+            conn.execute("BEGIN IMMEDIATE")
         init_db(conn)
+        if if_absent and conn.execute(
+                "SELECT 1 FROM announcements WHERE id=? OR title=? LIMIT 1",
+                (str(ann_id), title.strip())).fetchone():
+            return None
+        insert = "INSERT" if if_absent else "INSERT OR REPLACE"
         conn.execute(
-            "INSERT OR REPLACE INTO announcements"
+            f"{insert} INTO announcements"
             " (id, type, title, content, options, multiple, allow_feedback,"
             "  force_mcp_push, target_game, created_at, expires_at, target_identity, pinned_until)"
             " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",

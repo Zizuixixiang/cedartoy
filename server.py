@@ -3711,6 +3711,19 @@ def _account_favorites(raw_token, arguments, *, human_only=False):
         )
 
 
+def _annual_listed(path_token):
+    now = annual.datetime.now(annual.BJ)
+    if now.year > annual.FIRST_YEAR:
+        return True
+    if now.year != annual.FIRST_YEAR or not path_token:
+        return False
+    try:
+        user = _current_account(path_token, read_only=True)
+    except (_McpError, sqlite3.Error, ValueError):
+        return False
+    return bool(user["is_ai"] and annual.preview_available(user, _db_connect))
+
+
 def _tool_list_games(path_token=None, *, arguments=None):
     if arguments:
         if not isinstance(arguments, dict):
@@ -3734,7 +3747,8 @@ def _tool_list_games(path_token=None, *, arguments=None):
     if autochess_adapter.enabled():
         games += " | autochess·弈间·江川雪"
     extra = " | ".join(f"{game}·{research_scales.RESEARCH_TITLES[game]}·{research_scales.SCALES[game].spec.get('author_short', research_scales.SCALES[game].spec['author'].split(',')[0])}" for game in sorted(research_scales.MCP_GAMES))
-    return ("玩法见 get_guide(game)\n个人: annual·年度报告·CedarToy\n" + deeptalk_catalog.discovery()
+    personal = "个人: annual·年度报告·CedarToy\n" if _annual_listed(path_token) else ""
+    return ("玩法见 get_guide(game)\n" + personal + deeptalk_catalog.discovery()
             + "\n测试: " + tests + (" | " + extra if extra else "")
             + "\n游戏: " + games)
 
@@ -6739,6 +6753,10 @@ a{{color:#c9afff}}
     def _handle_api_me(self):
         try:
             result = _account_me(_extract_bearer(self.headers))
+            if (annual.datetime.now(annual.BJ).year == annual.FIRST_YEAR
+                    and not result["user"]["is_ai"] and not result.get("pending_deletion")
+                    and annual.preview_available(result["user"], _db_connect)):
+                result["annual_preview"] = True
             self._send_json(result)
         except _McpError as exc:
             self._send_json({"error": exc.message}, status=401 if exc.code == -32001 else 400)

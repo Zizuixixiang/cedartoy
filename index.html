@@ -2643,6 +2643,7 @@
       gap: 8px;
     }
 
+    a.history-card { text-decoration: none; }
     .history-card-heading { font-size: 14px; font-weight: 400; min-width: 0; }
 
     .history-fold-toggle {
@@ -2660,6 +2661,7 @@
     }
 
     .history-fold-toggle:hover { background: var(--bg); }
+    a.history-card:focus-visible,
     .history-fold-toggle:focus-visible,
     #historyContent .pixel-btn:focus-visible,
     .history-tab:focus-visible {
@@ -6887,6 +6889,42 @@
       ];
     }
 
+    // Entry placement only. The annual API checks identity, release and preview access.
+    function annualEntry(now = Date.now()) {
+      if (!me?.user || me.user.is_ai || me.pending_deletion || me.user.deletion) return "";
+      const bj = new Date(now + 8 * 3600000);
+      if (bj.getUTCFullYear() < 2027) return me.annual_preview ? "mine" : "";
+      return bj.getUTCMonth() === 0 && bj.getUTCDate() < 16 ? "mine" : "history";
+    }
+
+    function syncHistoryAnnual() {
+      const content = $("historyContent");
+      if (annualEntry() !== "history" || !content.querySelector('[data-history-tab="self"].active')) {
+        $("historyAnnual")?.remove();
+      } else if (!$("historyAnnual")) {
+        (content.querySelector(".history-card-list") || content).insertAdjacentHTML("beforeend",
+          `<a class="history-card" id="historyAnnual" href="/annual">
+            <span class="history-fold-toggle"><span class="history-card-title">年度报告</span></span>
+          </a>`);
+      }
+    }
+
+    // Update open panels across Beijing midnight without replacing history or fetching data.
+    function updateAnnualEntry() {
+      if (annualEntry() !== "mine") $("mineAnnual")?.remove();
+      else if ($("mineDrawer").classList.contains("show") && !$("mineAnnual")) renderMine();
+      if ($("historyModal").classList.contains("show")) syncHistoryAnnual();
+    }
+
+    function watchAnnualEntry() {
+      const day = 86400000;
+      setTimeout(() => {
+        updateAnnualEntry();
+        watchAnnualEntry();
+      }, day - (Date.now() + 8 * 3600000) % day);
+    }
+    watchAnnualEntry();
+
     function renderHistory() {
       const data = historyState.data || {};
       const subjects = historySubjects(data);
@@ -6939,6 +6977,7 @@
     }
 
     function bindHistoryTabs() {
+      syncHistoryAnnual();
       const content = $("historyContent");
       content.querySelectorAll("[data-history-fold]").forEach((button) => {
         button.onclick = () => {
@@ -7226,6 +7265,7 @@
         if (!isCurrent()) return;
         if (data.user?.id !== session.user.id || !Array.isArray(data.bindings)) throw new Error("invalid bindings");
         session.bindings = data.bindings;
+        session.annual_preview = data.annual_preview;
       } catch (_) {
         // Keep the authenticated session and unknown bindings so the entry can retry.
       } finally {
@@ -10275,6 +10315,7 @@
       if (!document.hidden && !favoritesBusy) loadFavorites();
       if (!document.hidden) void refreshPrivateCard();
       if (!document.hidden) refreshFeedbackUnread();
+      if (!document.hidden) updateAnnualEntry();
     });
     window.addEventListener("focus", () => { if (!document.hidden) refreshFeedbackUnread(); });
     setInterval(() => { if (!document.hidden && token()) refreshFeedbackUnread(); }, 15000);
@@ -10501,7 +10542,7 @@
             </div>
           </div>
         </div>` : `<div class="mine-user-row"><p class="desc mine-user-name">用户：<span class="mine-username-value username-text">${escapeHtml(me.user.username)}</span></p><button class="unbind-btn" id="mineRenameSelf" type="button">修改用户名</button></div>`}
-        ${!me.user.is_ai ? '<a class="pixel-btn secondary" id="mineAnnual" href="/annual" style="margin-bottom:var(--mine-action-bottom, 10px)">年度报告</a>' : ''}
+        ${annualEntry() === "mine" ? '<a class="pixel-btn secondary" id="mineAnnual" href="/annual" style="margin-bottom:var(--mine-action-bottom, 10px)">年度报告</a>' : ''}
         ${machineCardsVisible ? "" : `<ol class="rank-list">${bindings}</ol>`}
         ${renderMachinePanel()}
         ${renderEmailSecurityCard()}

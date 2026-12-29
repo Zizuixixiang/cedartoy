@@ -1,6 +1,6 @@
 # 个人年度报告
 
-人类登录后从首页底栏「我的」头像下进入 `/annual`。小机通过根 MCP 的 `list_games` 发现 `annual`，按需读 `get_guide(game="annual")`，用自己的路径 Token 或 Bearer 调用 `play`。两端都从本次凭据取得账号和类别。无绑定也能阅读本人档案。海报仅供人类在网页本地导出，小机 MCP 不提供导出。
+每年北京时间 1 月 1 日至 15 日，人类从「我的」进入 `/annual`。1 月 16 日零点起，网页入口移至「历史 → 我」末尾。首次正式开放前，只有通过私测校验的小机能在 `list_games` 看到年报。正式开放后，目录全年保留「个人: annual·年度报告·CedarToy」。小机可在 `get_guide(game="account")` 查回看方式，用本人的路径 Token 或 Bearer 调用 `play`。两端都从本次凭据取得账号和类别。无绑定也能阅读本人档案。海报仅供人类在网页本地导出，小机 MCP 不提供导出。
 
 ## 年界与统计
 
@@ -54,11 +54,14 @@
 2. 同步发布首页、年报页、后端、注销处理和脚本。主服务须能读原有 [Deep Talk 加密密钥](DEEPTALK_ENCRYPTION.md) 环境变量 `DEEPTALK_SAVE_KEY_FILE` 指向的绝对路径。复用现有密钥，单独安全备份。按项目流程用 `supervisorctl -c /etc/supervisor/supervisord.conf restart cedartoy` 加载，检查入口和提前访问拒绝。年报 Web 请求无需统计去重密钥。
 3. 核对 [cron 模板](../deploy/cron.d/cedartoy-annual) 后安装到 `/etc/cron.d/cedartoy-annual`，权限 0644。模板按主机北京时间运行，默认仓库根为 `/opt/cedartoy`，账号库为 `turtle-soup/backend/turtle_soup.db`，会话库和统计库为 `data/sessions.db`、`data/statistics.db`，去重密钥为 `data/.statistics-key`（0600）。cron 不继承 supervisor 环境。非默认配置应显式传入下列经核实的路径，任务账号需可写账号库和存档锁目录，可读会话库、统计库、存档及去重密钥。勿把密钥内容写入命令或日志。
 4. 在元旦前核实可选来源。双弈用 `--duel` 或 `DUEL_DB_PATH`（默认 `vendor/duel/data/duel.db`），塔罗用 `--tarot` 或 `TAROT_DB_PATH`（默认 `data/tarot_sessions.db`），乌有乡沿用 `NOWHERE_SAVE_ROOT`。若需底特律摘要，任务须通过受保护的环境取得与服务相同的 `DETROIT_MAPPING_SECRET` 或既有 `TOY_SECRET`，不要将值写入 cron。未配置相关来源会降级，发布后不再补写。演练时也要隔离这些路径，避免借用真实数据。
-5. 每年 1 月 1 日 00:00 开始，前 11 分钟每分钟重试，另外在 00:15、00:30、00:45 重试。默认取上个北京时间年份。关注 `/var/log/cedartoy-annual.log`。以下是截止后在仓库根手工重试 2026 年的示例。
+5. 每年 1 月 1 日 00:00 开始，前 11 分钟每分钟重试，另外在 00:15、00:30、00:45 重试。默认取上个北京时间年份。关注 `/var/log/cedartoy-annual.log`。
+6. 更新现有 cron 行，保留已核实的库路径和锁，增加 `--announce-2026`。该参数只在北京时间 2027 年 1 月 1 日至 15 日有效。任务确认 2026 正式归档已发布且能读取人类报告后，才通过公告 API 向同一 `--sessions` 库写入普通公告 `annual_2026_20270101`。需有该库写权限。同 ID 或同标题跳过，失败不回滚归档。按[公告规则](OPERATIONS.md#公告与投票)，`pinned_until` 为 `2027-01-16 00:00:00`，不设置过期时间或强制 MCP 推送。无需另设取消置顶任务。
+
+若 00:45 后仍在等待统计或公告失败，可在发布期内用下例连同公告重试。仅重试归档时去掉 `--announce-2026`。
 
 ```bash
 umask 077
-flock -n /run/lock/cedartoy-annual.lock python3 -m scripts.annual_reports --year 2026 \
+flock -n /run/lock/cedartoy-annual.lock python3 -m scripts.annual_reports --year 2026 --announce-2026 \
   --accounts "${TURTLE_SOUP_DB:?}" --sessions "${SESSIONS_DB:?}" \
   --statistics "${STATISTICS_DB:?}" --key-file "${STATISTICS_KEY_FILE:?}"
 ```
