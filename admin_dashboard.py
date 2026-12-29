@@ -6,11 +6,13 @@ chat messages, puzzle text/answers, request notes, loan terms, or usernames.
 
 from __future__ import annotations
 
+import json
 import logging
 import sqlite3
 import urllib.parse
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
+from itertools import groupby
 from pathlib import Path
 
 
@@ -89,6 +91,71 @@ def _read_only_connect(path: Path | str) -> sqlite3.Connection:
     conn.execute("PRAGMA query_only = ON")
     conn.execute("PRAGMA busy_timeout = 2000")
     return conn
+
+
+def annual_favorites(path, year, names):
+    """Read only the formal archive. Publication and choices share one snapshot."""
+    from cedar_backend import annual
+
+    with closing(_read_only_connect(path)) as db:
+        db.execute("BEGIN")
+        early = annual.early_batch(db)
+        if early and not early.enabled:
+            raise annual.Error("年度报告已暂停，暂时无法汇总。", 503)
+        years = [row[0] for row in db.execute("""
+            SELECT y.year FROM annual_years y
+            WHERE y.year >= ? AND (y.published=1 OR y.year=?)
+              AND EXISTS (SELECT 1 FROM annual_reports r
+                          WHERE r.year=y.year AND r.report IS NOT NULL)
+            ORDER BY y.year DESC
+        """, (annual.FIRST_YEAR, annual.FIRST_YEAR if early else None))]
+        if year is not None and year not in years:
+            raise annual.Error("该年度暂无正式报告。", 400)
+        if year is None and years:
+            year = years[0]
+
+        # The primary key permits one choice per role and pair. Keep only the
+        # current pair in memory, without joining live accounts or bindings.
+        entries = db.execute("""
+            SELECT p.year,p.binding_id,p.pair,p.human_id,p.ai_id,e.role,e.revision,e.content
+            FROM annual_entries e JOIN annual_pairs p ON p.pair=e.pair
+            WHERE p.year=? AND e.kind='choice' AND e.submitted=1
+              AND p.pair NOT GLOB 'preview-*'
+            ORDER BY e.pair
+        """, (year,))
+        cipher = None
+        games = {}
+        totals = dict(total=0, human=0, ai=0, same_pairs=0)
+        for _, entries_for_pair in groupby(entries, key=lambda row: row["pair"]):
+            choices = {}
+            for row in entries_for_pair:
+                role = row["role"]
+                if role not in ("human", "ai") or role in choices:
+                    raise ValueError("Invalid annual role")
+                if cipher is None:
+                    cipher = annual.Cipher()
+                context = annual._context(row, "choice", role, row["revision"], 1)
+                value = json.loads(cipher.decrypt(row["content"], context))
+                if not (isinstance(value, list) and len(value) == 2
+                        and all(isinstance(s, str) and s.strip() for s in value)):
+                    raise ValueError("Invalid annual choice")
+                game, title = value
+                if game == "soup":
+                    game = "turtle_soup"
+                choices[role] = game
+                if game not in games:
+                    games[game] = dict(game=game, name=names.get(game, title),
+                                       total=0, human=0, ai=0, same_pairs=0)
+                games[game][role] += 1
+                games[game]["total"] += 1
+            if len(choices) == 2 and choices["human"] == choices["ai"]:
+                games[choices["human"]]["same_pairs"] += 1
+
+    rows = sorted(games.values(), key=lambda row: (-row["total"], row["game"]))
+    for row in rows:
+        for key in totals:
+            totals[key] += row[key]
+    return dict(years=years, year=year, games=rows, totals=totals)
 
 
 def _int(value) -> int:

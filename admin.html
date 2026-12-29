@@ -386,6 +386,11 @@
     .ops-trend-line { display: grid; grid-template-columns: minmax(6em,1.4fr) repeat(4,minmax(0,1fr)); gap: 4px; padding: 6px 0; border-top: 1px solid var(--line); font-size: 12px; }
     .ops-matrix { min-width: 0; font-size: 13px; font-variant-numeric: tabular-nums; }
     .ops-matrix [role=row] { display: grid; grid-template-columns: minmax(4.6em,1.2fr) repeat(5,minmax(0,1fr)); align-items: baseline; border-bottom: 1px solid var(--line); gap: 3px; padding: 7px 0; }
+    .ops-matrix[data-cols="5"] { overflow-x: auto; }
+    .ops-matrix[data-cols="5"] [role=row] {
+      min-width: 22.5em;
+      grid-template-columns: minmax(0,1.65fr) minmax(0,1.15fr) repeat(2,minmax(0,1fr)) minmax(0,1.5fr);
+    }
     .ops-matrix [role=row] > span { min-width: 0; text-align: right; overflow-wrap: anywhere; }
     .ops-matrix [role=row] > span:first-child { text-align: left; }
     .ops-matrix [role=row]:first-child, .ops-matrix [role=row]:last-child { font-weight: 650; }
@@ -739,8 +744,12 @@
         gap: 7px;
         padding: 8px;
       }
-      .ops-controls .ticket-kind-switch { gap: 5px; }
-      .ops-controls .ticket-kind-switch button { flex: 1; padding: 5px 4px; }
+      .ops-controls .ticket-kind-switch { gap: clamp(2px, 1.5vw - 3px, 5px); }
+      .ops-controls .ticket-kind-switch button {
+        flex: 1;
+        font-size: clamp(13px, 4vw - .5px, 16px);
+        padding: 5px 1px;
+      }
       #opsDates { grid-column: 1 / -1; grid-row: 2; }
       #opsDates label { flex: 1; }
       .ops-headlines > div { padding: 0 0 0 7px; }
@@ -796,6 +805,9 @@
       .checks { grid-template-columns: 1fr; }
       .modal { align-items: end; padding: 10px; }
     }
+    @media (max-width: 480px) {
+      .ops-matrix .annual-pair-label { display: none; }
+    }
     @media (max-width: 420px) {
       .ops-headlines { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 8px; }
       .ops-headlines > div:last-child {
@@ -815,7 +827,6 @@
       .bar-row { grid-template-columns: minmax(0, 78px) minmax(38px, 1fr) auto; }
     }
     @media (max-width: 370px) {
-      .ops-controls .ticket-kind-switch button { font-size: 14px; }
       .shell { width: calc(100vw - 8px); }
       .top-actions { grid-template-columns: .85fr 1.25fr .7fr; gap: 4px; }
       .top-actions > * { padding-inline: 4px; font-size: 12px; }
@@ -947,6 +958,7 @@
           <button type="button" data-section="overview" aria-pressed="true" class="primary">总站概览</button>
           <button type="button" data-section="live" aria-pressed="false">实时统计</button>
           <button type="button" data-section="games" aria-pressed="false">游戏统计</button>
+          <button type="button" data-section="annual" aria-pressed="false">年度最爱</button>
           <button type="button" data-section="tech" aria-pressed="false">技术监控</button>
         </div>
         <div class="dashboard-toolbar">
@@ -963,6 +975,9 @@
               <option value="10m">10分钟</option><option value="1h" selected>1小时</option>
               <option value="6h">6小时</option><option value="12h">12小时</option><option value="24h">24小时</option>
             </select>
+          </label>
+          <label class="dashboard-control" for="annualYear" hidden>报告年份
+            <select id="annualYear" disabled><option value="">最新年度</option></select>
           </label>
           <div id="opsDates" hidden>
             <label>开始日期（北京时间）<input type="date" id="opsStart"></label>
@@ -1940,6 +1955,11 @@
     const reportValue = value => value == null ? "暂无数据" : typeof value === "number" ? number(value) : value;
 
     function reportQuery(game = dashboardGame) {
+      if (dashboardSection === "annual") {
+        const query = new URLSearchParams({view: "annual"});
+        if ($("annualYear").value) query.set("year", $("annualYear").value);
+        return query;
+      }
       const range = $("dashboardRange").value;
       const query = new URLSearchParams({view: "statistics", section: dashboardSection, range});
       if (range === "custom") {
@@ -2032,6 +2052,26 @@
       for (const details of host.querySelectorAll("[data-remember]")) details.open = opened.includes(details.dataset.remember);
     }
 
+    function renderAnnualFavorites({years, year, games, totals}) {
+      const select = $("annualYear");
+      select.replaceChildren(...years.map(y => new Option(y + " 年", y, false, y === year)));
+      select.disabled = !years.length;
+      if (!years.length) select.add(new Option("暂无报告", ""));
+      const host = $("opsSummaryContent");
+      if (!games.length) {
+        host.innerHTML = `<div class="dashboard-empty">${years.length ? "该年度暂无投票" : "暂无正式年度报告"}</div>`;
+        return;
+      }
+      const header = ["游戏", "总票", "人类票", "小机票"]
+        .map(label => `<span role="columnheader">${label}</span>`).join("");
+      const row = ({name, total, human, ai, same_pairs}) =>
+        `<div role="row"><span role="rowheader">${escapeHtml(name)}</span>
+          ${[total, human, ai, same_pairs].map(n => `<span role="cell">${number(n)}</span>`).join("")}</div>`;
+      host.innerHTML = `<div class="ops-matrix" data-cols="5" role="table" aria-label="年度最爱票数">
+        <div role="row">${header}<span role="columnheader" aria-label="同选搭档（对）">同选<span class="annual-pair-label">搭档</span>（对）</span></div>
+        ${games.map(row).join("")}${row({...totals, name: "合计"})}</div>`;
+    }
+
     function renderGameOverview(data, rangeLabel) {
       $("gameOverviewRangeLabel").textContent = rangeLabel;
       if (!data?.ok) {
@@ -2111,10 +2151,13 @@
       const games = dashboardSection === "games";
       const short = shortRanges.has($("dashboardRange").value);
       const live = dashboardSection === "live";
+      const annual = dashboardSection === "annual";
       $("livePanel").hidden = !live;
-      $("dashboardRange").parentElement.hidden = live;
+      $("dashboardRange").parentElement.hidden = live || annual;
       $("liveRange").parentElement.hidden = !live;
-      $("opsExport").hidden = live;
+      $("annualYear").parentElement.hidden = !annual;
+      $("dashboardLastRefresh").hidden = annual;
+      $("opsExport").hidden = live || annual;
       $("dashboardRefreshBtn").textContent = live ? "立即刷新" : "刷新";
       const rooms = live ? $("livePanel") : $("opsRoomDetails");
       if ($("duelDashboard").parentElement !== rooms) {
@@ -2123,9 +2166,9 @@
         if (live) $("duelTitle").parentElement.after($("opsDuelLifetime"));
         else $("opsGameReport").before($("opsDuelLifetime"));
       }
-      $("opsSummary").hidden = games || live;
+      $("opsSummary").hidden = games || live || annual;
       $("gameOverview").hidden = !games;
-      $("opsTitle").textContent = dashboardSection === "tech" ? "技术监控指标" : "账号与活跃";
+      $("opsTitle").textContent = annual ? "年度最爱票数" : dashboardSection === "tech" ? "技术监控指标" : "账号与活跃";
       $("opsGameDetail").hidden = !games || !dashboardGame;
       $("opsDuelLifetime").hidden = !live && (!games || dashboardGame !== "duel");
       $("opsRoomDetails").hidden = !games || !short || !["duel", "turtle_soup"].includes(dashboardGame);
@@ -2134,11 +2177,11 @@
       $("opsRoomHint").hidden = !games || short || !["duel", "turtle_soup"].includes(dashboardGame);
       $("opsRoomHint").textContent = dashboardGame === "duel" ? "选择10分钟至24小时可查看房间、筹码与互动明细。" : "选择10分钟至24小时可查看房间与参与者明细。";
       $("turtleDashboard").hidden = !live && (!games || dashboardGame !== "turtle_soup" || !short);
-      $("opsGrainLabel").hidden = dashboardSection === "tech" || (games && !dashboardGame);
+      $("opsGrainLabel").hidden = annual || dashboardSection === "tech" || (games && !dashboardGame);
       // Keep the control outside dynamically rendered report content.
       if (games && dashboardGame) $("opsGameReport").before($("opsGrainLabel"));
       else $("opsTitle").parentElement.append($("opsGrainLabel"));
-      $("opsDates").hidden = live || $("dashboardRange").value !== "custom";
+      $("opsDates").hidden = annual || live || $("dashboardRange").value !== "custom";
       for (const btn of document.querySelectorAll("[data-section]")) {
         btn.setAttribute("aria-pressed", String(btn.dataset.section === dashboardSection));
         btn.classList.toggle("primary", btn.dataset.section === dashboardSection);
@@ -2174,8 +2217,14 @@
         setDashboardStatus(error.message, true);
         return;
       }
-      if (!token()) { setDashboardStatus("请先在开始页登录管理员账号", true); return; }
+      if (!token()) {
+        cancelDashboardRequest();
+        $("opsSummaryContent").replaceChildren();
+        setDashboardStatus("请先在开始页登录管理员账号", true);
+        return;
+      }
       const section = dashboardSection, game = dashboardGame;
+      const annual = section === "annual";
       const roomsOpen = !$("opsRoomDetails").hidden && $("opsRoomDetails").open;
       const key = String(query) + "|" + roomsOpen;
       if (dashboardLoading === key) return;
@@ -2184,7 +2233,7 @@
       dashboardController = new AbortController();
       const signal = dashboardController.signal;
       const current = () => version === dashboardRequest && activeTab === "dashboard";
-      const changed = dashboardData !== key;
+      const changed = annual || dashboardData !== key;
       dashboardLoading = key;
       $("dashboardRefreshBtn").disabled = true;
       $("opsExport").disabled = true;
@@ -2203,11 +2252,11 @@
       const errors = [];
       async function load(url, render, fail) {
         try {
-          const data = await request(url, {signal});
+          const data = await request(url, {signal, cache: "no-store"});
           if (current()) render(data);
         } catch (error) {
           if (!current()) return;
-          errors.push(error.message);
+          errors.push(annual && error instanceof TypeError ? "年度最爱加载失败，请刷新重试。" : error.message);
           if (changed && fail) fail(error.message);
         }
       }
@@ -2225,7 +2274,13 @@
         }, error => { renderGames({coverage: error}); }));
       }
       let generatedAt;
-      if (live) {
+      if (annual) {
+        tasks.push(load(url(query), data => {
+          renderAnnualFavorites(data);
+          $("opsSummary").hidden = false;
+          hasReport = true;
+        }));
+      } else if (live) {
         const label = $("liveRange").selectedOptions[0].textContent;
         const unavailable = message => {
           const module = {ok: false, error: message};
@@ -2267,14 +2322,14 @@
         if (hasReport) {
           dashboardData = key;
           dashboardLastLoadedAt = Date.now();
-          $("dashboardLastRefresh").textContent = `刷新于 ${formatApiDateTime(generatedAt || new Date())} · 前台每30秒刷新`;
+          if (!annual) $("dashboardLastRefresh").textContent = `刷新于 ${formatApiDateTime(generatedAt || new Date())} · 前台每30秒刷新`;
         } else if (changed) {
           dashboardData = null;
           dashboardLastLoadedAt = 0;
         } else if (errors.length) {
           errors.push("保留上次成功数据");
         }
-        $("opsExport").disabled = !hasReport;
+        $("opsExport").disabled = annual || !hasReport;
         setDashboardStatus([...new Set(errors)].join(" · "), errors.length > 0);
       }
     }
@@ -2298,12 +2353,16 @@
       finally { if (!dashboardLoading && dashboardData) btn.disabled = false; }
     }
 
+    function dashboardHash() {
+      return ["live", "annual"].includes(dashboardSection) ? "#dashboard-" + dashboardSection : "#dashboard";
+    }
+
     function updateDashboardTimer() {
       if (dashboardTimer) clearInterval(dashboardTimer);
       dashboardTimer = null;
-      if (activeTab !== "dashboard" || document.hidden) return;
+      if (activeTab !== "dashboard" || document.hidden || dashboardSection === "annual") return;
       dashboardTimer = setInterval(() => {
-        if (activeTab === "dashboard" && !document.hidden) loadDashboard({silent: true});
+        if (activeTab === "dashboard" && !document.hidden && dashboardSection !== "annual") loadDashboard({silent: true});
       }, DASHBOARD_REFRESH_MS);
     }
 
@@ -2512,8 +2571,12 @@
       }
       if (previousTab === "dashboard" && activeTab !== "dashboard") {
         cancelDashboardRequest();
+        if (dashboardSection === "annual") {
+          dashboardData = null;
+          $("opsSummaryContent").replaceChildren();
+        }
       }
-      history.replaceState(null, "", activeTab === "dashboard" && dashboardSection === "live" ? "#dashboard-live" : "#" + activeTab);
+      history.replaceState(null, "", activeTab === "dashboard" ? dashboardHash() : "#" + activeTab);
       if (activeTab === "dashboard") {
         if (!dashboardData || Date.now() - dashboardLastLoadedAt >= DASHBOARD_REFRESH_MS) loadDashboard();
       } else if (activeTab === "recovery") {
@@ -2659,6 +2722,7 @@
     $("dashboardTab").addEventListener("click", () => switchTab("dashboard"));
     $("dashboardRefreshBtn").addEventListener("click", () => loadDashboard());
     $("liveRange").addEventListener("change", () => loadDashboard());
+    $("annualYear").addEventListener("change", () => loadDashboard());
     $("dashboardRange").addEventListener("change", () => {
       if ($("dashboardRange").value === "custom") {
         $("opsStart").max = $("opsEnd").max = beijingDate();
@@ -2685,7 +2749,8 @@
     for (const btn of document.querySelectorAll("[data-section]")) btn.addEventListener("click", () => {
       if (dashboardSection === btn.dataset.section) return;
       dashboardSection = btn.dataset.section;
-      history.replaceState(null, "", dashboardSection === "live" ? "#dashboard-live" : "#dashboard");
+      history.replaceState(null, "", dashboardHash());
+      updateDashboardTimer();
       loadDashboard();
     });
     $("searchInput").addEventListener("input", () => {
@@ -2740,14 +2805,14 @@
       if (
         activeTab === "dashboard"
         && !document.hidden
-        && (!dashboardData || Date.now() - dashboardLastLoadedAt >= DASHBOARD_REFRESH_MS)
+        && (!dashboardData || (dashboardSection !== "annual" && Date.now() - dashboardLastLoadedAt >= DASHBOARD_REFRESH_MS))
       ) loadDashboard({silent: Boolean(dashboardData)});
     });
 
     function openAdminHash() {
       const tab = location.hash.slice(1);
-      if (tab === "dashboard-live" || tab === "dashboard") {
-        dashboardSection = tab === "dashboard-live" ? "live" : "overview";
+      if (["dashboard-live", "dashboard-annual", "dashboard"].includes(tab)) {
+        dashboardSection = tab.split("-")[1] || "overview";
         dashboardData = null;
         switchTab("dashboard");
       } else switchTab(tab);

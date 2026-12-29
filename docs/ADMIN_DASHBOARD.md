@@ -9,9 +9,18 @@
 | 总站概览 | 累计注册下限、区间活跃账号及有效操作，操作趋势和账号指标 | 趋势明细按日或月展示 |
 | 实时统计 | 全站游戏活跃四列表、双弈累计和时段统计（含游戏分布、筹码与互动）、海龟汤时段统计依次展示 | 直接阅读整页面板 |
 | 游戏统计 | 三款自研及其他游戏的活跃人类、小机与有效操作 | 选中的游戏趋势与专项指标。双弈额外独立读取持久累计；短时段可再展开房间、筹码与互动明细，海龟汤可展开房间明细 |
+| 年度最爱 | 最新正式年报的各游戏票数和同选搭档数 | 可切换报告年份、手动刷新 |
 | 技术监控 | 工具请求、模型与服务器聚合 | 模型价格仍在「API 费用」页维护 |
 
 直接打开 `/admin#dashboard` 进入总站概览；`/admin#dashboard-live` 进入实时统计。实时页独立默认 1 小时，可选 10 分钟、1／6／12／24 小时。全站表只列有活跃账号的游戏，按活跃账号数降序列出人类、小机人数。页面可立即刷新，前台每 30 秒更新，并显示服务端生成时间。仅查看实时页时请求 `/api/admin/activity?range=1h&view=panel`（range 随所选时段变化），跳过存档扫描。切回长期汇总时沿用原范围、趋势粒度和 CSV 导出。
+
+### 年度最爱
+
+`/admin#dashboard-annual` 仅在打开子页、切换年份或手动刷新时请求 `GET /api/admin/activity?view=annual`。只接受可选的单个 `year=2026` 这类年份参数。默认取已有正式报告的最新年份，包含提前正式版。此页不使用时段、趋势、CSV 或定时刷新。
+
+接口沿用总管理员鉴权，只读账号库的正式年报。每组搭档每方已提交的 `choice` 各计一票，单方也计票。双方选择同一规范游戏 ID 时另计同选一对。按总票降序，同票按游戏 ID 排序。元旦归档沿用原记录，解绑、注销等导致原互动清除后，汇总随之变化。
+
+响应仅含可选年份、所选年份、各游戏汇总和合计。应用使用年报原有密钥配置，不访问私测库、寄语或草稿，不另存互动。读取或校验失败返回 503，不展示部分票数或上次结果。
 
 ### 汇总接口与导出
 
@@ -167,9 +176,11 @@ CREATE INDEX IF NOT EXISTS idx_game_activity_time
 ```bash
 python3 -m py_compile server.py admin_dashboard.py game_activity.py tests_toy/test_admin_dashboard.py tests_toy/test_game_activity.py
 python3 -m unittest -v tests_toy.test_account_security_round1 tests_toy.test_admin_dashboard tests_toy.test_admin_activity_fast tests_toy.test_game_activity
+python3 -m unittest -v tests_toy.test_admin_annual
 node scripts/check_admin_activity_ui.js
 # 需安装 Playwright 及 Chromium；使用拦截响应，不启动服务或访问真实账号。
 node scripts/check_admin_status_layout.js
+node scripts/check_admin_annual.js
 sed -n '/<script>/,/<\/script>/p' admin.html | sed '1d;$d' | node --check -
 git diff --check
 ```

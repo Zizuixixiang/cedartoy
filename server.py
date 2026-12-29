@@ -1987,11 +1987,11 @@ def _rename_bound_machine(raw_token, ai_user_id, new_username):
     )
 
 
-def _require_admin_account(raw_token):
+def _require_admin_account(raw_token, *, read_only=False):
     return admin_accounts._require_admin_account(
         raw_token,
         _McpError=_McpError,
-        _current_account=_current_account,
+        _current_account=(lambda token: _current_account(token, read_only=True)) if read_only else _current_account,
     )
 
 
@@ -7280,10 +7280,30 @@ a{{color:#c9afff}}
     def _handle_admin_activity(self, params=None):
         headers = {"Cache-Control": "no-cache, no-store"}
         try:
-            _require_admin_account(_extract_bearer(self.headers))
             if params is None:
                 _, _, query_string = self.path.partition("?")
                 params = urllib.parse.parse_qs(query_string, keep_blank_values=True)
+            if "annual" in params.get("view", ()):
+                # Keep even rejected filters out of the HTTP access log.
+                self.requestline = "GET /api/admin/activity?view=annual"
+                try:
+                    _require_admin_account(_extract_bearer(self.headers), read_only=True)
+                    years = params.get("year")
+                    if (params["view"] != ["annual"] or set(params) - {"view", "year"}
+                            or years is not None and (len(years) != 1 or not re.fullmatch(r"[0-9]{4}", years[0]))):
+                        raise annual.Error("年度最爱仅支持单个四位年份。")
+                    data = admin_dashboard.annual_favorites(
+                        TURTLE_DB_PATH, int(years[0]) if years else None, favorites.GAME_NAMES)
+                except _McpError:
+                    raise
+                except annual.Error as exc:
+                    return self._send_json({"error": str(exc)}, status=exc.status, extra_headers=headers)
+                except Exception:
+                    # Never log decrypted values or return a partial tally.
+                    return self._send_json({"error": "年度最爱汇总暂不可用，请稍后刷新。"},
+                                           status=503, extra_headers=headers)
+                return self._send_json(data, extra_headers=headers)
+            _require_admin_account(_extract_bearer(self.headers))
             view = (params.get("view") or [""])[0]
             if view == "statistics":
                 fmt = params.get("format", ["json"])[0]
