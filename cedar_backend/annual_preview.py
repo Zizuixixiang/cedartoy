@@ -77,8 +77,10 @@ def _read(db, allow):
     return data
 
 
-def _dispatch(db, data, role, action, params):
+def _dispatch(db, data, role, action, params, catalog):
     annual._validate(action, params)
+    if action == "options":
+        return {"options": catalog()}
     if action == "years":
         return dict(years=[2026], pending=None)
     year = params.get("year", 2026 if action == "report" else None)
@@ -91,10 +93,10 @@ def _dispatch(db, data, role, action, params):
     if params.get("pair") != data["pair"]:
         raise annual.Error("绑定已变化，请重新打开年报。", 403)
     pair = dict(data["allow"], pair=data["pair"])
-    return annual._interact(db, pair, role, action, params, own, available=data["available"])
+    return annual._interact(db, pair, role, action, params, catalog)
 
 
-def execute(user, action, params, db_connect):
+def execute(user, action, params, db_connect, catalog):
     """Return None for any unavailable or unauthorized preview (normal opening notice)."""
     role = "ai" if user["is_ai"] else "human"
     try:
@@ -108,11 +110,11 @@ def execute(user, action, params, db_connect):
                 return None
             with closing(sqlite3.connect(path.as_uri()+"?mode=rw", uri=True)) as db, db, closing(db_connect()) as src:
                 db.row_factory = sqlite3.Row
-                db.execute("BEGIN" if action in ("years", "report", "status") else "BEGIN IMMEDIATE")
+                db.execute("BEGIN" if action in ("years", "report", "status", "options") else "BEGIN IMMEDIATE")
                 src.execute("PRAGMA query_only=ON")
                 check_binding(src, allow)
                 data = _read(db, allow)
-                result = _dispatch(db, data, role, action, params)
+                result = _dispatch(db, data, role, action, params, catalog)
                 # Recheck after any lock wait/decryption, before returning or committing.
                 check_binding(src, allow)
                 now = annual.datetime.now(annual.BJ)

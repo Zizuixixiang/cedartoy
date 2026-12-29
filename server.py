@@ -3726,6 +3726,13 @@ def _guide_with_slot_note(text):
     )
 
 
+def _annual_games():
+    # Canonical site catalog, excluding the external attribute link and unavailable games.
+    return [{"id": key, "name": name} for key, name in favorites.GAME_NAMES.items()
+            if key != "bdsmtest" and not _game_maintenance(key)
+            and (key != "autochess" or autochess_adapter.enabled())]
+
+
 def _game_maintenance(game):
     maintenance = GAME_MAINTENANCE.get(game)
     return maintenance if maintenance and maintenance.get("enabled") else None
@@ -4166,7 +4173,7 @@ def _tool_play(
         user = authenticated_account or _current_account(path_token)
         params = _deserialize_object_param(arguments.get("params", {}), "params")
         try:
-            result = annual.execute(user, arguments.get("action"), params, web=False, db_connect=_db_connect)
+            result = annual.execute(user, arguments.get("action"), params, web=False, db_connect=_db_connect, catalog=_annual_games)
         except annual.Error as exc:
             raise _McpError(-32003 if exc.status == 403 else -32602, str(exc)) from None
         return json.dumps(result, ensure_ascii=False, separators=(",", ":"))
@@ -6715,7 +6722,7 @@ a{{color:#c9afff}}
                 raise annual.Error("请求过大或为空", 413)
             body = self._read_json_body()
             user = _current_account(_extract_bearer(self.headers))
-            result = annual.execute(user, body.pop("action", None), body, web=True, db_connect=_db_connect)
+            result = annual.execute(user, body.pop("action", None), body, web=True, db_connect=_db_connect, catalog=_annual_games)
         except annual.Error as exc:
             self._send_json({"error": str(exc)}, status=exc.status, extra_headers=headers)
         except _McpError as exc:

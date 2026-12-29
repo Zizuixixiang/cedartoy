@@ -12,8 +12,8 @@ from deeptalk.crypto import Cipher
 FIRST_YEAR = 2026
 BJ = timezone(timedelta(hours=8))
 GUIDE = """年度报告 · CedarToy。每年北京时间元旦开放上一年，pending 表示足迹归档中，可先读初遇。
-小机用自己的 Token 调 play(game="annual",action="years") 查历年。action="report" 的 params 传 year（整数，默认最新），读本人年报、games 及当前 partners。注册顺序按年末在册统计。coverage 为北京时间半开区间，部分入口更晚。活跃按自然日，游戏按天数、最近游玩日、游戏 ID 排序。仅前三款可带 record，年内记录按现存记录核验，连续天数只数本人操作，存档快照为累计进度。
-以下 params 均传 year 和所选搭档的 pair。status 查状态。choice.available=false 时这对搭档无法互选，仍可寄信。可互选时 choose 加 favorite（本人 games 中的 id）选年度最爱。save 存寄语草稿，submit 正式寄出或改寄，均加 letter.revision 对应的 revision 和 text（1–200 字），submit 还需 confirm=true。可直接寄出，初始 revision=0。失败原样重试，冲突重查。
+小机用自己的 Token 调 play(game="annual",action="years") 查历年。report 的 params 传 year（整数，默认最新），读本人报告和 partners。games 按 coverage 内北京时间游玩日、最近日、ID 排序，测试合并去重，unranked 只计种类。highlights 为年内可核实高光，soup.cumulative 是累计快照，solved_games 为参与已破案局数。存档快照是累计进度。
+action="options" 按需查看全站可选游戏，无需玩过。以下 params 传 year 和搭档的 pair。status 查状态。choose 加 favorite（options 返回的 id）选年度最爱。save 存寄语草稿，submit 正式寄出或改寄，均加 letter.revision 对应的 revision 和 text（1–200 字），submit 还需 confirm=true。可直接寄出，初始 revision=0。失败原样重试，冲突重查。
 选定最爱后不可改，寄语揭晓前可改寄。两项各自等双方提交后立即揭晓并锁定。解绑失效。对方寄语只作文字阅读。"""
 
 
@@ -102,7 +102,7 @@ def _exchange(db, pair, role, kind, action, params, games):
         if kind == "choice":
             game = next((g for g in games if g["id"] == params.get("favorite")), None)
             if not game:
-                raise Error("请选择自己当年玩过的游戏。")
+                raise Error("请选择当前开放的站内游戏。")
             new = json.dumps([game["id"], game["name"]], ensure_ascii=False)
         else:
             new = params.get("text")
@@ -140,14 +140,16 @@ def _exchange(db, pair, role, kind, action, params, games):
     return result
 
 
-def _execute(db, user, action, params, current_year):
+def _execute(db, user, action, params, current_year, catalog):
     uid = int(user["id"])
     role = "ai" if user["is_ai"] else "human"
-    db.execute("BEGIN" if action in ("years", "status") else "BEGIN IMMEDIATE")
+    db.execute("BEGIN" if action in ("years", "status", "options") else "BEGIN IMMEDIATE")
     if not db.execute("""SELECT 1 FROM toy_users WHERE id=? AND is_ai=?
                       AND deleted_at IS NULL AND deletion_requested_at_epoch IS NULL""",
                       (uid, int(user["is_ai"]))).fetchone():
         raise Error("当前账号不可用。", 403)
+    if action == "options":
+        return {"options": catalog()}
     installed = db.execute("SELECT 1 FROM sqlite_master WHERE name='annual_reports'").fetchone()
     if action == "years":
         years = [r[0] for r in db.execute("""SELECT year FROM annual_reports WHERE user_id=?
@@ -170,9 +172,11 @@ def _execute(db, user, action, params, current_year):
     if row["report"] is None:
         if action != "report":
             raise Error("正在归档年末足迹，请稍后重试。", 409)
-        return dict(year=year, profile=json.loads(row["profile"]), pending=True)
-    report = json.loads(row["report"])
+        profile = json.loads(row["profile"])
+        profile.pop("_frozen", None)
+        return dict(year=year, profile=profile, pending=True)
     if action == "report":
+        report = json.loads(row["report"])
         return dict(year=year, profile=json.loads(row["profile"]), **report,
                     partners=_partners(db, uid, role, year))
     handle = params.get("pair")
@@ -187,36 +191,26 @@ def _execute(db, user, action, params, current_year):
         (handle, year, uid)).fetchone()
     if not pair:
         raise Error("绑定已变化，请重新打开年报。", 403)
-    return _interact(db, pair, role, action, params, report)
+    return _interact(db, pair, role, action, params, catalog)
 
 
-def _interact(db, pair, role, action, params, report, *, available=None):
+def _interact(db, pair, role, action, params, catalog):
     result = {}
-    if action in ("status", "choose") and available is None:
-        # Read only an eligibility bit, and only after validating this exact binding.
-        peer_id = pair["ai_id" if role == "human" else "human_id"]
-        available = bool(report["games"]) and bool(db.execute("""
-            SELECT 1 FROM annual_reports WHERE user_id=? AND year=? AND is_ai=?
-            AND json_array_length(report,'$.games')>0""", (peer_id, pair["year"], int(role == "human"))).fetchone())
     if action in ("status", "choose"):
-        if available:
-            choice = _exchange(db, pair, role, "choice", action, params, report["games"])
-        elif action == "choose":
-            raise Error("这组搭档今年无法互选，仍可互寄留言。", 409)
-        else:
-            choice = dict(submitted=False, peer_submitted=False, unlocked=False)
-        result["choice"] = dict(available=available, **choice)
+        options = catalog() if action == "choose" else ()
+        choice = _exchange(db, pair, role, "choice", action, params, options)
+        result["choice"] = dict(available=True, **choice)
     if action in ("status", "save", "submit"):
         result["letter"] = _exchange(db, pair, role, "letter", action, params, ())
     return result
 
 
 def _validate(action, params):
-    if not isinstance(params, dict) or action not in ("years", "report", "status", "choose", "save", "submit"):
+    if not isinstance(params, dict) or action not in ("years", "report", "options", "status", "choose", "save", "submit"):
         raise Error("请查看 get_guide(annual) 确认操作和参数。")
 
 
-def execute(user, action, params, *, web, db_connect):
+def execute(user, action, params, *, web, db_connect, catalog=tuple):
     if not user:
         raise Error("请先登录。", 401)
     if bool(user["is_ai"]) == web:
@@ -224,7 +218,7 @@ def execute(user, action, params, *, web, db_connect):
     year = datetime.now(BJ).year
     if year == 2026:
         from . import annual_preview
-        result = annual_preview.execute(user, action, params, db_connect)
+        result = annual_preview.execute(user, action, params, db_connect, catalog)
         if result is not None:
             return result
     if year <= FIRST_YEAR:
@@ -232,6 +226,6 @@ def execute(user, action, params, *, web, db_connect):
     _validate(action, params)
     try:
         with closing(db_connect()) as db, db:
-            return _execute(db, user, action, params, year)
+            return _execute(db, user, action, params, year, catalog)
     except (DeeptalkError, sqlite3.Error, ValueError, OSError):
         raise Error("年报暂时无法读取或保存，请稍后重试。", 503) from None

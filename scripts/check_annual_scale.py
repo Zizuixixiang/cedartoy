@@ -29,7 +29,7 @@ def prepare(root):
             CREATE TABLE toy_users(id INTEGER PRIMARY KEY,is_ai,username,created_at,deleted_at,
                                    avatar_type,avatar_value,deletion_requested_at_epoch);
             CREATE TABLE user_bindings(id INTEGER PRIMARY KEY,human_user_id,ai_user_id);
-            CREATE TABLE players(id INTEGER PRIMARY KEY,user_id,is_guest,is_ai);
+            CREATE TABLE players(id INTEGER PRIMARY KEY,user_id,is_guest,is_ai,ask_count,game_count,win_count);
             CREATE TABLE rooms(winner_id,status,finished_at);
             CREATE TABLE game_logs(player_id,type,created_at);
         """)
@@ -37,18 +37,18 @@ def prepare(root):
                        ((i, i % 2, "合成账号"+str(i)) for i in range(1, N+1)))
         db.executescript("""
             INSERT INTO user_bindings SELECT id,id,id-1 FROM toy_users WHERE is_ai=0;
-            INSERT INTO players SELECT id+20000,id,0,is_ai FROM toy_users;
+            INSERT INTO players SELECT id+20000,id,0,is_ai,133,7,1 FROM toy_users;
             INSERT INTO rooms SELECT id,'finished','2026-12-17 12:00:00' FROM players;
         """)
     with closing(sqlite3.connect(root/"duel")) as db, db:
         db.executescript("""
-            CREATE TABLE rooms(room_id TEXT PRIMARY KEY,status,terminal_reason,terminal_at,winner_player_id,result_json);
+            CREATE TABLE rooms(room_id TEXT PRIMARY KEY,status,terminal_reason,terminal_at,winner_player_id,result_json,game_type);
             CREATE TABLE room_participants(room_id,player_id TEXT,role,participant_kind,join_status,
                                             PRIMARY KEY(room_id,player_id));
         """)
         for i in range(2, N+1, 2):
             room = "R"+str(i).replace("0","A")
-            db.execute("INSERT INTO rooms VALUES(?,'finished','game_result','2026-12-17T03:00:00Z',?,'{}')",
+            db.execute("INSERT INTO rooms VALUES(?,'finished','game_result','2026-12-17T03:00:00Z',?,'{}','gomoku')",
                        (room, str(i)))
             db.executemany("INSERT INTO room_participants VALUES(?,?,?,?,'joined')",
                            [(room,str(i),"human","human"),(room,str(i-1),"ai","bound_machine")])
@@ -123,7 +123,10 @@ def archive(root):
     with closing(stats.read_only(root/"accounts")) as db:
         counts = db.execute("""SELECT count(*),count(report),sum(is_ai),
             count(DISTINCT json_extract(profile,'$.rank')),
-            sum(json_extract(report,'$.active_days')=96 AND json_extract(report,'$.game_count')=4)
+            sum(json_extract(report,'$.active_days')=96 AND json_extract(report,'$.game_count')=5
+                AND json_extract(report,'$.highlights.soup.asks')=133
+                AND json_extract(report,'$.highlights.duel.finished')=1
+                AND json_extract(report,'$.highlights.mind.completed')=1)
             FROM annual_reports WHERE year=2026""").fetchone()
         assert counts == (N,N,N//2,N,N), counts
         assert db.execute("PRAGMA integrity_check").fetchone() == ("ok",)

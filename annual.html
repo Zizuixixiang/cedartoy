@@ -8,25 +8,26 @@
 * { box-sizing:border-box }
 [hidden] { display:none!important }
 :root { --purple:#beb1d1; --shadow:#e6dff0; --edge:#8678a0; --pink:#e6a8b1; --ink:#50465c; --muted:#70647b; --berry:#974461 }
-body { margin:0; background-color:#fdf6f7; background-image:linear-gradient(#beb1d128 1px,transparent 1px),linear-gradient(90deg,#beb1d128 1px,transparent 1px); background-size:20px 20px; color:var(--ink); font:16px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif }
+body { margin:0; background-color:#fdf6f7; background-image:linear-gradient(#beb1d128 1px,transparent 1px),linear-gradient(90deg,#beb1d128 1px,transparent 1px); background-size:20px 20px; color:var(--ink); font:16px/1.55 "PingFang SC","Microsoft YaHei","Noto Sans CJK SC",system-ui,sans-serif }
 main { width:min(100%,494px); margin:auto; padding:max(env(safe-area-inset-top),10px) 16px calc(18px + env(safe-area-inset-bottom)); overflow-wrap:anywhere }
 header,.row,.profile,.buttons,.game,.metric { display:flex; align-items:center; gap:10px }
 header,.row,.game { justify-content:space-between }
 header { min-height:52px; margin-bottom:10px }
-.brand,.code,.digits { font:900 16px/1.25 ui-monospace,"Courier New",monospace; letter-spacing:1px }
+.brand,.code,.digits { font-weight:900; line-height:1.25; letter-spacing:1px }
 .brand { display:flex; align-items:center; gap:8px }
 .brand svg { width:24px; height:24px; flex:none }
-a,button,input,select,textarea { color:inherit; font-family:inherit; touch-action:manipulation }
-a,button,select { cursor:pointer; font-size:14px; font-weight:700 }
+a,button,input,select,textarea { color:inherit; font:inherit; touch-action:manipulation }
+a,button,select { cursor:pointer; font-size:16px; font-weight:700 }
 a,button { min-height:44px; padding:8px 13px; border:0; display:inline-flex; align-items:center; justify-content:center; text-decoration:none; text-align:center; background:var(--pink); box-shadow:inset -4px -4px #c28b93; color:#432f46 }
 .secondary,header a { border:3px solid var(--purple); box-shadow:3px 3px 0 #beb1d166; background:white; color:var(--ink) }
 header a { padding:6px 10px }
 button:enabled:active,a:active { transform:translate(2px,2px); box-shadow:none }
 button:disabled { opacity:.58; cursor:default }
 :focus-visible { outline:3px solid #6d477e; outline-offset:3px }
-select,textarea { min-height:44px; min-width:0; max-width:100%; background:white; border:2px solid var(--edge); border-radius:0; padding:8px; font-size:16px }
+select,textarea,#search { min-height:44px; min-width:0; max-width:100%; background:white; border:2px solid var(--edge); border-radius:0; padding:8px; font-size:16px }
 select { text-overflow:ellipsis }
-#year { max-width:100px; margin-left:auto }
+select:focus-visible,textarea:focus-visible,#search:focus-visible { outline-offset:-3px }
+#year { width:112px; flex:none; padding-inline:6px; margin-left:auto }
 .frame,dialog { background:white; border:4px solid var(--purple); box-shadow:6px 6px 0 var(--shadow); color:var(--ink) }
 #sky { display:block; width:100%; height:auto; image-rendering:pixelated }
 #steps { display:flex; background:var(--shadow); border-bottom:3px solid var(--purple) }
@@ -35,49 +36,63 @@ select { text-overflow:ellipsis }
 #steps button:focus-visible { outline-color:currentColor; outline-offset:-4px }
 article { padding:clamp(16px,5vw,26px) }
 h1,h2,p { margin:0 }
-h1 { font-size:clamp(23px,6vw,28px); line-height:1.32; margin-bottom:16px }
+h1 { font-size:22px; line-height:1.32; margin-bottom:16px }
 h1:focus { outline:none }
-h2 { font-size:18px; margin-bottom:8px }
+h2 { font-size:16px; margin-bottom:4px; color:var(--berry) }
 p+p,.field,.buttons,.notice { margin-top:12px }
 small,.hint,.code { font-size:13px; line-height:1.55; color:var(--muted) }
 .profile { gap:14px; margin-bottom:18px }
-.profile strong { display:block; font-size:18px }
-.avatar { flex:none; width:56px; height:56px; border:3px solid var(--purple); background:#f4effb; display:grid; place-items:center; font:32px/1 system-ui; border-radius:50% }
+.profile strong { display:block }
+.avatar { flex:none; width:56px; height:56px; border:3px solid var(--purple); background:#f4effb; display:grid; place-items:center; font-size:32px; line-height:1; border-radius:50% }
 .digits { font-size:clamp(34px,10vw,48px); color:var(--berry); letter-spacing:-1px }
 .metric { padding:10px 0; gap:6px; align-items:baseline; flex-wrap:wrap }
-.metric b { margin-left:auto }
-.ranks,.title,.letter { padding:14px; background:#faf6ff; border-left:4px solid var(--purple); margin:12px 0 }
+.ranks,.answer,.letter { padding:14px; background:#faf6ff; border-left:4px solid var(--purple); margin:12px 0 }
 .ranks strong { color:#694c87; font-size:20px }
-.title { font-size:22px; font-weight:800; color:#774465; background:#fff2f5; border-color:var(--pink) }
-.title small { display:block; margin-bottom:3px }
+.title { color:#874462; margin-bottom:4px }
+.answer { background:#fff2f5; border-color:var(--pink) }
+.highlight { padding:12px 0; border-top:2px dashed var(--shadow) }
+.highlight:last-child { padding-bottom:0 }
+.highlight p+p { margin-top:4px }
 .game { padding:12px 0; border-top:2px dashed var(--shadow) }
+.hint+.game { margin-top:12px }
 .game .code { color:var(--berry); flex:none }
 .game div { flex:1 }
 .game small { display:block; margin-top:2px }
-.game b { white-space:nowrap; font-size:15px }
-.field { display:grid; gap:6px; font-size:14px; font-weight:700; grid-template-columns:minmax(0,1fr) }
+.game b { white-space:nowrap }
+.field { display:grid; gap:6px; font-size:16px; font-weight:700; grid-template-columns:minmax(0,1fr) }
 #preview { text-align:center; padding:7px 8px; background:#fff2f5; color:var(--berry) }
-#partnerRow { padding:12px 16px; border-bottom:2px dashed var(--shadow); font-size:14px }
+#partnerRow { padding:12px 16px; border-bottom:2px dashed var(--shadow); font-size:13px }
 #partner { flex:1; max-width:75% }
+#solo { padding:10px 16px 0 }
 textarea { display:block; width:100%; min-height:116px; font-weight:400; line-height:1.65; resize:vertical }
 .letter p { white-space:pre-wrap }
 .letter.peer { background:#fff4f6; border-color:var(--pink) }
 .buttons { flex-wrap:wrap }
 .buttons button { flex:auto }
-#feedback { color:#902947; font-size:14px; margin:0 16px }
+#feedback { color:#902947; font-size:16px; margin:0 16px }
 #feedback:not(:empty) { padding:12px 0 }
 #feedback button { margin-left:8px }
 #share { margin-top:18px; text-align:center }
 #export { width:100% }
-#consent { display:flex; align-items:center; gap:8px; justify-content:center; min-height:44px; font-size:14px }
-input { width:20px; height:20px; accent-color:var(--berry) }
+#consent { display:flex; align-items:center; gap:8px; justify-content:center; min-height:44px; font-size:13px }
+#include { width:20px; height:20px; accent-color:var(--berry) }
 dialog { width:min(440px,94vw); max-height:94dvh; padding:14px; box-shadow:none }
 dialog::backdrop { background:#382d48aa }
 dialog img { width:100%; max-height:67dvh; object-fit:contain; display:block; margin:auto }
 dialog p { text-align:center; margin:8px 0 }
+#picker[open] { display:flex; flex-direction:column; gap:12px; max-height:min(600px,92dvh); margin:min(5dvh,36px) auto auto; overflow-wrap:anywhere }
+#picker h2 { color:var(--ink); font-size:22px; margin:0 }
+#picker p,#picker .buttons { margin:0 }
+#choices { overflow-y:auto; overscroll-behavior:contain; min-height:44px; display:grid; gap:4px }
+#choices button { background:#faf6ff; color:var(--ink); box-shadow:none; justify-content:space-between; text-align:left; transform:none }
+#choices button[aria-pressed=true] { background:#76638e; color:white }
+#choices button[aria-pressed=true]::after { content:'✓'; margin-left:8px }
+#choices button:focus-visible { outline-offset:-4px; outline-color:currentColor }
+#search { width:100% }
+#page .buttons+.hint { margin-top:10px }
 dialog .buttons>* { flex:1 }
 @media (min-height:820px) { main { padding-top:4vh } }
-@media(max-width:370px) { main { padding-inline:13px } header { gap:6px } .brand { font-size:14px; gap:5px } header a { font-size:13px; padding-inline:7px } }
+@media(max-width:370px) { main { padding-inline:13px } header { gap:6px } .brand { font-size:13px; gap:5px } header a { font-size:13px; padding-inline:7px } }
 @media(prefers-reduced-motion:reduce) { button:enabled:active,a:active { transform:none } }
 </style>
 </head>
@@ -93,6 +108,7 @@ dialog .buttons>* { flex:1 }
   <p class="hint" id="preview" hidden></p>
   <nav id="steps" aria-label="年报章节" hidden></nav>
   <div class="row" id="partnerRow" hidden><label for="partner">搭档</label><select id="partner"></select></div>
+  <p id="solo" class="hint" hidden></p>
   <article><h1 id="heading" tabindex="-1">年度报告</h1><div id="page">正在翻开这一年…</div></article>
   <div id="feedback" role="status"></div>
 </section>
@@ -101,6 +117,13 @@ dialog .buttons>* { flex:1 }
   <button class="secondary" id="export">一键导出海报</button>
 </div>
 </main>
+<dialog id="picker" aria-labelledby="pickTitle">
+  <h2 id="pickTitle">年度最爱</h2>
+  <input id="search" type="search" placeholder="搜索游戏" aria-label="搜索游戏" autocomplete="off" autofocus>
+  <div id="choices" role="group" aria-label="可选游戏"></div>
+  <p class="hint" id="choiceHint" aria-live="polite">确认后不可改</p>
+  <div class="buttons"><button id="cancelChoice" class="secondary">取消</button><button id="choose" disabled>确认选定</button></div>
+</dialog>
 <dialog id="poster" aria-label="海报预览">
   <img id="picture" alt="个人年报海报">
   <p class="hint">可长按图片保存，也可以下载 PNG。</p>
@@ -189,6 +212,9 @@ function reset() {
   generation++;
   clearTimeout(poll);
   dismiss();
+  if($('picker').open) $('picker').close();
+  $('solo').hidden=true;
+  $('solo').textContent='';
   state=pair=null;
   $('partnerRow').hidden=$('consent').hidden=true;
   $('feedback').replaceChildren();
@@ -203,6 +229,7 @@ function clearAll(message) {
   drafts.clear();
   steps.replaceChildren();
   $('year').hidden=steps.hidden=$('share').hidden=true;
+  $('heading').classList.remove('title');
   $('heading').textContent='年度报告';
   $('page').textContent=message;
   $('partner').replaceChildren();
@@ -276,8 +303,9 @@ async function load(year) {
     options($('partner'),data.partners,'pair','name');
     pair=data.partners[0]?.pair;
     pages=['初遇'];
-    if(data.games.length||data.talk_days||data.profile.tests) pages.push('足迹');
-    if(data.title) pages.push('默契');
+    if(data.games.length) pages.push('足迹');
+    if(highlights(data).length) pages.push('高光');
+    if(pair||data.title) pages.push('默契');
     if(pair) pages.push('寄语');
     drawYear(data.year);
     steps.hidden=pages.length===1;
@@ -305,54 +333,133 @@ function intro(box) {
   const [,month,day]=coverage[0][0].slice(0,10).split('-').map(Number);
   const line=node('p','从 '+month+' 月 '+day+' 日起，');
   if(days) line.append('活跃了 ',node('b',days+' 天'),'。');
+  else if(report.game_count) line.append('暂无活跃日记录。');
   else line.append('暂无活跃记录。');
   box.append(line);
+  if(report.active_streak) box.append(hint('最长连续活跃 '+report.active_streak+' 天'));
+  if(!report.games.length&&report.game_count) box.append(hint('另有 '+report.game_count+' 款游戏留下了记录。'));
   if(coverage.length>1) box.append(hint('部分时段缺少记录。'));
 }
 function tracks(box) {
-  const {games,profile,talk_days}=report;
-  if(games.length) {
-    for(const [i,g] of games.slice(0,3).entries()) {
-      const row=node('div',null,'game'), info=node('div');
-      info.append(node('strong',g.name));
-      if(g.record) info.append(node('small',g.record));
-      row.append(node('span','0'+(i+1),'code'),info,node('b',g.days+' 天'));
-      box.append(row);
-    }
+  box.append(hint('按游玩天数'));
+  for(const [i,g] of report.games.slice(0,3).entries()) {
+    const row=node('div',null,'game'), info=node('div');
+    info.append(node('strong',g.name));
+    if(g.record) info.append(node('small',g.record));
+    row.append(node('span','0'+(i+1),'code'),info,node('b',g.days+' 天'));
+    box.append(row);
   }
-  const extra=[];
-  if(profile.tests) extra.push('完成 '+profile.tests+' 种测试');
-  if(talk_days) extra.push('参与深聊 '+talk_days+' 天');
-  if(extra.length) box.append(node('p',extra.join(' · '),'notice'));
+  if(report.unranked?.length) box.append(hint('榜外足迹 · '+report.unranked.map(g=>g.name).join('、')));
+}
+// The card and the print layout share labels, units and cumulative qualifiers.
+function highlights(data) {
+  // The previous preview can still be open while its snapshot is refreshed.
+  const {mind,duel,soup}=data.highlights||{
+    mind:(data.profile.tests||data.talk_days)&&{completed:data.profile.tests,talk_days:data.talk_days}
+  }, rows=[];
+  if(mind){
+    const lines=[];
+    if(mind.completed){
+      let line='完成 '+mind.completed+' 种测试';
+      if(mind.completion_days===1) line='一天'+line;
+      else if(mind.completion_days) line+=' · 共 '+mind.completion_days+' 天';
+      lines.push(line);
+      if(mind.peak>1&&mind.completion_days>1) lines.push('单日最多完成 '+mind.peak+' 种');
+    }else if(mind.test_days) lines.push('参与测试 '+mind.test_days+' 天');
+    const talk=[];
+    if(mind.talk_days) talk.push('深聊 '+mind.talk_days+' 天');
+    if(mind.submissions) talk.push('提交 '+mind.submissions+' 份深聊答卷');
+    if(talk.length) lines.push(talk.join(' · '));
+    rows.push([mind.completed||mind.test_days?(talk.length?'测试与深聊':'测试'):'深聊',lines]);
+  }
+  if(duel){
+    const lines=['完赛 '+duel.finished+' 局 · 胜 '+duel.wins+' 局'];
+    if(duel.variants) lines.push(duel.variants+' 种玩法'+(duel.top?' · '+(duel.tied?'并列最多':'最常玩')+' '+duel.top+' '+duel.top_count+' 局':''));
+    rows.push(['双弈',lines]);
+  }
+  if(soup){
+    const lines=[];
+    if(soup.solved_games) lines.push('参与已破案的 '+soup.solved_games+' 局');
+    const results=[];
+    if(soup.asks) results.push('提问 '+soup.asks+' 次');
+    if(soup.wins) results.push('破案 '+soup.wins+' 次');
+    if(results.length) lines.push(results.join(' · '));
+    rows.push([soup.cumulative?'海龟汤 · 累计':'海龟汤 · 年内留存',lines]);
+  }
+  return rows;
+}
+function moments(box){
+  for(const [label,lines] of highlights(report)){
+    const group=node('section',null,'highlight');
+    group.append(node('h2',label),...lines.map(line=>node('p',line)));
+    box.append(group);
+  }
 }
 function chemistry(box) {
-  if(report.title) {
-    const badge=node('div',null,'title');
-    badge.append(node('small','最常玩 · '+report.games[0].name),report.title);
-    box.append(badge);
-  }
+  if(report.title) box.append(hint('最常玩 · '+report.games[0].name));
   if(!pair||!state) return;
   const c=state.choice;
-  if(!c.available) {
-    box.append(node('p','今年无法互选最爱，仍可互相寄信。','notice'));
-    return;
-  }
-  box.append(node('h2',c.unlocked?'我们的年度最爱':'猜猜，最爱会一样吗？'));
   if(c.unlocked) {
-    box.append(node('p',c.same?'选到一起了！都是「'+c.favorite+'」。':'你选了「'+c.favorite+'」，搭档选了「'+c.peer_favorite+'」。'));
-  } else if(c.submitted) box.append(node('p','你的答案是「'+c.favorite+'」。等搭档选好，再一起拆开。'));
+    box.append(node('p',c.same?'选到一起了！都是「'+c.favorite+'」。':'你选了「'+c.favorite+'」，搭档选了「'+c.peer_favorite+'」。','answer'));
+  } else if(c.submitted) box.append(node('p','已选「'+c.favorite+'」，等搭档揭晓。','answer'));
   else {
-    const select=node('select');
-    select.id='favorite';
-    options(select,report.games,'id','name');
-    const field=node('label','我的年度最爱','field');
-    field.append(select);
-    box.append(field,hint((c.peer_submitted?'搭档已选。':'')+'选定后不能改，双方选好即揭晓。'));
     const actions=node('div',null,'buttons');
-    actions.append(button('choose','选定最爱',()=>send('choose',{favorite:select.value})));
-    box.append(actions);
+    actions.append(button('favorite','选择年度最爱',openPicker));
+    box.append(actions,hint((c.peer_submitted?'搭档已选。':'')+'确认后不可改，双方选好即揭晓。'));
   }
 }
+async function openPicker(){
+  clearTimeout(poll);
+  const g=++generation, picker=$('picker'), search=$('search'), list=$('choices'), confirm=$('choose');
+  let selected;
+  function select(game){
+    selected=game?.id;
+    confirm.disabled=!selected;
+    $('choiceHint').textContent=(game?'已选「'+game.name+'」 · ':'')+'确认后不可改';
+  }
+  select();
+  search.value='';
+  list.textContent='正在读取…';
+  picker.showModal();
+  try {
+    const data=await api('options');
+    if(g!==generation||!picker.open) return;
+    function filter(){
+      select();
+      const query=search.value.trim().toLowerCase();
+      list.replaceChildren();
+      for(const game of data.options){
+        if(!game.name.toLowerCase().includes(query)) continue;
+        const option=node('button',game.name);
+        option.setAttribute('aria-pressed','false');
+        option.onclick=()=>{
+          list.querySelector('[aria-pressed=true]')?.setAttribute('aria-pressed','false');
+          option.setAttribute('aria-pressed','true');
+          select(game);
+        };
+        list.append(option);
+      }
+      if(!list.childElementCount) list.textContent='没有找到，换个词试试。';
+      list.scrollTop=0;
+    }
+    search.oninput=filter;
+    filter();
+    confirm.onclick=()=>{
+      if(!selected||g!==generation) return;
+      picker.close();
+      send('choose',{favorite:selected});
+    };
+  } catch(e){
+    if(g===generation&&picker.open) { picker.close(); failed(e,openPicker); }
+  }
+}
+$('cancelChoice').onclick=()=>$('picker').close();
+$('picker').onclose=()=>{
+  if($('picker').open) return;
+  $('choices').replaceChildren();
+  $('search').oninput=$('choose').onclick=null;
+  if(!busy) schedule();
+};
 function letterHint(l) {
   if(l.submitted) return '已寄出，揭晓前可改寄。';
   return (l.peer_submitted?'搭档的信到了。':'')+'双方寄出即揭晓，之后不可改。';
@@ -360,7 +467,6 @@ function letterHint(l) {
 function letters(box) {
   if(!state) return;
   const l=state.letter;
-  if(!report.title && !state.choice.available) box.append(hint('今年无法互选最爱，仍可互相寄信。'));
   if(l.unlocked) {
     for(const [name,text,cls] of [['我',l.text,''],[$('partner').selectedOptions[0].text,l.peer_text,'peer']]) {
       const paper=node('div',null,'letter '+cls);
@@ -397,10 +503,11 @@ function letters(box) {
 }
 function renderPage(){
   const name=pages[page], box=$('page');
-  const titles={'初遇':'嗨，又见面了！','足迹':report.games.length?'玩过 '+report.games.length+' 款游戏':'我的足迹','默契':'我的年度称号','寄语':state?.letter.unlocked?'两封信，都到了':'写给彼此'};
+  const titles={'初遇':'嗨，又见面了！','足迹':'玩过 '+report.game_count+' 款游戏','高光':'这一年的高光','默契':report.title||'我们的年度最爱','寄语':state?.letter.unlocked?'两封信，都到了':'写给彼此'};
   $('heading').textContent=titles[name];
+  $('heading').classList.toggle('title',name==='默契'&&!!report.title);
   box.replaceChildren();
-  ({'初遇':intro,'足迹':tracks,'默契':chemistry,'寄语':letters})[name](box);
+  ({'初遇':intro,'足迹':tracks,'高光':moments,'默契':chemistry,'寄语':letters})[name](box);
   if(['默契','寄语'].includes(name)&&pair&&!state) box.append(hint('正在读取…'));
   $('consent').hidden=!state?.letter.unlocked;
 }
@@ -420,8 +527,9 @@ function show(n){
   // Never paint a previous response while a new binding check is in flight.
   state=null;
   $('include').checked=false;
-  $('partnerRow').hidden=!interactive;
-  $('partner').disabled=report.partners.length===1;
+  $('partnerRow').hidden=!interactive||report.partners.length<2;
+  $('solo').hidden=!interactive||report.partners.length!==1;
+  $('solo').textContent=$('solo').hidden?'':'搭档 · '+report.partners[0].name;
   renderPage();
   window.scrollTo(0,0);
   (focusNav?steps.children[page]:$('heading')).focus({preventScroll:true});
@@ -443,9 +551,7 @@ async function refresh(){
     if(!old || (pages[page]==='寄语'?next.letter.unlocked!==old.letter.unlocked ||
         (!drafts.has(pair) && next.letter.revision!==old.letter.revision):
         JSON.stringify(old.choice)!==JSON.stringify(next.choice))) {
-      const selection=$('favorite')?.value;
       renderPage();
-      if(selection&&$('favorite')) $('favorite').value=selection;
     }
     if($('waiting')) $('waiting').textContent=letterHint(next.letter);
     $('consent').hidden=!state.letter.unlocked;
@@ -483,7 +589,7 @@ $('partner').onchange=()=>{
   show(page);
 };
 document.addEventListener('keydown',e=>{
-  if($('poster').open||e.target.closest('select,textarea,input')||e.altKey||e.ctrlKey) return;
+  if($('poster').open||$('picker').open||e.target.closest('select,textarea,input')||e.altKey||e.ctrlKey) return;
   if(e.key==='ArrowRight') show(page+1);
   if(e.key==='ArrowLeft') show(page-1);
 });
@@ -501,7 +607,7 @@ document.addEventListener('visibilitychange',()=>{
   if(!document.hidden) checkDeadline();
   if(!pair) return;
   clearTimeout(poll);
-  if(!document.hidden&&!busy&&pair&&['寄语','默契'].includes(pages[page])) refresh();
+  if(!document.hidden&&!busy&&!$('picker').open&&pair&&['寄语','默契'].includes(pages[page])) refresh();
 });
 window.addEventListener('storage',()=>{ if(!signedIn()) clearAll('账号已切换，请重新进入。'); });
 window.addEventListener('pagehide',()=>clearAll('正在重新确认账号…'));
@@ -510,7 +616,7 @@ window.addEventListener('pageshow',e=>{ if(e.persisted) location.reload(); });
 function printPoster(data,letters) {
   const canvas=document.createElement('canvas'),c=canvas.getContext('2d');
   const ink='#514561', muted='#70607f', accent='#a04468';
-  const font=(size,weight=600)=>{c.font=weight+' '+size+'px -apple-system,"PingFang SC","Microsoft YaHei",sans-serif';};
+  const font=(size,weight=600)=>{c.font=weight+' '+size+'px "PingFang SC","Microsoft YaHei","Noto Sans CJK SC",system-ui,sans-serif';};
   const parts=typeof Intl.Segmenter==='function'?new Intl.Segmenter('zh',{granularity:'grapheme'}):null;
   function wrap(value,size,width,weight=600){
     font(size,weight);
@@ -531,16 +637,21 @@ function printPoster(data,letters) {
   const p=data.profile, names=wrap(p.name,19,266,800);
   const facts=[['来到本站',p.days_here+' 天']];
   if(data.active_days) facts.push(['活跃',data.active_days+' 天']);
-  if(data.games.length) facts.push(['玩过',data.games.length+' 款']);
+  if(data.game_count) facts.push(['玩过',data.game_count+' 款']);
   const games=data.games.slice(0,3).map(g=>({...g,lines:wrap(g.name,16,212,700),detail:wrap(g.record||'',13,294,500)}));
   const mail=letters?[[p.name,letters.text],[$('partner').selectedOptions[0].text,letters.peer_text]].map(([n,t])=>({
     names:wrap(n,14,312,700),lines:wrap(t,14,312,400)
   })):[];
+  const notes=highlights(data).map(([title,lines])=>{
+    const joined=wrap(lines.join(' · '),13,328,500);
+    return {title,lines:joined.length===1?joined:lines.flatMap(line=>wrap(line,13,328,500))};
+  });
+  if(data.active_streak) notes.unshift({title:'最长连续活跃 '+data.active_streak+' 天',lines:[]});
   const rows=games.reduce((h,g)=>h+g.lines.length*23+g.detail.length*22+17,0);
   const top=213+Math.max(2,names.length)*25;
-  const body=top+150+(data.title?60:0)+rows;
-  const height=Math.max(566,body+(!games.length&&!mail.length?40:0)+mail.reduce((h,m)=>h+48+21*m.names.length+23*m.lines.length,0)+104);
-  const scale=Math.min(3,4050/height);
+  const body=top+150+(data.title?60:0)+rows+notes.reduce((h,n)=>h+36+n.lines.length*20,0);
+  const height=Math.max(566,body+(!games.length&&!mail.length&&!notes.length?40:0)+mail.reduce((h,m)=>h+48+21*m.names.length+23*m.lines.length,0)+104);
+  const scale=Math.min(3,Math.max(1080/420,4050/height));
   canvas.width=Math.ceil(420*scale);
   canvas.height=Math.ceil(height*scale);
   c.scale(scale,scale);
@@ -577,6 +688,11 @@ function printPoster(data,letters) {
     g.detail.forEach(s=>{text(s,82,y+10,13,muted,500,'left',294);y+=22;});
     rect(40,y+7,340,1,'#e6dff0');y+=17;
   }
+  for(const n of notes){
+    text(n.title,42,y+12,14,accent,700);y+=24;
+    n.lines.forEach(line=>{text(line,42,y+10,13,ink,500);y+=20;});
+    y+=12;
+  }
   for(const [i,m] of mail.entries()){
     const h=32+m.names.length*21+m.lines.length*23;
     rect(38,y,344,h,i?'#fff3f5':'#f6f2fa');y+=14;
@@ -584,15 +700,12 @@ function printPoster(data,letters) {
     m.lines.forEach(s=>{text(s,54,y+13,14,ink,400);y+=23;});
     y+=34;
   }
-  if(!games.length&&!mail.length){
-    const note=[];
-    if(p.tests) note.push('完成 '+p.tests+' 种测试');
-    if(data.talk_days) note.push('深聊 '+data.talk_days+' 天');
-    text(note.join('  ·  ')||'下一次冒险，从这里开始。',210,y+15,16,accent,700,'center');
+  if(!games.length&&!mail.length&&!notes.length){
+    text('下一次冒险，从这里开始。',210,y+15,16,accent,700,'center');
   }
   const foot=height-74;
   text(data.preview?'预览互动不带入正式版。':'谢谢你，来这里玩。',210,foot,16,ink,700,'center');
-  text('北京时间 '+data.coverage[0][0].slice(0,10)+' 起有记录 · 部分入口更晚'+(data.coverage.length>1?'，有缺段':''),210,foot+27,12,muted,500,'center');
+  text('日榜自 '+data.coverage[0][0].slice(0,10)+' 起'+(data.coverage.length>1?' · 有缺段':''),210,foot+27,12,muted,500,'center');
   return new Promise((resolve,reject)=>canvas.toBlob(blob=>blob?resolve(blob):reject(Error()),'image/png'));
 }
 async function exportImage() {

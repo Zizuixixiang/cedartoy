@@ -1,4 +1,4 @@
-"""Optional, offline TOP3 evidence. Only numerical records leave this module."""
+"""Offline highlights and TOP3 evidence. Never expose private source material."""
 from collections import Counter, defaultdict
 from contextlib import closing
 from datetime import datetime
@@ -176,37 +176,109 @@ def _sessions(db, owners, start, end, game):
     return {uid: _snapshot(item) for uid, item in best.items() if item}
 
 
-def _soup(db, owners, start, end):
-    # Multiple players can belong to one platform user. Never match by username.
+def _columns(db, table):
+    return {row[1] for row in db.execute(f"PRAGMA table_info({table})")}
+
+
+def soup_snapshot(db, year, end, owners=None):
+    """One cumulative source only. Never carry the first year's counters forward."""
+    columns = _columns(db, "players")
+    if year != 2026 or not {"ask_count", "game_count", "win_count"} <= columns:
+        return {}
+    sql = """SELECT user_id,is_ai,sum(ask_count),sum(game_count),sum(win_count)
+             FROM players WHERE is_guest=0 AND user_id IS NOT NULL AND is_ai IN (0,1)"""
+    args = []
+    if "created_at" in columns:
+        sql += " AND created_at<?"
+        args.append(datetime.fromtimestamp(end, stats.BJ).strftime("%Y-%m-%d %H:%M:%S"))
+    if owners is not None:
+        sql += " AND user_id IN (SELECT value FROM json_each(?))"
+        args.append(json.dumps(list(owners)))
+    return {(uid, ai): dict(asks=asks, solved_games=games, wins=wins, cumulative=True)
+            for uid, ai, asks, games, wins in db.execute(sql+" GROUP BY user_id,is_ai", args)
+            if all(type(n) is int and n >= 0 for n in (asks, games, wins)) and (asks or games or wins)}
+
+
+def _soup(db, owners, start, end, mark):
     bounds = [datetime.fromtimestamp(t, stats.BJ).strftime("%Y-%m-%d %H:%M:%S") for t in (start, end)]
-    results = {}
-    for table, link, condition, stamp, label in (
-        ("rooms", "winner_id", "r.status='finished'", "finished_at", "破案 {} 次"),
-        ("game_logs", "player_id", "r.type='ask'", "created_at", "提问 {} 次"),
+    results = defaultdict(Counter)
+    for table, link, condition, stamp, key in (
+        ("rooms", "winner_id", "r.status='finished'", "finished_at", "wins"),
+        ("game_logs", "player_id", "r.type='ask'", "created_at", "asks"),
     ):
-        remaining = owners.keys() - results.keys()
-        if not remaining or not db.execute("SELECT 1 FROM sqlite_master WHERE name=?", (table,)).fetchone():
+        if not {link, stamp} <= _columns(db, table):
             continue
-        for uid, ai, n in db.execute(f"""SELECT p.user_id,p.is_ai,count(*) FROM {table} r
+        # Local Beijing timestamps. Only count retained, attributable actions.
+        for uid, ai, at, n in db.execute(f"""SELECT p.user_id,p.is_ai,r.{stamp},count(*) FROM {table} r
                 JOIN players p ON p.id=r.{link} WHERE p.is_guest=0
                 AND p.user_id IN (SELECT value FROM json_each(?)) AND {condition}
-                AND r.{stamp}>=? AND r.{stamp}<? GROUP BY p.user_id,p.is_ai""",
-                (json.dumps(list(remaining)), *bounds)):
+                AND r.{stamp}>=? AND r.{stamp}<? GROUP BY p.user_id,p.is_ai,r.{stamp}""",
+                (json.dumps(list(owners)), *bounds)):
             if owners.get(uid) == ai:
-                results[uid] = "年内记录 · " + label.format(n)
+                try:
+                    epoch = datetime.fromisoformat(at).replace(tzinfo=stats.BJ).timestamp()
+                except (ValueError, TypeError):
+                    continue
+                if start <= epoch < end:
+                    results[uid][key] += n
+                    mark(uid, "turtle_soup", epoch)
     return results
 
 
-def _duel(db, owners, start, end):
+def _instant(value):
+    # Python 3.10 does not accept a trailing Z. Keep fractional seconds at year edges.
+    if isinstance(value, str):
+        try:
+            moment = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            if moment.tzinfo is not None:
+                return moment.timestamp()
+        except (ValueError, OverflowError):
+            pass
+    return None
+
+
+def _talks(db, owners, start, end, mark):
+    columns = _columns(db, "deeptalk_rounds")
+    counts = Counter()
+    for ai, role in enumerate(("human", "ai")):
+        if role+"_submitted" not in columns:
+            continue
+        # Shared rounds have no provable individual AI submitter.
+        condition = " AND sharing_mode='single_ai'" if ai and "sharing_mode" in columns else ""
+        ids = [uid for uid, machine in owners.items() if machine == ai]
+        for uid, stamp in db.execute(f"""SELECT {role}_id,{role}_submitted FROM deeptalk_rounds
+            WHERE {role}_id IN (SELECT value FROM json_each(?)) AND {role}_submitted IS NOT NULL
+            {condition}""", (json.dumps(ids),)):
+            epoch = _instant(stamp)
+            if epoch is not None and start <= epoch < end:
+                counts[uid] += 1
+                mark(uid, "deeptalk", epoch)
+    return counts
+
+
+DUEL_NAMES = {
+    "tictactoe": "井字棋", "gomoku": "五子棋", "othello": "黑白棋", "connect4": "四子连珠",
+    "dots_boxes": "点格棋", "jungle": "斗兽棋", "xiangqi": "象棋", "checkers": "西洋跳棋",
+    "banqi": "翻翻棋", "chess": "国际象棋", "junqi": "军棋", "go": "围棋",
+    "aeroplane_chess": "飞行棋", "chinese_checkers": "中国跳棋", "liars_dice": "吹牛骰子", "liars_bar": "骗子酒馆",
+    "yahtzee": "快艇骰子", "uno": "优诺牌", "blackjack": "21点", "train_cards": "开火车",
+    "doudizhu": "斗地主", "guandan": "掼蛋", "gandengyan": "干瞪眼", "zhajinhua": "炸金花",
+    "texas_holdem": "德州扑克", "mahjong": "麻将", "ka_wu_xing": "襄阳卡五星", "four_color_qunhu": "四色牌·群胡",
+    "four_color_tenhu": "四色牌·十胡", "four_color_jiuzhi": "四色牌·九支十仔", "gem_merchant": "宝石商人", "monopoly": "大富翁",
+    "monopoly_plus": "大富翁·改", "bomb_plane": "炸飞机", "rummikub": "拉密", "carcassonne": "卡卡颂",
+}
+
+
+def _duel(db, owners, start, end, mark):
     # Real room IDs never contain 0 (desktop/KWX demo IDs do). Room timestamps
     # are ISO UTC with offset. Recovered achievement rows must not double count
     # or overrule a live room, including a room that was later archived.
     # CAST keeps player_id out of the (room_id,player_id) index probe. Otherwise
     # SQLite can try every candidate account in every room instead of its seats.
     ids = json.dumps([str(uid) for uid in owners])
-    totals, wins = Counter(), Counter()
+    totals, wins, modes = Counter(), Counter(), defaultdict(Counter)
     queries = [
-        """SELECT p.player_id,p.role,p.participant_kind,
+        """SELECT {mode},r.terminal_at,p.player_id,p.role,p.participant_kind,
             CASE WHEN json_valid(r.result_json) THEN
               CASE WHEN json_extract(r.result_json,'$.outcomes_by_player."'||p.player_id||'".outcome') IS NOT NULL
                    THEN json_extract(r.result_json,'$.outcomes_by_player."'||p.player_id||'".outcome')='win'
@@ -219,29 +291,68 @@ def _duel(db, owners, start, end):
               ELSE r.winner_player_id=p.player_id END
             FROM rooms r JOIN room_participants p USING(room_id)
             WHERE r.status='finished' AND p.join_status IN ('joined','left')""",
-        """SELECT p.player_id,p.subject_type,p.participant_kind,p.outcome='win'
+        """SELECT {mode},r.terminal_at,p.player_id,p.subject_type,p.participant_kind,p.outcome='win'
             FROM achievement_matches r JOIN achievement_match_participants p USING(room_id)
             WHERE r.normal_outcome=1 AND p.subject_id=p.player_id
-            AND NOT EXISTS (SELECT 1 FROM rooms WHERE room_id=r.room_id)""",
+            """,
     ]
-    for query in queries:
+    for table, query in zip(("rooms", "achievement_matches"), queries):
+        columns = _columns(db, table)
+        if not columns:
+            continue
+        if table == "achievement_matches" and _columns(db, "rooms"):
+            query += " AND NOT EXISTS (SELECT 1 FROM rooms WHERE room_id=r.room_id)"
+        mode = "r.game_type" if "game_type" in columns else "NULL"
+        query = query.format(mode=mode)
         try:
             rows = db.execute(query + """ AND r.terminal_reason='game_result' AND instr(r.room_id,'0')=0
                 AND CAST(p.player_id AS TEXT) IN (SELECT value FROM json_each(?))
-                AND strftime('%s',r.terminal_at)+0>=? AND strftime('%s',r.terminal_at)+0<?""",
-                (ids, start, end))
+                AND r.terminal_at IS NOT NULL""", (ids,))
         except sqlite3.OperationalError as exc:
             if "no such table" in str(exc):
                 continue
             raise
-        for player, role, kind, won in rows:
+        for mode, at, player, role, kind, won in rows:
+            epoch = _instant(at)
+            if epoch is None or not start <= epoch < end:
+                continue
             uid = int(player)
             expected = ("ai", "bound_machine") if owners[uid] else ("human", "human")
             if (role, kind) == expected:
                 totals[uid] += 1
                 wins[uid] += int(bool(won))
-    return {uid: f"年内完赛 {n} 局" + (f" · 胜 {wins[uid]} 局" if wins[uid] else "")
-            for uid, n in totals.items()}
+                mark(uid, "duel", epoch)
+                if mode:
+                    modes[uid][mode] += 1
+    results = {}
+    for uid, n in totals.items():
+        item = results[uid] = dict(finished=n, wins=wins[uid])
+        kinds = modes[uid]
+        if sum(kinds.values()) == n:
+            item["variants"] = len(kinds)
+            best = min(kinds, key=lambda k: (-kinds[k], k))
+            if best in DUEL_NAMES:
+                item.update(top=DUEL_NAMES[best], top_count=kinds[best])
+                if sum(n == kinds[best] for n in kinds.values()) > 1:
+                    item["tied"] = True
+    return results
+
+
+def highlights(owners, start, end, mark, *, accounts, sessions, duel):
+    # Independent batch passes, even for players without a single activity bucket.
+    result = defaultdict(dict)
+    for path, reader, key in ((accounts, _soup, "soup"), (sessions, _talks, "submissions"),
+                              (duel, _duel, "duel")):
+        if not path or not Path(path).is_file():
+            continue
+        try:
+            with closing(stats.read_only(path)) as db:
+                db.execute("BEGIN")
+                for uid, value in reader(db, owners, start, end, mark).items():
+                    result[uid][key] = value
+        except (OSError, sqlite3.Error):
+            logging.warning("年报 %s 高光数据源不可用", key)
+    return result
 
 
 def _tarot(db, owners, start, end):
@@ -253,7 +364,7 @@ def _tarot(db, owners, start, end):
     return {uid: f"年内留存 · 抽牌 {n} 次" for uid, n in rows}
 
 
-def collect(targets, start, end, *, accounts, sessions, duel, tarot):
+def collect(targets, start, end, *, sessions, tarot):
     """targets[game][uid] contains only that game's top-three owners and their role."""
     results = defaultdict(dict)
     for game, owners in targets.items():
@@ -266,10 +377,6 @@ def collect(targets, start, end, *, accounts, sessions, duel, tarot):
             continue
         if game in ("eco", "ciyuwu", "puzzle_box", "wake"):
             path, reader = sessions, _sessions
-        elif game == "duel":
-            path, reader = duel, _duel
-        elif game == "turtle_soup":
-            path, reader = accounts, _soup
         elif game == "tarot":
             path, reader = tarot, _tarot
         else:
