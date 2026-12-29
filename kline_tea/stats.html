@@ -12,11 +12,11 @@
       font: 14px/1.5 ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
     }
     main { max-width: 880px; margin: auto; }
-    .heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+    .heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
     main, header, #report { display: grid; gap: 16px; }
     header { gap: 10px; }
     h1, h2, h3, p, dl, dd { margin: 0; }
-    h1 { font-size: 21px; }
+    h1 { font-size: 21px; white-space: nowrap; }
     h2 { font-size: 17px; }
     .panel { padding: 14px; background: #fffdf9; border: 1px solid #ddd4ca; border-radius: 8px; display: grid; gap: 10px; }
     label { justify-self: start; display: flex; align-items: center; gap: 8px; font-weight: 700; }
@@ -26,8 +26,7 @@
       font: inherit; font-weight: 400; text-decoration: none; cursor: pointer;
     }
     :is(select, button, a, input, textarea):focus-visible { outline: 2px solid #2f6f73; outline-offset: 2px; }
-    table { width: 100%; table-layout: fixed; border: 2px solid #27231f; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
-    .note, dt { color:#685f56; font-size:13px }
+    .note { color:#685f56; font-size:13px }
     .actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px; justify-content:space-between }
     button:disabled { color:#70675e; cursor:default; background:#f6f2ee }
     button, a { justify-content:center }
@@ -42,35 +41,49 @@
     #toolbar label { display:grid; gap:4px; font-size:13px; min-width:0; flex:1 1 130px }
     #toolbar :is(input,select) { min-width:0; width:100%; font-size:14px }
     #retry, #feedback-retry { justify-self:start }
-    #tables { display:grid; gap:16px }
-    .panel-head { display:flex; align-items:baseline; justify-content:space-between; gap:8px; flex-wrap:wrap }
-    .breakdown { border-top:1px solid #ddd4ca }
-    .breakdown summary { cursor:pointer; color:#205a50; font-weight:700; line-height:24px; padding:10px 0 }
-    .breakdown:not([open]) { margin-bottom:-8px }
-    :is(summary,.scroll):focus-visible { outline:2px solid #2f6f73; outline-offset:-2px }
-    th, td { padding:6px; text-align:right; border-bottom:1px solid #ddd4ca; overflow-wrap:anywhere }
-    th:first-child { text-align:left; width:24% }
-    tbody th { font-weight:400 }
-    thead { background:#f2eedf }
-    .scroll { overflow:auto; max-height:26rem }
-    .scroll thead { position:sticky; top:0 }
-    .daily th:first-child { width:100px }
-    .return-rate { display:block; white-space:nowrap; color:#685f56; font-size:12px }
-    .compact, .commands { display:none }
-    .wide-calls th:first-child { width:30% }
-    .overview { display:grid; gap:10px; grid-template-columns:2.4fr 2.8fr 2fr }
-    .metrics, .command { display:grid; gap:8px; font-variant-numeric:tabular-nums }
-    .metrics { grid-template-columns:repeat(auto-fit,minmax(86px,1fr)) }
-    .metrics dd { color:#205a50; font-size:18px; font-weight:700; overflow-wrap:anywhere }
-    .people, .visits { grid-template-columns:repeat(2,minmax(0,1fr)) }
-    .metrics .note, .wide-calls .note { display:block; font-weight:400 }
-    .commands h3 .note { margin-left:8px; font-weight:400 }
-    .commands h3 { font-size:14px; overflow-wrap:anywhere; margin-bottom:6px }
-    .commands article { border-top:1px solid #ddd4ca; padding:10px 0 }
-    .commands article:last-child { padding-bottom:0 }
-    .command { grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px 12px; font-size:13px }
-    .command div { display:flex; align-items:baseline; flex-wrap:wrap; gap:0 4px; justify-content:space-between }
-    .command dd { font-weight:600; overflow-wrap:anywhere; margin-left:auto }
+    .header-actions { display:flex; gap:6px; white-space:nowrap }
+    #export { font-weight:600 }
+    #export:not(:disabled) { color:#215155; border-color:#94b5ae }
+    #tables { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px }
+    #tables > :is(.players,.rounds,.calls,.note) { grid-column:1/-1 }
+    #tables .panel { position:relative; align-content:start; gap:6px }
+    #tables h2 { color:#215155; font-size:17px; font-weight:700 }
+    #tables .note, .tip { font-size:12px; color:#706960; font-weight:400 }
+    summary:focus-visible { outline:2px solid #2f6f73; outline-offset:-2px }
+    table { width:100%; table-layout:fixed; border-collapse:collapse; font-variant-numeric:tabular-nums }
+    th, td { padding:8px 6px; text-align:right; overflow-wrap:anywhere }
+    tr { border-bottom:1px solid #e1dbd2 }
+    tbody tr:last-child { border-bottom:0 }
+    th:first-child { text-align:left }
+    thead th { font-size:13px; font-weight:650; color:#37342f; padding-block:0; height:36px }
+    tbody th { font-weight:500 }
+    .total { background:#edf3ef; color:#215155 }
+    .total > * { font-weight:700 }
+    .rounds :is(td,th) { text-align:center }
+    .rounds td { font-size:18px; font-weight:700; color:#215155; padding-bottom:2px }
+    .distribution th:first-child { width:24% }
+    .distribution th:is(:nth-child(3),:last-child) { width:22% }
+    .distribution td:nth-child(2), .features td:last-child { color:#215155; font-weight:650 }
+    .players th:first-child { width:16% }
+    .term span { white-space:nowrap }
+    .definition {
+      display:inline-flex; gap:3px; padding:0; background:none; border:0; color:inherit;
+      font:inherit; text-align:inherit; min-height:36px; min-width:44px;
+    }
+    .definition::after {
+      content:"i"; display:inline-grid; place-items:center; width:13px; height:13px; flex:none;
+      color:#526e69; border:1px solid currentColor; border-radius:50%; font:bold 11px/1 Georgia,serif;
+    }
+    .definition[aria-expanded=true]::after { background:#215155; border-color:#215155; color:white }
+    .tip {
+      position:absolute; z-index:2; width:min(278px,calc(100% - 16px)); padding:10px 12px;
+      background:#fff; border:1px solid #ccc2b6; border-radius:6px; box-shadow:0 3px 12px #27231f18;
+    }
+    .calls th:first-child { width:24% }
+    .calls tbody th { font-weight:700 }
+    .calls .note { display:block }
+    .calls td:nth-child(2) { color:#215155; font-weight:700 }
+    .mobile-label { display:none }
     #feedback-heading { font-size:17px }
     #feedback-list:empty, #feedback-status:empty { display:none }
     #feedback-list details { border-top:1px solid #ddd4ca }
@@ -100,34 +113,48 @@
     .send { background:#205a50; color:white; border-color:#205a50; padding-inline:16px }
     #feedback-list button[type=button] { margin-left:auto }
     @media (max-width:760px) {
-      .overview { grid-template-columns:minmax(0,1fr) }
-      .visits { padding-top:10px; border-top:1px solid #ddd4ca }
-      .daily, .wide-calls { display:none }
-      .compact { display:table }
-      .commands { display:block }
-      .compact :is(th,td) { padding:5px 1px; text-align:center }
-      .compact thead th:first-child { width:17% }
-      .compact thead th:nth-child(2) { width:12% }
-      .compact thead th:nth-last-child(-n+2) { width:20% }
-      .compact th[rowspan] { white-space:pre-line }
-      .compact tbody tr:nth-child(4n+1), .compact tbody tr:nth-child(4n+2) { background:#f8f4ec }
       #toolbar { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px }
       #toolbar label { justify-self:stretch }
       #toolbar input { padding-inline:6px }
-      #export { grid-column:2; justify-self:end }
+      #mode-label { grid-column:1/-1 }
       #tabs { gap:0 }
       #tabs button { flex:1 }
-      select, button, a, input, textarea { min-height:44px }
+      select, button, a, input, textarea, .definition { min-height:44px }
+      #tables { grid-template-columns:minmax(0,1fr); gap:10px }
+      #tables .panel { gap:4px }
+      #tables h2 { font-size:16px }
+      .calls table, .calls tbody { display:block }
+      .calls thead { display:none }
+      .calls tr { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); row-gap:8px; padding:10px 2px }
+      .calls th:first-child { width:auto; grid-column:1/-1; padding:0 5px }
+      .calls .note { display:inline; margin-left:8px }
+      .calls td { grid-column:1/-1; display:flex; justify-content:space-between; align-items:baseline; gap:8px; padding:0 5px; font-weight:600 }
+      .mobile-label { display:block; font-size:12px; font-weight:500; color:#48443e }
+      .mobile-label .definition { margin-block:-13px; position:relative }
     }
     @media (max-width:520px) {
       body { padding:12px }
-      main, #tables { gap:12px }
+      main, #report { gap:12px }
+      .heading { gap:6px }
       h1 { font-size:19px }
-      .panel { padding:12px }
-      th, td { padding:6px 3px }
-      .metrics dd { font-size:16px }
-      .command dt { font-size:12px }
-      .metrics { gap:6px }
+      .header-actions > * { font-size:13px; padding-inline:8px }
+      .panel { padding:10px }
+      #tables .panel { gap:2px }
+      th, td { padding:7px 3px; font-size:13px }
+      thead th { height:44px; padding-block:0 }
+      .players th:first-child { width:14% }
+      .players th:is(:nth-child(2),:nth-child(3)) { width:18% }
+      .players .term span { display:block }
+      .players .term { line-height:1.35 }
+      .players .definition { gap:2px }
+      .rounds td { font-size:16px }
+    }
+    @media (max-width:370px) {
+      body { padding-inline:8px }
+      .header-actions > * { padding-inline:6px }
+      #tables .panel { padding:9px 7px }
+      thead th { font-size:12px }
+      .players th { padding-inline:2px }
     }
   </style>
   <script defer src="/kline-tea/author-stats/compat.js"></script>
@@ -136,7 +163,13 @@
 <body>
 <main>
   <header>
-    <div class="heading"><h1>K线茶话会</h1><a href="/">返回 4399</a></div>
+    <div class="heading">
+      <h1>K线茶话会</h1>
+      <div class="header-actions">
+        <button type="button" id="export" hidden disabled>导出 CSV</button>
+        <a href="/">返回 4399</a>
+      </div>
+    </div>
     <nav id="tabs" aria-label="管理内容" hidden>
       <button data-view="play" aria-controls="tables">游玩统计</button>
       <button data-view="calls" aria-controls="tables">游戏通信</button>
@@ -150,7 +183,6 @@
         <option value="agent_solo">小机玩</option><option value="sync">一起翻</option>
         <option value="independent">结算见</option>
       </select></label>
-      <button type="button" id="export" disabled>导出汇总 CSV</button>
     </div>
   </header>
   <p id="status" role="status">正在核验查看权限…</p>

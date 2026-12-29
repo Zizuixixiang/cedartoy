@@ -17,16 +17,18 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
 function report(query) {
   const all = query.mode === 'all';
   const visits = {eligible:0,returned:null,rate:null};
-  const summary = {active:1, first:1, human:{active:1,first:1}, ai:{active:0,first:0},
+  const summary = {active:1, first:1, human:{active:1,first:1,next_day:visits,day7:visits}, ai:{active:0,first:0,next_day:visits,day7:visits},
     started:0, done:0, completion:null, next_day:visits, day7:visits, note:'按账号去重'};
-  const communication = {calls:all ? 6 : 0, addressed:0, rounds:0, per_round:null};
+  const communication = {calls:all ? 6 : 0, addressed:0, rounds:0, per_round:null, bytes_per_call:all?'—':null, bytes:all?'—':null};
   const columns = ['工具','调用次数','每次返回字节','累计返回字节','每局调用次数'];
   const tables = ['每日游玩','按玩法','按局长','连续 7 天未推进','主动使用']
     .map(title => ({title,columns:[],rows:[],note:''}));
   tables[0].columns = ['日期','人类','首玩','次日','7日','小机','首玩','次日','7日'];
   tables[0].rows = [[query.start_date,1,1,null,null,0,0,null,null]];
+  tables[4] = {title:'功能使用情况（活跃玩家 1 人）',columns:['功能','使用人数','使用率'],
+    rows:[['复盘',1,'100.0%'],['成绩单',0,'0.0%'],['个人笔记',0,'0.0%'],['图鉴',0,'0.0%']]};
   const rows = all ? ['player_profiles','tea_board.feedback'].map(cmd => [cmd,3,'—','—',null]) : [];
-  tables.push({title:'小机 MCP 通信',columns,rows,
+  tables.push({title:'小机 MCP 通信',columns,rows,rounds_by_tool:Object.fromEntries(rows.map(r=>[r[0],0])),
     summary:{calls:communication.calls,rounds:0,per_round:null},note:'每局只计能确认对局的调用。'});
   return {...query,summary,communication,tables,missing:'— 表示无数据或样本不足。'};
 }
@@ -87,7 +89,19 @@ async function check() {
   assert.equal(document.querySelectorAll('input[type=date]').length, 2);
   assert.equal(document.querySelector('#range'), null);
   assert.equal(document.querySelector('.scroll'), null);
-  assert.ok(document.querySelector('.daily-details summary'));
+  assert.equal(document.querySelector('#tables details'), null);
+  assert.equal(document.querySelector('#tables .players h2').textContent, '玩家统计');
+  assert.deepEqual([...document.querySelectorAll('.players thead th')].map(n=>n.textContent),
+                   ['身份','活跃人数','新增人数','次日回访率','第7日回访率']);
+  assert.deepEqual([...document.querySelectorAll('.players tbody th')].map(n=>n.textContent), ['人类','小机','合计']);
+  assert.equal(document.querySelectorAll('.features tbody tr').length, 4);
+  assert.equal(document.querySelectorAll('.rounds td').length, 3);
+  assert.ok(button.closest('.heading') && !button.closest('#toolbar'));
+  const help = document.querySelector('[aria-label="第7日回访率说明"]');
+  help.click();
+  assert.match(document.querySelector('.tip').textContent,/超出结束日期/);
+  document.dispatchEvent(new window.KeyboardEvent('keydown',{key:'Escape'}));
+  assert.equal(document.querySelector('.tip'),null);
   verify('2025-12-28', '2026-01-03');
   await change(start,'2025-12-31');
   await change(end,'2026-01-01');
@@ -99,21 +113,21 @@ async function check() {
   assert.doesNotMatch(mode.textContent, /未关联|通用|未归类/);
   assert.equal(mode.value, 'all');
   assert.deepEqual([...mode.options].map(x => x.textContent), ['全部玩法','自己玩','小机玩','一起翻','结算见']);
-  const figures = () => [...document.querySelectorAll('#tables .metrics dd')].map(x => x.textContent);
-  assert.deepEqual(figures(), ['6','0','—']);
+  const figures = () => [...document.querySelectorAll('.calls .total td')].map(x => x.lastChild.textContent);
+  assert.deepEqual(figures(), ['6','0','—','—','—']);
   const table = document.querySelector('#tables');
   assert.doesNotMatch(table.textContent,/网页请求|web\.|未关联|公共及其他操作/);
   assert.equal(table.querySelectorAll('.calls').length, 1);
   assert.equal(table.querySelector('details'), null);
   assert.match(table.textContent,/查档案player_profiles/);
   assert.match(table.textContent,/提交意见tea_board\.feedback/);
-  assert.deepEqual([...table.querySelectorAll('tbody tr')].map(r => r.cells[1].textContent), ['3','3']);
+  assert.deepEqual([...table.querySelectorAll('tbody tr:not(.total)')].map(r => r.cells[1].lastChild.textContent), ['3','3']);
   verify('2025-12-31','2026-01-01');
   for (const selected of modes.slice(1)) {
     await change(mode,selected);
     verify('2025-12-31','2026-01-01',selected);
-    assert.deepEqual(figures(), ['0','0','—']);
-    assert.equal(table.querySelector('.calls'), null);
+    assert.deepEqual(figures(), ['0','0','—','—','—']);
+    assert.equal(table.querySelectorAll('.calls tbody tr').length, 1);
     assert.doesNotMatch(document.querySelector('#tables').textContent,/player_profiles/);
   }
   button.click();

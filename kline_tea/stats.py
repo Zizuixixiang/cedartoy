@@ -60,10 +60,14 @@ def activity_source(db):
     return source
 
 
-def aggregate(db, period, now, mode="all", start=None, *, web=False):
+def aggregate(db, period, now, mode="all", start=None, *, web=False, observed_at=None):
     if start is None:
         start = report_start(period, now)
     begin = start - start % 60
+    # "now" caps the report. Only return visits can look past that boundary.
+    if observed_at is None:
+        observed_at = now
+    observation_day = datetime.fromtimestamp(observed_at, BJ).date()
     active = defaultdict(set)
     # A returning player may have started long before the selected window.
     source = activity_source(db)
@@ -80,54 +84,70 @@ def aggregate(db, period, now, mode="all", start=None, *, web=False):
         by_role[role].add(actor)
         if feature:
             features[feature].add(actor)
+    # Only completed Beijing days after the selection can add return visits.
+    # Keep those visits separate from the selected players and features.
+    observation_end = int(datetime.combine(observation_day, datetime.min.time(), BJ).timestamp()) - 1
+    visit_end = min(now + 7*86400, observation_end)
+    visits = active.copy()
+    if active and now < visit_end:
+        for stamp, actor, role in db.execute(f"""
+                SELECT min(first_minute),actor,role FROM ({source})
+                WHERE first_minute>? AND first_minute<=?
+                GROUP BY (first_minute+28800)/86400,actor,role""", (now, visit_end)):
+            if actor in by_role[role]:
+                visits[datetime.fromtimestamp(stamp, BJ).date(), role].add(actor)
     users = by_role["human"] | by_role["ai"]
     newcomers = {actor for actor in users if first[actor] >= begin}
     today = datetime.fromtimestamp(now, BJ).date()
-    complete_through = datetime.fromtimestamp(now+1, BJ).date()
     oldest = datetime.fromtimestamp(start, BJ).date()
     # Only enumerate observed dates for unbounded / very long ranges.
     if period == "all" or (today - oldest).days > 366:
         dates = sorted({day for day, _ in active}, reverse=True)
     else:
         dates = (today - timedelta(days=n) for n in range((today - oldest).days + 1))
+    # Retain the daily API rows for existing callers only. The page and export use the cohort summary.
     daily = []
-    eligible = {1: set(), 7: set()}
-    returned = {1: set(), 7: set()}
+    eligible = defaultdict(set)
+    returned = defaultdict(set)
     for day in dates:
         row = [day.isoformat()]
-        full_day = datetime.combine(day, datetime.min.time(), BJ).timestamp() >= start
         for role in ("human", "ai"):
             cohort = active.get((day, role), set())
             new = sum(x in newcomers and datetime.fromtimestamp(first[x], BJ).date() == day for x in cohort)
             row.extend([len(cohort), new])
             for offset in (1, 7):
                 later = day + timedelta(days=offset)
-                if not cohort or not full_day or later >= complete_through:
+                if not cohort or later >= observation_day:
                     row.append(None)
                     continue
                 # Union the eligible accounts and the matching pairs separately.
                 # An account may return on several pairs, or only on a later pair.
-                matches = cohort.intersection(active.get((later, role), ()))
-                eligible[offset].update(cohort)
-                returned[offset].update(matches)
+                matches = cohort.intersection(visits.get((later, role), ()))
+                eligible[role, offset].update(cohort)
+                returned[role, offset].update(matches)
                 row.append(SMALL if len(cohort) == 1 else
                            f"{len(matches)} / {ratio(len(matches), len(cohort))}")
         daily.append(row)
     tables = [group("每日游玩", "日期 人类 首玩 次日 7日 小机 首玩 次日 7日", daily,
                     "按日去重，回访显示人数和比例。")]
-    rounds = db.execute("""SELECT mode,turns,count(*),sum(done) FROM rounds
-                           WHERE started BETWEEN ? AND ? GROUP BY mode,turns""", (start, now)).fetchall()
+    # On completed rounds the last advance is the finishing move.
+    rounds = db.execute("""SELECT mode,turns,count(*),sum(done=1 AND advanced<=?) FROM rounds
+                           WHERE started BETWEEN ? AND ? GROUP BY mode,turns""", (now, start, now)).fetchall()
     total = sum(x[2] for x in rounds)
     done_total = sum(x[3] for x in rounds)
     summary = dict(active=len(users), first=len(newcomers), started=total, done=done_total,
                    completion=ratio(done_total, total),
-                   note="首玩按历史首次。回访按账号去重，只计期内可完整观察次日或第 7 日的活跃账号。")
+                   note="新增按历史首次游玩。期内活跃的次日或第7日可跨期，观察日结束后才计入。账号去重，任一次回访即算。")
     for role in ("human", "ai"):
         summary[role] = dict(active=len(by_role[role]), first=len(by_role[role] & newcomers))
     for offset, key in ((1, "next_day"), (7, "day7")):
-        n, d = len(returned[offset]), len(eligible[offset])
-        summary[key] = dict(eligible=d, returned=n if d >= 2 else None,
-                            rate=ratio(n, d) if d >= 2 else None)
+        for role in ("human", "ai"):
+            eligible["all", offset].update(eligible[role, offset])
+            returned["all", offset].update(returned[role, offset])
+        for role, counts in (("human", summary["human"]), ("ai", summary["ai"]), ("all", summary)):
+            n, d = len(returned[role, offset]), len(eligible[role, offset])
+            counts[key] = dict(eligible=d, returned=n if d >= 2 else None,
+                               rate=ratio(n, d) if d >= 2 else None)
     lengths = sorted({15, 20, 30, 40} | {r[1] for r in rounds})
     for index, heading, labels in [(0, "玩法", MODES), (1, "局长", {x: f"{x} 日" for x in lengths})]:
         rows = []
@@ -150,7 +170,7 @@ def aggregate(db, period, now, mode="all", start=None, *, web=False):
     tables.append(group("连续 7 天未推进", "局长 已走天数 未完成局数",
                         [[k, d, v] for (k, d), v in stale.items()],
                         "期内满 7 天，至今未推进。双人按共同进度。"))
-    tables.append(group("主动使用", "功能 人数 使用率",
+    tables.append(group(f"功能使用情况（活跃玩家 {len(users)} 人）", "功能 使用人数 使用率",
                         [[label, len(features[k]), ratio(len(features[k]), len(users))] for k, label in FEATURES.items()],
                         "使用率按活跃账号计算。"))
     calls, commands = communication(db, begin, now, mode, web=web)
@@ -198,9 +218,10 @@ def communication(db, begin, now, mode, *, web=False):
     args = [*MODES, begin, now]
     if mode != "all":
         args.append(mode)
-    calls, addressed, players, rounds = db.execute(source + """
+    calls, addressed, players, rounds, size, people = db.execute(source + """
         SELECT coalesce(sum(calls),0),sum(CASE WHEN game IS NOT NULL THEN calls ELSE 0 END),
-               count(DISTINCT CASE WHEN game IS NOT NULL THEN actor END),count(DISTINCT game)
+               count(DISTINCT CASE WHEN game IS NOT NULL THEN actor END),count(DISTINCT game),
+               sum(bytes),count(DISTINCT actor)
         FROM tools""", args).fetchone()
 
     def per_round(count, people):
@@ -208,18 +229,27 @@ def communication(db, begin, now, mode, *, web=False):
             return None
         return round(count / rounds, 2) if people >= 2 and rounds >= 2 else SMALL
 
-    totals = dict(calls=calls, addressed=addressed or 0, rounds=rounds, per_round=per_round(addressed, players))
+    def byte_stats(count, size, people):
+        if not count:
+            return None, None
+        return (round(size / count, 1), size) if people >= 2 else (SMALL, SMALL)
+
+    average, cumulative = byte_stats(calls, size, people)
+    totals = dict(calls=calls, addressed=addressed or 0, rounds=rounds, per_round=per_round(addressed, players),
+                  bytes_per_call=average, bytes=cumulative)
     rows = []
-    for cmd, count, size, people, assigned, actors in db.execute(source + """
+    tool_rounds = {}
+    for cmd, count, size, people, assigned, actors, games in db.execute(source + """
             SELECT cmd,sum(calls),sum(bytes),count(DISTINCT actor),
                    sum(CASE WHEN game IS NOT NULL THEN calls ELSE 0 END),
-                   count(DISTINCT CASE WHEN game IS NOT NULL THEN actor END)
+                   count(DISTINCT CASE WHEN game IS NOT NULL THEN actor END),count(DISTINCT game)
             FROM tools GROUP BY cmd ORDER BY 2 DESC,cmd""", args):
-        rows.append([cmd, count, round(size/count, 1) if people >= 2 else SMALL,
-                     size if people >= 2 else SMALL, per_round(assigned, actors)])
-    note = f"局均按 {addressed} 次对局调用 ÷ 去重局数计算。" if rounds else ""
+        rows.append([cmd, count, *byte_stats(count, size, people), per_round(assigned, actors)])
+        tool_rounds[cmd] = games
     table = group("小机 MCP 通信", "工具 调用次数 每次返回字节 累计返回字节 每局调用次数", rows,
-                  note + "返回文本按 UTF-8 计。")
+                  "每局调用次数仅计有对局的调用，统一除以筛选范围内的去重局数。返回文本按 UTF-8 计。")
+    # Keep the existing positional tool rows intact.
+    table["rounds_by_tool"] = tool_rounds
     if web:
         table["summary"] = dict(calls=calls, rounds=rounds, per_round=totals["per_round"])
     return totals, [table]
@@ -228,14 +258,14 @@ def communication(db, begin, now, mode, *, web=False):
 def read(server, params, *, web=False):
     period, mode, bounds = filters(params)
     with report_db(server) as db:
-        now = int(time.time())
+        observed_at = now = int(time.time())
         if bounds:
             start, end = bounds
             # Do not manufacture active days beyond the current date.
             now = min(now, end-1)
         else:
             start = report_start(period, now)
-        data = aggregate(db, period, now, mode, start, web=web)
+        data = aggregate(db, period, now, mode, start, web=web, observed_at=observed_at)
         if bounds:
             data.update(start_date=params["start_date"], end_date=params["end_date"])
         return data
@@ -259,25 +289,27 @@ def csv_bytes(data):
     writer.writerow(["北京时间", data.get("start_date", data["range"]), data.get("end_date", ""),
                      "通信玩法", MODES.get(data["mode"], "全部玩法")])
     summary = data["summary"]
-    writer.writerow(["时段汇总", summary["note"], data["missing"]])
-    writer.writerow(["身份", "活跃", "首玩"])
-    for label, counts in (("合计", summary), ("人类", summary["human"]), ("小机", summary["ai"])):
-        writer.writerow([label, counts["active"], counts["first"]])
-    writer.writerow(["开局", "完局", "完成率"])
+    writer.writerow(["玩家统计", summary["note"], data["missing"]])
+    writer.writerow(["身份", "活跃人数", "新增人数", "次日回访率", "第7日回访率"])
+    for label, counts in (("人类", summary["human"]), ("小机", summary["ai"]), ("合计", summary)):
+        writer.writerow([label, counts["active"], counts["first"], counts["next_day"]["rate"] or SMALL,
+                         counts["day7"]["rate"] or SMALL])
+    writer.writerow(["对局统计"])
+    writer.writerow(["开局数", "完局数", "对局完成率"])
     writer.writerow([summary["started"], summary["done"], summary["completion"] or SMALL])
-    writer.writerow(["回访", "可观察账号", "回访账号", "回访率"])
-    for label, key in (("次日", "next_day"), ("7日", "day7")):
-        item = summary[key]
-        writer.writerow([label, item["eligible"], item["returned"] if item["returned"] is not None else SMALL,
-                         item["rate"] or SMALL])
-    calls = data["communication"]
-    writer.writerow(["小机 MCP 调用次数", "涉及对局的调用", "涉及局数", "每局调用次数"])
-    writer.writerow([calls["calls"], calls["addressed"], calls["rounds"],
-                     calls["per_round"] if calls["per_round"] is not None else SMALL])
-    for table in data["tables"]:
+    for table in data["tables"][1:5]:
         writer.writerow([table["title"], table["note"]])
         writer.writerow(table["columns"])
         writer.writerows([SMALL if value is None else value for value in row] for row in table["rows"])
+    calls = data["communication"]
+    tools = data["tables"][5]
+    writer.writerow([tools["title"], tools["note"]])
+    writer.writerow(["工具", "调用次数", "涉及局数", "每局调用次数", "每次返回字节", "累计返回字节"])
+    writer.writerow(["合计", *[calls[k] if calls[k] is not None else SMALL
+                              for k in ("calls", "rounds", "per_round", "bytes_per_call", "bytes")]])
+    for cmd, count, average, size, per_round in tools["rows"]:
+        writer.writerow([cmd, count, tools["rounds_by_tool"][cmd],
+                         per_round if per_round is not None else SMALL, average, size])
     return out.getvalue().encode("utf-8-sig")
 
 

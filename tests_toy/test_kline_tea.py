@@ -358,7 +358,7 @@ class Integration(unittest.TestCase):
             self.web("/api/replays?kind=solo&all=1", intent="review")
             self.web("/api/replays?kind=solo&all=1", intent="training")
         report = self.rpc("stats")
-        self.assertEqual(report["summary"]["human"], dict(active=1, first=1))
+        self.assertEqual([report["summary"]["human"][key] for key in ("active", "first")], [1, 1])
         self.assertEqual(report["communication"]["calls"], 0)
         self.assertEqual([r[1:] for r in report["tables"][4]["rows"]], [[1,"100.0%"]]*4)
         self.assertNotIn("普通闲话", str(report))
@@ -515,6 +515,8 @@ class Integration(unittest.TestCase):
             web = self.http(stats.STATS,11,body)[1]
             totals = [t.pop("summary") for t in web["tables"][5:]]
             self.assertEqual(web, data)
+            self.assertEqual(data["summary"]["ai"]["next_day"]["rate"], "50.0%")
+            self.assertEqual(data["summary"]["day7"]["rate"], "0.0%")
             if mode == "sync":
                 self.assertEqual(totals, [dict(calls=11, rounds=2, per_round=4)])
             if mode == "all":
@@ -527,7 +529,7 @@ class Integration(unittest.TestCase):
             self.assertEqual(table["rows"][0][1] if table["rows"] else 0,count)
             if mode=="sync":
                 self.assertEqual(table["rows"][0],["game_move",7,25,175,3.5])
-                self.assertIn(["game_move","7","25.0","175","3.5"],list(csv.reader(io.StringIO(csv_data.decode("utf-8-sig")))))
+                self.assertIn(["game_move","7","2","3.5","25.0","175"],list(csv.reader(io.StringIO(csv_data.decode("utf-8-sig")))))
                 self.assertNotIn("tea_notes",str(table))
                 self.assertIsNone(next(r[-1] for r in table["rows"] if r[0]=="game_review"))
             if mode=="all":

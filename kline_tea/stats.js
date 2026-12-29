@@ -52,7 +52,8 @@
     displayedToken = '';
     grants = null;
     view = 'play';
-    el('tabs').hidden = el('toolbar').hidden = el('report').hidden = true;
+    closeDefinition();
+    el('export').hidden = el('tabs').hidden = el('toolbar').hidden = el('report').hidden = true;
     el('private').hidden = true;
     el('tables').replaceChildren();
     clearFeedback();
@@ -201,53 +202,6 @@
     }
   }
 
-  function tableWithHead(columns, className) {
-    const table = document.createElement('table');
-    table.className = className;
-    const header = table.createTHead().insertRow();
-    for (const key of columns) {
-      const th = cell('th',key);
-      th.scope = 'col';
-      header.append(th);
-    }
-    table.createTBody();
-    return table;
-  }
-
-  function figure(row, value) {
-    const td = row.insertCell();
-    const pair = typeof value === 'string' && value.match(/^(\d+) \/ (\d+\.\d+%)$/);
-    if (pair) td.append(pair[1],cell('span',pair[2],'return-rate'));
-    else td.textContent = value ?? '—';
-  }
-
-  function dailyMobile({columns,rows}) {
-    const table = tableWithHead(['日期','身份','活跃','首玩','次日','7日'],'compact');
-    const singleYear = rows.every(r => r[0].slice(0,4) === rows[0][0].slice(0,4));
-    for (const values of rows) {
-      for (const pos of [1,5]) {
-        const row = table.tBodies[0].insertRow();
-        if (pos === 1) {
-          const date = cell('th',singleYear ? values[0].slice(5) : values[0].replace('-', '\n'));
-          date.rowSpan = 2;
-          date.title = values[0];
-          row.append(date);
-        }
-        row.append(cell('th',columns[pos]));
-        for (const value of values.slice(pos,pos+4)) figure(row,value);
-      }
-    }
-    return table;
-  }
-
-  function metric(list, label, value, detail) {
-    const group = document.createElement('div');
-    const number = cell('dd',value ?? '—');
-    if (detail) number.append(cell('span',detail,'note'));
-    group.append(cell('dt',label),number);
-    list.append(group);
-  }
-
   const tools = {
     player_profiles:'查档案', game_start:'开局', game_state:'查盘面', game_move:'落子',
     game_wait:'等待', game_chat:'对局聊天', game_mark:'标记', game_review:'复盘',
@@ -257,112 +211,134 @@
     tea_credits:'来源鸣谢'
   };
 
-  function commandName(tag, cmd) {
-    const name = Object.hasOwn(tools,cmd) ? tools[cmd] : '';
-    const node = cell(tag,name || cmd);
-    if (name) node.append(cell('span',cmd,'note'));
-    return node;
+  const definitions = {
+    新增人数:'历史上首次游玩发生在所选日期内的账号数。',
+    次日回访率:'期内活跃后，恰好在次日再次活跃的账号占比。',
+    第7日回访率:'期内活跃后，恰好在第 7 天再次活跃的账号占比。',
+    对局完成率:'所选日期内开局并在期内完成的对局数，除以同期开局数。',
+    使用率:'期内使用过该功能的去重账号数，除以同期活跃账号数。',
+    已走天数:'期内满 7 天未推进且至今未续玩的对局，双人按共同进度计算。',
+    每局调用次数:'只计能确认对局的调用。各工具统一除以筛选范围内的去重局数。'
+  };
+  const observation = '观察日可超出结束日期，须已完整结束。每个账号只计一次，任一次命中即算回访。';
+  let opened;
+  function closeDefinition() {
+    if (!opened) return;
+    opened.button.setAttribute('aria-expanded','false');
+    opened.button.removeAttribute('aria-describedby');
+    opened.tip.remove();
+    opened = null;
   }
 
-  function communicationMobile({rows,columns}) {
-    const list = cell('div','','commands');
-    for (const row of rows) {
-      const block = document.createElement('article');
-      const fields = cell('dl','','command');
-      for (const i of [1,4,2,3]) metric(fields,columns[i],row[i]);
-      block.append(commandName('h3',row[0]),fields);
-      list.append(block);
+  function headerLabel(label) {
+    const split = {活跃人数:2,新增人数:2,次日回访率:2,第7日回访率:3}[label];
+    const text = cell('span',label,'term');
+    if (split) text.replaceChildren(cell('span',label.slice(0,split)),cell('span',label.slice(split)));
+    if (!Object.hasOwn(definitions,label)) return text;
+    const button = cell('button','','definition');
+    button.type = 'button';
+    button.append(text);
+    button.setAttribute('aria-label',label + '说明');
+    button.setAttribute('aria-expanded','false');
+    button.onclick = () => {
+      const wasOpen = opened?.button === button;
+      closeDefinition();
+      if (wasOpen) return;
+      const note = definitions[label] + (label.endsWith('回访率') ? observation : '');
+      const tip = cell('div',note,'tip');
+      tip.id = 'metric-help';
+      tip.setAttribute('role','tooltip');
+      button.setAttribute('aria-describedby',tip.id);
+      const panel = button.closest('.panel');
+      panel.append(tip);
+      const box = button.getBoundingClientRect(), parent = panel.getBoundingClientRect();
+      const left = box.left - parent.left + (box.width - tip.offsetWidth) / 2;
+      tip.style.left = Math.max(8,Math.min(left,panel.clientWidth - tip.offsetWidth - 8)) + 'px';
+      const above = box.bottom + tip.offsetHeight + 8 > innerHeight && box.top > tip.offsetHeight + 8;
+      tip.style.top = ((above ? box.top - tip.offsetHeight - 4 : box.bottom + 4) - parent.top) + 'px';
+      button.setAttribute('aria-expanded','true');
+      opened = {button,tip};
+    };
+    return button;
+  }
+  document.addEventListener('click',event => {
+    if (opened && !opened.button.contains(event.target) && !opened.tip.contains(event.target)) closeDefinition();
+  });
+  document.addEventListener('keydown',event => {
+    if (opened && (event.key === 'Escape' || event.key === 'Tab')) closeDefinition();
+  });
+  window.addEventListener('resize',closeDefinition);
+
+  function panel(title, columns, rows, style, totalIndex = -1) {
+    const section = cell('section','','panel ' + style);
+    section.append(cell('h2',title));
+    if (!rows.length) {
+      section.append(cell('p','暂无符合条件的对局。','note'));
+      return section;
     }
-    return list;
-  }
-
-  function makeTable({columns,rows}, style = '') {
-    const table = tableWithHead(columns,style);
-    for (const values of rows) {
-      const row = table.tBodies[0].insertRow();
-      const th = style === 'wide-calls' ? commandName('th',values[0]) : cell('th',values[0]);
-      th.scope = 'row';
-      row.append(th);
-      for (const v of values.slice(1)) figure(row,v);
+    const table = cell('table','');
+    table.setAttribute('aria-label',title);
+    const head = table.createTHead().insertRow();
+    for (const label of columns) {
+      const th = cell('th','');
+      th.scope = 'col';
+      th.append(headerLabel(label));
+      head.append(th);
     }
-    return table;
-  }
-
-  function dailyDetails(data) {
-    const details = cell('details','','breakdown daily-details');
-    details.append(cell('summary',data.title));
-    details.addEventListener('toggle',() => {
-      if (!details.open || details.querySelector('.scroll')) return;
-      const box = cell('div','','scroll');
-      box.tabIndex = 0;
-      box.setAttribute('role','region');
-      box.setAttribute('aria-label',data.title);
-      box.append(makeTable(data,'daily'),dailyMobile(data));
-      details.append(box);
+    const body = table.createTBody();
+    rows.forEach((values,index) => {
+      const row = body.insertRow();
+      if (index === totalIndex) row.className = 'total';
+      values.forEach((value,i) => {
+        const key = i === 0 && style !== 'rounds';
+        const item = cell(key ? 'th' : 'td',value ?? '—');
+        if (key) item.scope = 'row';
+        if (style === 'calls') {
+          if (key && Object.hasOwn(tools,value)) {
+            item.replaceChildren(tools[value],cell('span',value,'note'));
+          } else if (!key) {
+            const label = cell('span','','mobile-label');
+            label.append(index === 0 ? headerLabel(columns[i]) : columns[i]);
+            item.prepend(label);
+          }
+        }
+        row.append(item);
+      });
     });
-    return details;
+    section.append(table);
+    return section;
   }
 
-  function emptyPanel(message) {
-    const panel = cell('section','','panel');
-    panel.append(cell('h2','时段汇总'),cell('p',message,'note'));
-    return [panel];
+  function playPanels({summary:s,tables}) {
+    const [,modes,lengths,stalled,features] = tables;
+    const people = [['人类',s.human],['小机',s.ai],['合计',s]].map(([name,counts]) =>
+      [name,counts.active,counts.first,counts.next_day.rate,counts.day7.rate]);
+    const sections = [
+      panel('玩家统计',['身份','活跃人数','新增人数','次日回访率','第7日回访率'],people,'players',2),
+      panel('对局统计',['开局数','完局数','对局完成率'],[[s.started,s.done,s.completion]],'rounds')
+    ];
+    for (const data of [modes,lengths]) {
+      const rows = data.rows.filter(row => row[1]);
+      if (rows.length) sections.push(panel(data.title,data.columns,rows,'distribution'));
+    }
+    sections.push(panel(stalled.title,stalled.columns,stalled.rows,'stalled'),
+                  panel(features.title,features.columns,features.rows,'features'));
+    return sections;
   }
 
-  function playPanels({summary:s,tables,missing}) {
-    const [daily,modes,lengths,stalled,features] = tables;
-    if (!s.active && !s.started && !stalled.rows.length) return emptyPanel('所选时段暂无游玩记录。');
-    const panel = cell('section','','panel');
-    const people = cell('dl','','metrics people');
-    for (const [key,label] of [['active','活跃'],['first','首玩']]) {
-      metric(people,label,s[key],'人类 ' + s.human[key] + ' · 小机 ' + s.ai[key]);
-    }
-    const rounds = cell('dl','','metrics');
-    metric(rounds,'开局',s.started);
-    metric(rounds,'完局',s.done);
-    metric(rounds,'完成率',s.completion);
-    const visits = cell('dl','','metrics visits');
-    for (const [label,item] of [['次日回访',s.next_day],['7 日回访',s.day7]]) {
-      metric(visits,label,item.rate,item.rate ? item.returned + ' / ' + item.eligible + ' 人' : '');
-    }
-    const overview = cell('div','','overview');
-    overview.append(people,rounds,visits);
-    panel.append(cell('h2','时段汇总'),overview,cell('p',s.note,'note'),cell('p',missing,'note'));
-    if (s.active) panel.append(dailyDetails(daily));
-    const panels = [panel];
-    for (const data of [modes,lengths,stalled,features]) {
-      const rows = data === stalled ? data.rows : data.rows.filter(row => row[1]);
-      if (!rows.length) continue;
-      const section = cell('section','','panel');
-      const head = cell('div','','panel-head');
-      head.append(cell('h2',data.title));
-      if (data === stalled || data === features) head.append(cell('span',data.note,'note'));
-      section.append(head,makeTable({...data,rows}));
-      panels.push(section);
-    }
-    return panels;
-  }
-
-  function callPanels({communication:c,tables,missing}) {
+  function callPanels({communication:c,tables}) {
     const data = tables[5];
-    const panel = cell('section','','panel');
-    const counts = cell('dl','','metrics');
-    metric(counts,'总调用次数',c.calls);
-    metric(counts,'涉及局数',c.rounds);
-    metric(counts,'每局调用次数',c.per_round);
-    panel.append(cell('h2',data.title),counts);
-    if (c.calls) {
-      const box = cell('div','','calls');
-      box.append(makeTable(data,'wide-calls'),communicationMobile(data));
-      panel.append(cell('p',data.note + missing,'note'),box);
-    } else {
-      panel.append(cell('p','所选日期和玩法暂无调用。','note'));
-    }
-    return [panel];
+    const rows = data.rows.map(([cmd,count,average,size,perRound]) =>
+      [cmd,count,data.rounds_by_tool[cmd],perRound,average,size]);
+    rows.unshift(['合计',c.calls,c.rounds,c.per_round,c.bytes_per_call,c.bytes]);
+    return [panel(data.title,['工具','调用次数','涉及局数','每局调用次数','每次返回字节','累计返回字节'],rows,'calls',0)];
   }
 
   function render(data) {
-    el('tables').replaceChildren(...(view === 'calls' ? callPanels(data) : playPanels(data)));
+    closeDefinition();
+    const panels = view === 'calls' ? callPanels(data) : playPanels(data);
+    const note = (view === 'calls' ? '返回文本按 UTF-8 计。' : '') + data.missing;
+    el('tables').replaceChildren(...panels,cell('p',note,'note'));
   }
 
   function filters() {
@@ -379,7 +355,7 @@
       button.setAttribute('aria-pressed',String(button.dataset.view === view));
     }
     el('report').hidden = false;
-    el('toolbar').hidden = el('tables').hidden = book;
+    el('export').hidden = el('toolbar').hidden = el('tables').hidden = book;
     el('mode-label').hidden = view !== 'calls';
     el('private').hidden = !book;
     el('feedback-heading').hidden = grants.stats;
@@ -409,6 +385,7 @@
       if (!access.feedback || grants?.handle !== access.handle) clearFeedback();
       if (!access.stats) {
         view = 'feedback';
+        closeDefinition();
         el('tables').replaceChildren();
       } else if (view === 'feedback' && !access.feedback) view = 'play';
       grants = access;
@@ -434,8 +411,7 @@
         link.download = 'K线茶话会-' + query.start_date + '-' + query.end_date + '-' + query.mode + '.csv';
         link.click();
         setTimeout(() => URL.revokeObjectURL(url),1000);
-      } else if (!(refresh && (el('tables').contains(document.activeElement) ||
-                               el('tables').querySelector('details[open]')))) {
+      } else if (!refresh || !(opened || el('tables').contains(document.activeElement))) {
         const data = await (await post('stats',query,who,request.signal)).json();
         if (!active()) return;
         render(data);
@@ -445,7 +421,10 @@
     } catch (err) {
       if (!active()) return;
       if ([401,403,404].includes(err.status)) return denied(err.status);
-      if (!download) el('tables').replaceChildren();
+      if (!download) {
+        closeDefinition();
+        el('tables').replaceChildren();
+      }
       status(download ? '导出失败，请重试。' : '暂时无法读取，请重试。',true);
       el('export').disabled = !download;
     } finally {
@@ -455,6 +434,7 @@
   }
 
   function update() {
+    closeDefinition();
     el('tables').replaceChildren();
     el('private').hidden = true;
     status('正在读取…');
@@ -463,7 +443,9 @@
   for (const button of tabs) button.onclick = () => {
     if (view === button.dataset.view) return;
     view = button.dataset.view;
-    el('toolbar').hidden = true;
+    el('export').hidden = view === 'feedback';
+    el('mode-label').hidden = view !== 'calls';
+    el('toolbar').hidden = view === 'feedback';
     update();
   };
   // Date inputs use UTC midnight for valueAsNumber, independent of the browser's zone.
@@ -472,6 +454,7 @@
   function dateChanged(event) {
     const valid = filters();
     if (valid && event.type === 'change') return update();
+    closeDefinition();
     // Clear stale results while typing, including when a date is incomplete.
     controller?.abort();
     controller = null;
@@ -496,7 +479,8 @@
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
       controller?.abort();
-      el('report').hidden = el('toolbar').hidden = el('tabs').hidden = true;
+      closeDefinition();
+      el('export').hidden = el('report').hidden = el('toolbar').hidden = el('tabs').hidden = true;
     } else load();
   });
   setInterval(() => {

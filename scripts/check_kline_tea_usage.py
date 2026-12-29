@@ -28,15 +28,16 @@ def check(file):
         assert data[0][1:3] == [start, end]
         counts = Counter()
         for table in tables:
-            for cmd, count, *values in table["rows"]:
+            for cmd, count, average, size, per_round in table["rows"]:
+                values = [table["rounds_by_tool"][cmd], per_round, average, size]
                 counts[cmd] += count
                 assert [cmd, str(count), *[stats.SMALL if x is None else str(x) for x in values]] in data
         assert len(tables) == 1 and not any(cmd.startswith("web.") for cmd in counts)
         total = web["communication"]
         assert total["calls"] == sum(counts.values()) == summaries[0]["calls"]
-        assert set(total) == {"calls", "rounds", "addressed", "per_round"}
-        assert [str(total[k]) if total[k] is not None else stats.SMALL
-                for k in ("calls", "addressed", "rounds", "per_round")] in data
+        assert set(total) == {"calls", "rounds", "addressed", "per_round", "bytes_per_call", "bytes"}
+        assert ["合计", *[str(total[k]) if total[k] is not None else stats.SMALL
+                         for k in ("calls", "rounds", "per_round", "bytes_per_call", "bytes")]] in data
         assert stats.SMALL == "—"
         for secret in ("测试正文不能出现在统计中", "explicit fixture feedback", "test-family", "test-profile"):
             assert secret not in str(web) and secret not in str(data)

@@ -52,6 +52,26 @@ def seed_stats(fixture):
             db.execute("INSERT INTO usage VALUES(?,?,?,?,?,?,?,?,?,?)",
                        (base-3*86400,'ai1','ai',cmd,'',3,72,0,'unlinked',''))
 
+        # A single selected day with later returns, including day seven.
+        cohort = base - 20*86400
+        for n in range(10):
+            role, cmd = ("human","web.move") if n < 4 else ("ai","game_move")
+            actor = f'cohort{n}'
+            for day in (0,1,7):
+                if (day == 1 and n >= 5) or (day == 7 and n >= 2):
+                    continue
+                db.execute("INSERT INTO usage VALUES(?,?,?,?,?,?,?,?,?,?)",
+                           (cohort+day*86400,actor,role,cmd,"",3,90,1,"sync",f'r{n}'))
+            if n < 3:
+                for offset in (60,120):
+                    db.execute("INSERT INTO usage VALUES(?,?,?,?,?,?,?,?,?,?)",
+                               (cohort+offset,actor,role,"web.notes","notes",2,60,1,"unlinked",""))
+            db.execute("INSERT INTO rounds VALUES(?,?,?,?,?,?,?,?)",
+                       (f'r{n}',actor,list(stats.MODES)[n%4],(15,20,30,40)[n%4],cohort,cohort,10,int(n<7)))
+        for n in range(2):
+            db.execute("INSERT INTO rounds VALUES(?,?,?,?,?,?,?,?)",
+                       (f'stale{n}',str(n),"sync",30,cohort-8*86400,cohort-7*86400,12,0))
+
 
 def check(fixture, browser, origin):
     errors = []
@@ -116,8 +136,8 @@ def check(fixture, browser, origin):
 
     def snap(page, name, width):
         shoot(page, name+str(width))
-        assert page.evaluate("""() => [...document.querySelectorAll('.scroll,.commands,.panel,.return-rate, .command dd')]
-            .filter(e=>e.offsetWidth).every(e=>e.scrollWidth<=e.clientWidth+1)"""), name
+        assert page.evaluate("""() => [...document.querySelectorAll('.heading,.panel,table,td,th,.definition')]
+            .filter(e=>e.offsetWidth && getComputedStyle(e).visibility!=='hidden').every(e=>e.scrollWidth<=e.clientWidth+1)"""), name
         if width < 500:
             assert page.evaluate("""() => [...document.querySelectorAll('button,select,input,a,summary')]
                 .filter(e=>e.offsetWidth).every(e=>e.offsetHeight>=44)"""), name
@@ -184,28 +204,43 @@ def check(fixture, browser, origin):
         assert page.locator('#start').input_value() == (today - timedelta(days=6)).isoformat()
         assert page.locator('#end').input_value() == today.isoformat()
         snap(page,'summary',width)
-        select_day(page,'2025-12-30','2025-12-31')
-        assert not page.locator('.scroll').count()
-        page.locator('.daily-details summary').click()
-        page.locator('.return-rate:visible').first.wait_for()
-        assert page.locator('.return-rate:visible').first.inner_text()=='100.0%'
-        snap(page,'daily',width)
+        assert not page.locator('#tables details').count()
+        assert page.locator('.heading #export').is_visible()
+        assert page.evaluate("""() => {
+            const [title, button, back] = [...document.querySelectorAll('.heading h1, #export, .heading a')]
+                .map(e=>e.getBoundingClientRect());
+            return title.right < button.left && button.right < back.left &&
+                   button.top === back.top && title.bottom <= button.bottom;
+        }""")
+        export_box = page.locator('#export').bounding_box()
+        select_day(page,'2025-12-10','2025-12-10')
+        assert page.locator('.players .total td').all_text_contents() == ['10','10','50.0%','20.0%']
+        assert page.locator('.features tr').filter(has_text='个人笔记').locator('td').all_text_contents() == ['3','30.0%']
+        assert page.locator('.rounds td').all_text_contents() == ['10','7','70.0%']
+        snap(page,'players',width)
+        page.get_by_role('button',name='第7日回访率说明').click()
+        assert '超出结束日期' in page.locator('.tip').inner_text()
+        page.keyboard.press('Escape')
+        assert not page.locator('.tip').count()
         page.locator('#end').fill('2026-01-06')
         ready(page)
-        page.locator('.daily-details summary').click()
-        page.locator('.scroll').evaluate('node=>node.scrollTop=node.scrollHeight')
+        page.locator('#start').fill('2025-12-30')
+        ready(page)
+        assert page.locator('.players .total td').all_text_contents() == ['44','44','100.0%','100.0%']
         snap(page,'crossyear',width)
         tab(page,'calls')
         ready(page)
+        assert page.locator('#export').bounding_box() == export_box
         assert page.locator('#mode option').all_text_contents() == ['全部玩法','自己玩','小机玩','一起翻','结算见']
         assert page.locator('#start').input_value() == '2025-12-30'
         assert page.locator('#end').input_value() == '2026-01-06'
-        totals = page.locator('.metrics dd')
-        assert totals.all_text_contents() == [str(44*3*12560+4),'44','37680.07']
+        def totals():
+            return page.locator('.calls .total td').evaluate_all("cells=>cells.map(c=>c.lastChild.textContent)")
+        assert totals()[:3] == [str(44*3*12560+4),'44','37680.07']
         assert 'player_profiles' in page.locator('.calls').inner_text()
         assert not page.locator('#tables details').count()
         select_day(page,'2025-12-27','2025-12-27')
-        assert totals.all_text_contents() == ['6','0','—']
+        assert totals() == ['6','0','—','—','—']
         calls = page.locator('.calls').inner_text()
         assert 'player_profiles' in calls and 'tea_board.feedback' in calls
         assert all(x not in calls for x in ('web.', '网页请求', '未关联', '公共及其他操作'))
@@ -214,7 +249,7 @@ def check(fixture, browser, origin):
         ready(page)
         page.locator('#start').fill('2025-12-28')
         ready(page)
-        assert totals.all_text_contents() == ['0','0','—'] and not page.locator('.calls').count()
+        assert totals() == ['0','0','—','—','—'] and not page.locator('.calls tbody tr:not(.total)').count()
         page.locator('#end').fill('2026-01-06')
         ready(page)
         page.locator('#start').fill('2025-12-30')
@@ -222,14 +257,14 @@ def check(fixture, browser, origin):
         page.locator('#mode').select_option('sync')
         ready(page)
         assert 'player_profiles' not in page.locator('#tables').inner_text()
-        assert page.locator('.metrics div').filter(has_text='涉及局数').locator('dd').inner_text()=='44'
+        assert totals()[1]=='44'
         assert '—' in page.locator('.calls').inner_text()
         assert page.locator('#tables').inner_text().count('样本不足') == 1
         assert '162962961480' in page.locator('.calls').inner_text()
         snap(page,'calls',width)
         page.locator('#mode').select_option('independent')
         ready(page)
-        assert not page.locator('.calls').count()
+        assert not page.locator('.calls tbody tr:not(.total)').count()
         snap(page,'empty',width)
         page.locator('#end').fill('2020-01-01')
         page.get_by_text('请检查日期',exact=False).wait_for()
@@ -243,12 +278,14 @@ def check(fixture, browser, origin):
             page.locator('#export').click()
         assert download.value.failure() is None
         csv = download.value.path().read_text()
+        assert '每日游玩' not in csv and '玩家统计' in csv and '对局统计' in csv
         assert '一起翻' in csv and '2025-12-30' in csv and '测试意见' not in csv
         assert 'player_profiles' not in csv and 'web.' not in csv and 'game_review' in csv and 'game_move' in csv
-        assert f'{44*12560+3},{44*12560+3},44,12560.07' in csv
+        assert f'合计,{44*12560+3},44,12560.07,' in csv
 
         tab(page,'feedback')
         assert not page.locator('#toolbar').is_visible()
+        assert not page.locator('#export').is_visible()
         line = page.locator('#feedback-list summary').first
         line.wait_for()
         snap(page,'book',width)
@@ -327,6 +364,7 @@ def check(fixture, browser, origin):
         page.locator('#feedback-list summary').first.click()
         assert not page.locator('#tabs').is_visible()
         assert not page.locator('#toolbar').is_visible()
+        assert not page.locator('#export').is_visible()
         page.locator('textarea').first.fill('不可跨账号显示的草稿')
         page.evaluate("""newToken => {
           localStorage.setItem('cedartoy_token',newToken);
