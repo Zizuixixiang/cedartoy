@@ -5,6 +5,7 @@ import { createHash, randomBytes } from 'node:crypto';
 
 const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const features = {game_review:'review', tea_training:'training', tea_notes:'notes', tea_gallery:'gallery'};
+const modes = new Set(['human_solo','agent_solo','sync','independent']);
 
 export function snapshot(db) {
   const rooms = new Map();
@@ -23,7 +24,19 @@ export function snapshot(db) {
 
 // Only an engine-confirmed address, a validated seat, or an actual transition
 // can associate a call. A general tool never inherits a household's last mode.
-function scopedMode({cmd,args,url}) {
+function socialCall({cmd,args}) {
+  return (cmd === 'web.tea-social' || cmd === 'tea_social') &&
+    !['board','settings','inbox','people'].includes(args?.action);
+}
+
+function scopedMode(info, response) {
+  const {cmd,args,url} = info;
+  // Only use the engine's own scope. Generic social actions may silently
+  // ignore extra request fields, even a real round in the same household.
+  if (socialCall(info) || ['game_review','web.review','web.replays','web.review-thread'].includes(cmd)) {
+    if (modes.has(response?.share_mode)) return response.share_mode;
+    if (modes.has(response?.mode)) return response.mode;
+  }
   if (cmd === 'game_review') return args.mode;
   if (cmd === 'tea_training') return args.kind==='duel' ? args.mode : args.kind ?? 'agent_solo';
   if (['web.gallery','web.review','web.training'].includes(cmd)) {
@@ -32,7 +45,8 @@ function scopedMode({cmd,args,url}) {
       const kind=url.searchParams.get('kind');
       if (kind==='solo') return 'human_solo';
       if (kind==='watch') return 'agent_solo';
-      if (kind==='duel') return url.searchParams.get('mode');
+      if (kind==='duel' && ['sync','independent'].includes(url.searchParams.get('mode')))
+        return url.searchParams.get('mode');
     }
   }
 }
@@ -43,17 +57,32 @@ function attributed(game, who, info, response, changed, rooms) {
   const board = /^game_(start|state|move|wait|chat|mark|review)$/.test(cmd);
   const web = ['/api/solo','/api/player/v3','/api/solo/watch','/api/round-chat',
     '/api/replays','/api/review-thread'].includes(url.pathname);
-  if (!board && !web) return;
-  const seat = ticket?.user === who.family && ticket.args.profile_id === who.profile ? ticket.args : null;
-  const raw = response?.round ?? seat?.round ?? (cmd === 'game_review' || web ? args?.round : null)
-    ?? url.searchParams.get('round');
+  const social = socialCall(info);
+  if (!board && !web && !social) return;
+  const seat = board && cmd !== 'game_review' && ticket?.user === who.family &&
+    ticket.args.profile_id === who.profile ? ticket.args : null;
+  // A replay list with a client-supplied review intent is still a list.
+  // Only the review detail tool and round-specific threads take an address
+  // from the request in the absence of a returned round or validated seat.
+  const thread = ['/api/round-chat','/api/review-thread'].includes(url.pathname);
+  const address = thread ? args?.round ?? url.searchParams.get('round') :
+    cmd === 'game_review' ? args?.round : null;
+  const raw = response?.round ?? seat?.round ?? address;
+  const match = resolveRound(game,rooms,raw,cmd === 'game_review' || web || social);
+  if (!match) return;
+  const scope = scopedMode(info,response);
+  if (modes.has(scope) && scope !== match[1]) return [null,'unlinked'];
+  return match;
+}
+
+function resolveRound(game, rooms, raw, includeHistory) {
   if (typeof raw !== 'string' || !/^(?:[a-f0-9]{8}|[a-f0-9-]{36})$/i.test(raw)) return;
   const id = raw.toLowerCase();
-  if (rooms.has(id)) return [id,rooms.get(id).mode];
+  if (id.length === 36 && rooms.has(id)) return [id,rooms.get(id).mode];
   const possible = new Map();
   for (const [key,g] of rooms) if (key.startsWith(id)) possible.set(key,g.mode);
   // A short replay code must resolve unambiguously, including archived games.
-  if (cmd === 'game_review' || web || !possible.size) {
+  if (includeHistory || !possible.size) {
     const history = game.prepare(`SELECT id,CASE WHEN kind='solo' THEN 'human_solo'
       ELSE json_extract(state,'$.mode') END AS mode FROM replays WHERE id GLOB ?
       UNION ALL SELECT id,'agent_solo' FROM solo_session_history WHERE id GLOB ?`)
@@ -148,8 +177,8 @@ export function metrics(filename) {
     }
     const moved = changed.some(([,g,old]) => !old || old.progress < g.progress || old.pending < g.pending);
     if (['game_start','game_move','web.new','web.restart','web.move'].includes(cmd) && !changed.length) return;
-    const [round,scope]=attributed(game,who,info,response,changed,after) ?? [null,scopedMode(info)];
-    const mode=['human_solo','agent_solo','sync','independent'].includes(scope) ? scope : 'unlinked';
+    const [round,scope]=attributed(game,who,info,response,changed,after) ?? [null,scopedMode(info,response)];
+    const mode=modes.has(scope) ? scope : 'unlinked';
     const roundKey=round && mode!=='unlinked' ? hash([who.family,round]) : '';
     const key = hash([who.family,who.actor,mode,roundKey,req]);
     if (!moved && (recent.get(key) ?? 0) > now) return;
