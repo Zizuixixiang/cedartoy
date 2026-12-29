@@ -1,6 +1,7 @@
 // Private local worker host. No TCP listener, upstream credentials or diagnostics.
 import { createServer } from 'node:http';
-import { readFileSync, mkdirSync, chmodSync, statSync, existsSync } from 'node:fs';
+import { readFileSync, mkdirSync, chmodSync, statSync, lstatSync, existsSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
 import { networkInterfaces } from 'node:os';
 import { join, isAbsolute } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -123,6 +124,23 @@ function operation(who,req) {
   return {cmd,args,feature,feedback,url,body:args};
 }
 
+// One preview household shares one save. Opening the game adapter would create
+// and migrate a database even for a homepage visit. Probe only actual rounds.
+function previewSaveCount(family) {
+  const file=join(saves,family+'.sqlite');
+  const info=lstatSync(file,{throwIfNoEntry:false});
+  if (!info) return 0;
+  if (!info.isFile()) return null;
+  const db=new DatabaseSync(file,{readOnly:true});
+  try {
+    const exists=db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?");
+    for (const table of ['profile_games','solo_sessions','replays','solo_session_history']) {
+      if (exists.get(table) && db.prepare('SELECT 1 FROM '+table+' LIMIT 1').get()) return 1;
+    }
+    return 0;
+  } finally { db.close(); }
+}
+
 async function play(who,req) {
   const ai = who.role === 'ai';
   if (!ai && req.path === '/' && !req.body) return {page};
@@ -175,6 +193,8 @@ async function play(who,req) {
 // Serialize mutations for each household. A wait must never hold up its partner.
 async function dispatch({commit,identity:who,request:req}) {
   if (commit !== meta.commit || !/^[0-9a-f]{64}$/.test(who.family) || !object(req)) denied();
+  if (privatePreview && who.role === 'human' && req.save_count === true)
+    return {save_count:previewSaveCount(who.family)};
   if (req.tool === 'game_wait' && who.role === 'ai') return play(who,req);
   const prev=queues.get(who.family) || Promise.resolve();
   const current=prev.catch(()=>{}).then(()=>play(who,req));

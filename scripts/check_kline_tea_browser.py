@@ -356,6 +356,13 @@ def check_private(fixture, browser, origin):
             assert page.locator("#drawerWatchButton").bounding_box()["height"] >= 44
         else:
             entry.focus()
+        if width == 360:
+            assert page.locator("#drawerMetric").inner_text() == "0"
+            fixture.rpc("game_start", {"mode":"agent_solo", "trading_days":15})
+            page.evaluate("refreshPrivateCard()")
+        for prefix in ("drawer", "detail"):
+            assert page.locator(f"#{prefix}MetricLabel").text_content() == "存档数"
+            assert page.locator(f"#{prefix}Metric").text_content() == "1"
         page.locator("[data-game-stats]:visible").first.click()
         page.locator("#export:enabled").wait_for()
         page.locator("[data-view=calls]").click()

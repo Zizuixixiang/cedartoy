@@ -49,12 +49,12 @@ def runtime():
     return Path(os.environ["KLINE_TEA_RUNTIME"]), os.environ["KLINE_TEA_MODE"]
 
 
-def card():
+def card(metric="--"):
     icon = base64.b64encode((ROOT / "icon.svg").read_bytes()).decode()
     return dict(id=GAME, category="mini", watch=True, name="K线茶话会",
                 iconData="data:image/svg+xml;base64," + icon,
                 mission="MISSION: BLIND K", location="LOCATION: TEA ROOM",
-                glyph="茶", badge="K LINE", level="LV.01", metricLabel="玩法", metric="4 种",
+                glyph="茶", badge="K LINE", level="LV.01", metricLabel="存档数", metric=metric,
                 short="内部试玩·模拟行情", desc="隐去股票和 ETF 的名字，逐日揭开走势。自己试一局，围观小机，或坐在同一张茶桌旁各自做决定。",
                 logs=["内部试玩·模拟行情，不涉及真实资金。", "可独玩、围观小机或双人对局。", "作者：西宁、徵远 · 小红书号 3814222800"],
                 stats=[], footerIcons=["茶", "K", "◇"], tags=["模拟", "双人", "MCP"], ranks=[],
@@ -102,7 +102,7 @@ def identity(server, account):
                 members=profiles, human="玩家" if solo else name[:20])
 
 
-def call(server, account, request):
+def call(server, account, request, *, timeout=38):
     require_enabled()
     who = identity(server, account)
     # Only game parameters cross the UDS. Reject accidental embedded login fields too.
@@ -122,14 +122,18 @@ def call(server, account, request):
             stack.extend(item.values())
         elif isinstance(item, list):
             stack.extend(item)
-    result = exchange("/play", identity=who, request=request)
+    result = exchange("/play", identity=who, request=request, timeout=timeout)
     # Long waits may outlive a binding. Never deliver an old household's reply.
-    if who != identity(server, account):
+    if preview.selected() and who["role"] == "human":
+        current, names = preview.web_snapshot(server, account["id"], request)
+    else:
+        current, names = identity(server, account), {}
+    if who != current:
         raise _McpError(-32001, "账号或绑定已变化，请重新进入")
-    return result
+    return preview.display_profiles(result, names) if names else result
 
 
-def exchange(path, **payload):
+def exchange(path, *, timeout=38, **payload):
     require_enabled()
     if preview.selected() and path != "/play":
         # Only the gateway can authorize moderation, never a nested play request.
@@ -141,7 +145,7 @@ def exchange(path, **payload):
     payload["commit"] = REVIEW if mode == "review" else APPROVED
     try:
         with httpx.Client(transport=httpx.HTTPTransport(uds=str(root / "game.sock")),
-                          trust_env=False, timeout=38) as client:
+                          trust_env=False, timeout=timeout) as client:
             res = client.post("http://localhost" + path, json=payload)
             result = res.json()
     except (httpx.HTTPError, ValueError, OSError):
@@ -242,7 +246,16 @@ def serve(handler, server):
             if path in (PAGE, PAGE + "card", stats.PAGE) and data:
                 raise ValueError()
             if path == PAGE + "card":
-                return reply(card())
+                # Keep the entry available if the isolated worker is busy or offline.
+                try:
+                    result = call(server, account, {"save_count": True}, timeout=0.2)
+                except _McpError as exc:
+                    if exc.code not in (-32602, -32603):
+                        raise
+                    result = None
+                preview.authenticate(server, token, ai=False)
+                count = result.get("save_count") if isinstance(result, dict) else None
+                return reply(card(count if type(count) is int and count in (0, 1) else "--"))
             if path == PAGE:
                 return document("shell.html")
             if path.startswith(stats.PAGE) and not server._can_view_game_stats(GAME, account["id"]):

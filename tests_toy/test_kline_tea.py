@@ -534,6 +534,37 @@ class Integration(unittest.TestCase):
             self.stop_worker()
 
     @unittest.skipUnless(os.geteuid() == 0, "requires a root-owned disposable gate")
+    def test_private_save_count(self):
+        self.private_preview()
+        saves = self.runtime / "review" / "saves"
+
+        def check(expected):
+            code, card = self.http(tea.PAGE + "card")
+            self.assertEqual(code, 200)
+            self.assertEqual((card["metricLabel"], card["metric"]), ("存档数", expected))
+
+        check(0)
+        self.assertFalse(list(saves.iterdir()))
+        self.rpc("player_profiles")
+        self.rpc("game_state", {"mode":"agent_solo"})
+        self.web("/api/profiles")
+        self.web("/api/solo")
+        check(0)
+        self.assertTrue(self.rpc("game_start", {"mode":"agent_solo","trading_days":15})["round"])
+        check(1)
+        self.assertTrue(self.web("/api/solo", {"action":"new","turns":15})["round"])
+        check(1)
+        self.assertEqual(self.http(tea.PAGE+"game", 11, {"save_count":True})[0], 400)
+        # A fresh preview namespace must not count another household's database.
+        self.config.write_text(f"11 {os.urandom(32).hex()}\n")
+        check(0)
+        db = saves / (tea.preview.roster(server, 11)["family"] + ".sqlite")
+        db.touch()
+        check(0)
+        db.write_bytes(b"invalid sqlite")
+        check("--")
+
+    @unittest.skipUnless(os.geteuid() == 0, "requires a root-owned disposable gate")
     def test_private_preview(self):
         from tests_toy.test_list_games import ListGamesTests
         self.private_preview()

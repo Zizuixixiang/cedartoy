@@ -7584,15 +7584,19 @@
       $("drawerMetric").textContent = game.metric;
     }
 
+    function renderGameMetric(game) {
+      $("detailMetricLabel").textContent = game.metricLabel;
+      $("detailMetric").textContent = game.metric;
+      renderDrawerMetric(game);
+    }
+
     function renderDetail() {
       const game = currentGame();
       renderDetailTabs(game);
       document.querySelector(".info").classList.toggle("arcade-mode", game.id === "arcade");
       $("detailMission").textContent = game.mission;
       $("detailLocation").textContent = game.location;
-      $("detailMetricLabel").textContent = game.metricLabel;
-      $("detailMetric").textContent = game.metric;
-      renderDrawerMetric(game);
+      renderGameMetric(game);
       $("detailBadge").textContent = game.badge;
       const detailGlyph = $("detailGlyph");
       if (ICON_IDS.includes(game.id)) {
@@ -9067,7 +9071,7 @@
       if (game.id === "arcade") loadArcadeBankStatus();
       $("gameDrawer").classList.add("show");
       syncBottomNav("gameDrawer");
-      if (game.metric === "--") void loadGameStats();
+      if (game !== privateCard && game.metric === "--") void loadGameStats();
     }
 
     // Bottom actions describe the current overlay, not the homepage's selected tab.
@@ -10378,6 +10382,9 @@
           homepageGames.push(game);
           homepageGames.sort(compareHomepageGames);
           renderGames();
+        } else {
+          privateCard.metric = game.metric;
+          if (currentGame() === privateCard) renderGameMetric(privateCard);
         }
       } catch {
         if (!request.signal.aborted && identity === candleIdentity()) clearPrivateCard();
@@ -11338,6 +11345,7 @@
         if (!res.ok) throw new Error("stats unavailable");
         const stats = await res.json();
         games.forEach((game) => {
+          if (game === privateCard) return;
           const stat = stats[game.id];
           if (!stat) return;
           if (stat.metric_label) game.metricLabel = stat.metric_label;
