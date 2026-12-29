@@ -90,7 +90,7 @@ textarea { display:block; width:100%; min-height:116px; font-weight:400; line-he
 #share { margin-top:18px; text-align:center }
 #export { width:100% }
 #consent { display:flex; align-items:center; gap:8px; justify-content:center; min-height:44px; font-size:13px }
-#include { width:20px; height:20px; accent-color:var(--berry) }
+#include { flex:none; width:20px; height:20px; accent-color:var(--berry) }
 dialog { width:min(440px,94vw); max-height:94dvh; padding:14px; box-shadow:none }
 dialog::backdrop { background:#382d48aa }
 dialog img { width:100%; max-height:67dvh; object-fit:contain; display:block; margin:auto }
@@ -128,7 +128,7 @@ dialog .buttons>* { flex:1 }
   <div id="feedback" role="status"></div>
 </section>
 <div id="share" hidden>
-  <label id="consent" hidden><input id="include" type="checkbox">海报带上已揭晓的两封寄语</label>
+  <label id="consent" hidden><input id="include" type="checkbox"><span id="includeLabel"></span></label>
   <button class="secondary" id="export">一键导出海报</button>
 </div>
 </main>
@@ -224,9 +224,20 @@ function dismiss() {
   posterURL=null;
   $('picture').removeAttribute('src');
   $('download').removeAttribute('href');
-  $('include').checked=false;
+}
+let includeLetters=true;
+$('include').onchange=()=>{ includeLetters=$('include').checked; };
+function updateLetterOption(){
+  const available=!!state?.letter.unlocked;
+  $('consent').hidden=!available;
+  $('include').checked=available&&includeLetters;
+  const name=available&&report.partners.length>1&&$('partnerRow').hidden?$('partner').selectedOptions[0].text:'';
+  $('includeLabel').textContent=name?'海报带上与「'+name+'」的两封寄语':'海报带上已揭晓的两封寄语';
 }
 function reset() {
+  includeLetters=true;
+  $('include').checked=false;
+  $('includeLabel').textContent='';
   generation++;
   clearTimeout(poll);
   dismiss();
@@ -328,16 +339,23 @@ async function load(year,retainedDrafts) {
       if(retainedDrafts.has(partner.pair)) drafts.set(partner.pair,retainedDrafts.get(partner.pair));
     }
     partnerOptions(data.partners);
-    pair=data.partners[0]?.pair;
+    if(retainedDrafts&&data.preview){
+      // A revoked selection must not silently opt in to another pair's letters.
+      const placeholder=new Option('请选择搭档','');
+      placeholder.disabled=true;
+      $('partner').prepend(placeholder);
+      $('partner').value='';
+    }
+    pair=$('partner').value;
     pages=['初遇'];
     if(data.games.length||data.months?.length) pages.push('足迹');
     if(highlights(data).length) pages.push('高光');
-    if(pair||data.title) pages.push('默契');
-    if(pair) pages.push('寄语');
+    if(data.partners.length||data.title) pages.push('默契');
+    if(data.partners.length) pages.push('寄语');
     drawYear(data.year);
     steps.hidden=pages.length===1;
     if(!steps.hidden) steps.replaceChildren(...pages.map((name,i)=>
-      button('step-'+i,name==='默契'&&!pair?'称号':name,()=>{ if(i!==page) show(i); })
+      button('step-'+i,name==='默契'&&!data.partners.length?'称号':name,()=>{ if(i!==page) show(i); })
     ));
     $('share').hidden=false;
     show(0);
@@ -352,9 +370,7 @@ function intro(box) {
   const metric=node('div',null,'metric');
   metric.append(report.preview?'已相识':'到年末，已相识',node('strong',p.days_here,'digits'),'天');
   const ranks=node('div',null,'ranks');
-  const row=node('p');
-  row.append('全站第 ',node('strong',p.rank.toLocaleString()),' 位 · '+(p.is_ai?'小机':'人类')+'第 ',node('strong',p.category_rank.toLocaleString()),' 位');
-  ranks.append(row,hint(report.preview?'当前在册注册顺序':'年末在册注册顺序'));
+  ranks.append('全站第 ',node('strong',p.rank.toLocaleString()),' 位 · '+(p.is_ai?'小机':'人类')+'第 ',node('strong',p.category_rank.toLocaleString()),' 位');
   box.append(who,metric,ranks);
   if(report.pending) return;
   const line=node('p');
@@ -601,6 +617,7 @@ function letters(box) {
   validate();
   box.append(field,count,actions);
 }
+function interactivePage(){ return ['默契','寄语'].includes(pages[page]); }
 function renderPage(){
   const name=pages[page], box=$('page');
   const titles={'初遇':'嗨，又见面了！','足迹':report.game_count?'玩过 '+report.game_count+' 款游戏':'这一年的足迹','高光':'这一年的高光','默契':report.title||'我们的年度最爱','寄语':state?.letter.unlocked?'两封信，都到了':'写给彼此'};
@@ -608,8 +625,8 @@ function renderPage(){
   $('heading').classList.toggle('title',name==='默契'&&!!report.title);
   box.replaceChildren();
   ({'初遇':intro,'足迹':tracks,'高光':moments,'默契':chemistry,'寄语':letters})[name](box);
-  if(['默契','寄语'].includes(name)&&pair&&!state) box.append(hint('正在读取…'));
-  $('consent').hidden=!state?.letter.unlocked;
+  if(interactivePage()&&pair&&!state) box.append(hint('正在读取…'));
+  updateLetterOption();
 }
 function show(n){
   if(!report||busy||n<0||n>=pages.length) return;
@@ -623,22 +640,22 @@ function show(n){
     if(i===page) step.setAttribute('aria-current','page');
     else step.removeAttribute('aria-current');
   }
-  const interactive=pair&&['默契','寄语'].includes(pages[page]);
+  const interactive=pair&&interactivePage();
   // Never paint a previous response while a new binding check is in flight.
   state=null;
-  $('include').checked=false;
-  $('partnerRow').hidden=!interactive||report.partners.length<2;
+  $('export').disabled=report.partners.length>0;
+  $('partnerRow').hidden=pair?(!interactive||report.partners.length<2):!report.partners.length;
   $('solo').hidden=!interactive||report.partners.length!==1;
   $('solo').textContent=$('solo').hidden?'':'搭档 · '+report.partners[0].name;
   renderPage();
   window.scrollTo(0,0);
   (focusNav?steps.children[page]:$('heading')).focus({preventScroll:true});
-  if(interactive) refresh();
+  if(pair) refresh();
 }
 function current() { return {pair,year:report.year}; }
 function schedule() {
   clearTimeout(poll);
-  if(!document.hidden&&pair&&['寄语','默契'].includes(pages[page])) poll=setTimeout(refresh,6000);
+  if(!document.hidden&&pair&&interactivePage()) poll=setTimeout(refresh,6000);
 }
 async function refresh(){
   const g=++generation;
@@ -647,14 +664,21 @@ async function refresh(){
     if(g!==generation) return;
     const old=state;
     state=next;
+    $('export').disabled=false;
     if(next.letter.unlocked) drafts.delete(pair);
+    // A single status read for export must not reset the selected month or start polling.
+    if(!interactivePage()){
+      updateLetterOption();
+      if($('retry')) $('feedback').replaceChildren();
+      return;
+    }
     if(!old || (pages[page]==='寄语'?next.letter.unlocked!==old.letter.unlocked ||
         (!drafts.has(pair) && next.letter.revision!==old.letter.revision):
         JSON.stringify(old.choice)!==JSON.stringify(next.choice))) {
       renderPage();
     }
     if($('waiting')) $('waiting').textContent=letterHint(next.letter);
-    $('consent').hidden=!state.letter.unlocked;
+    updateLetterOption();
     if(!old||$('retry')) $('feedback').replaceChildren();
     schedule();
   } catch(e) { if(g===generation) failed(e,refresh); }
@@ -707,7 +731,7 @@ document.addEventListener('visibilitychange',()=>{
   if(!document.hidden) checkDeadline();
   if(!pair) return;
   clearTimeout(poll);
-  if(!document.hidden&&!busy&&!$('picker').open&&pair&&['寄语','默契'].includes(pages[page])) refresh();
+  if(!document.hidden&&!busy&&!$('picker').open&&interactivePage()) refresh();
 });
 window.addEventListener('storage',()=>{ if(!signedIn()) clearAll('账号已切换，请重新进入。'); });
 window.addEventListener('pagehide',()=>clearAll('正在重新确认账号…'));
@@ -754,7 +778,8 @@ function printPoster(data,letters) {
   }
   const rows=games.reduce((h,g)=>h+g.lines.length*23+g.detail.length*22+17,0);
   const top=213+Math.max(2,names.length)*25;
-  const body=top+150+(data.title?60:0)+rows+notes.reduce((h,n)=>h+36+n.lines.length*20,0);
+  const contentTop=top+156;
+  const body=contentTop+(data.title?60:0)+rows+notes.reduce((h,n)=>h+36+n.lines.length*20,0);
   const height=Math.max(566,body+(!games.length&&!mail.length&&!notes.length?40:0)+mail.reduce((h,m)=>h+48+21*m.names.length+23*m.lines.length,0)+104);
   const scale=Math.min(3,Math.max(1080/420,4050/height));
   canvas.width=Math.ceil(420*scale);
@@ -780,8 +805,27 @@ function printPoster(data,letters) {
     text(n,x,top+45,24,accent,800,'center',332/facts.length);
     text(label,x,top+75,13,muted,500,'center');
   });
-  text((data.preview?'预览日':'年末')+'在册注册顺序    全站第 '+p.rank+' 位  /  '+(p.is_ai?'小机':'人类')+'第 '+p.category_rank+' 位',210,top+118,13,muted,600,'center',344);
-  let y=top+150;
+  const ranks=[['全站第',String(p.rank)],[p.is_ai?'小机第':'人类第',String(p.category_rank)]];
+  const gap=32, pad=5, rankY=top+125;
+  font(15,500);
+  const labels=ranks.map(([label])=>c.measureText(label).width);
+  const unit=c.measureText('位').width;
+  const fixed=labels[0]+labels[1]+2*unit+4*pad+gap;
+  font(26,900);
+  const digits=ranks.reduce((w,[,n])=>w+c.measureText(n).width,0);
+  const size=Math.min(26,Math.floor(26*(344-fixed)/digits));
+  font(size,900);
+  const widths=ranks.map(([,n])=>c.measureText(n).width);
+  let x=(420-fixed-widths[0]-widths[1])/2;
+  ranks.forEach(([label,n],i)=>{
+    text(label,x,rankY,15,muted,500);
+    x+=labels[i]+pad;
+    text(n,x,rankY,size,'#694c87',900);
+    x+=widths[i]+pad;
+    text('位',x,rankY,15,muted,500);
+    x+=unit+gap;
+  });
+  let y=contentTop;
   if(data.title){
     rect(38,y,344,43,'#fff0f3');
     text('★  '+data.title+'  ★',210,y+22,18,accent,800,'center',322);y+=60;
@@ -819,11 +863,18 @@ async function exportImage() {
   $('export').disabled=true;
   $('feedback').replaceChildren();
   try {
-    const letters=$('include').checked && state?.letter.unlocked;
-    const verified=letters||report.preview?(await api('status',current())).letter:null;
+    const verify=pair&&(includeLetters||report.preview);
+    const verified=verify?(await api('status',current())).letter:null;
     if(g!==generation) return;
-    if(letters&&!verified.unlocked) throw Object.assign(Error('请重新查看揭晓状态。'),{status:403});
-    const image=await printPoster(report,letters?verified:null);
+    if(verified&&state.letter.unlocked&&!verified.unlocked) throw Object.assign(Error('请重新查看揭晓状态。'),{status:403});
+    // The other letter may have arrived since the last chapter change.
+    if(verified?.unlocked&&!state.letter.unlocked){
+      state.letter=verified;
+      drafts.delete(pair);
+      if(pages[page]==='寄语') renderPage();
+      else updateLetterOption();
+    }
+    const image=await printPoster(report,includeLetters&&verified?.unlocked?verified:null);
     if(g!==generation||!signedIn()) return;
     posterURL=URL.createObjectURL(image);
     $('picture').src=$('download').href=posterURL;
@@ -832,8 +883,10 @@ async function exportImage() {
   } catch(e) {
     if(g===generation) failed(e,exportImage);
   } finally {
-    $('export').disabled=false;
-    if(g===generation) schedule();
+    if(g===generation) {
+      $('export').disabled=false;
+      schedule();
+    }
   }
 }
 $('export').onclick=exportImage;

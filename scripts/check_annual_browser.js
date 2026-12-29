@@ -114,7 +114,15 @@ async function check(){
       const draw=CanvasRenderingContext2D.prototype.fillText;
       window.printed=[];
       CanvasRenderingContext2D.prototype.fillText=function(str,...args){
-        if(this.canvas.width>=1080) window.printed.push(str);
+        if(this.canvas.width>=1080) {
+          window.printed.push(str);
+          if(str==='全站第') window.rankRuns=[];
+          if(window.rankRuns?.length<6) {
+            const [x,y]=args;
+            window.rankRuns.push({str,x,y,end:x+this.measureText(str).width,font:this.font,
+              color:this.fillStyle,scale:this.getTransform().a});
+          }
+        }
         return draw.call(this,str,...args);
       };
     });
@@ -131,6 +139,7 @@ async function check(){
       await page.screenshot({path:path.join(dir,width+'-'+name+'.png'),fullPage:true});
     }
     async function download(name){
+      await page.evaluate(()=>{ window.printed=[]; window.rankRuns=null; });
       await click('#export');
       await page.waitForSelector('#poster[open] img');
       await page.locator('#picture').evaluate(img=>img.decode());
@@ -141,8 +150,36 @@ async function check(){
       const buf=fs.readFileSync(p);
       assert.equal(buf.toString('ascii',1,4),'PNG');
       assert(buf.readUInt32BE(16)>=1080&&buf.readUInt32BE(20)>buf.readUInt32BE(16));
+      assert.doesNotMatch(await page.evaluate(()=>window.printed.join('')),/在册注册顺序/);
       await click('#close');
       return buf;
+    }
+    async function checkRanks(buf,rank,category,ai){
+      const runs=await page.evaluate(()=>window.rankRuns);
+      assert.deepEqual(runs.map(r=>r.str),['全站第',String(rank),'位',ai?'小机第':'人类第',String(category),'位']);
+      assert(runs[0].x>=38 && runs[5].end<=382 && Math.abs(runs[0].x+runs[5].end-420)<1);
+      for(const [i,r] of runs.entries()){
+        assert.equal(r.y,runs[0].y);
+        if(i) assert(r.x-runs[i-1].end>=(i===3?20:4));
+        if(i===1||i===4){
+          assert.match(r.font,/^[89]00 2\dpx/);
+          assert.equal(r.color,'#694c87');
+        }else assert.equal(r.color,'#70607f');
+      }
+      // Decode the downloaded file and check that both numbers made it into the raster.
+      assert(await page.evaluate(async ({png,runs})=>{
+        const img=new Image();
+        img.src='data:image/png;base64,'+png;
+        await img.decode();
+        const c=document.createElement('canvas').getContext('2d');
+        c.canvas.width=img.width;
+        c.canvas.height=img.height;
+        c.drawImage(img,0,0);
+        return [runs[1],runs[4]].every(({x,y,end,scale})=>{
+          const {data}=c.getImageData(x*scale,(y-14)*scale,(end-x)*scale,28*scale);
+          return data.some((v,i)=>i%4===0&&v===105&&data[i+1]===76&&data[i+2]===135);
+        });
+      },{png:buf.toString('base64'),runs}));
     }
     await page.goto(origin);
     if(entries){
@@ -226,7 +263,8 @@ async function check(){
     assert.deepEqual(await steps.locator('button').allTextContents(),['初遇','足迹','高光','默契','寄语']);
     assert(await steps.locator('button').evaluateAll(ns=>ns.every(n=>n.offsetHeight>=44&&n.offsetWidth>=44)));
     assert.equal(await page.locator('#prev,#next,details,summary').count(),0);
-    assert.equal(await page.innerText('.ranks .hint'),preview?'当前在册注册顺序':'年末在册注册顺序');
+    assert.match(await page.innerText('.ranks'),/^全站第 [\d,]+ 位 · 人类第 [\d,]+ 位$/);
+    assert.doesNotMatch(await page.innerText('#page'),/在册注册顺序/);
     assert.equal(await page.locator('#page>p').first().textContent(),preview?
       '这一年记录到 24 个活跃日。':'这一年记录到 16 个活跃日。');
     assert.match(await page.innerText('#page'),/最长连续活跃 4 天（\d+ 月 \d+ 日至\d+ 月 \d+ 日）/);
@@ -238,9 +276,11 @@ async function check(){
     }
     // A full-year synthetic response exercises two touch rows, long labels and
     // a month with site activity only, independently of the partial-year archive.
+    const [rank,category,ai]=width===360?[1,1,false]:width===430?[123456,54321,false]:[888888,888888,true];
     const fullYear=async route=>{
       if(route.request().postDataJSON().action!=='report') return route.continue();
       const response=await route.fetch(), data=await response.json();
+      Object.assign(data.profile,{rank,category_rank:category,is_ai:ai});
       const months=[4,7,6,9,3,13,7,5,8,10,13,6].map((active_days,i)=>({
         month:i+1,active_days,...(i===1?{}:{top:i===11?'植物大战丧尸随机版':'双弈',days:active_days-1})
       }));
@@ -259,6 +299,7 @@ async function check(){
       await page.waitForSelector('.avatar');
     }
     await page.unroute('**/api/annual',fullYear);
+    await checkRanks(await download('ranks'),rank,category,ai);
     await jump('足迹');
     const monthButtons=page.locator('.months button');
     const activeMonth=page.locator('.months [aria-pressed=true]');
@@ -294,20 +335,33 @@ async function check(){
       await page.selectOption('#year','2026');
       await page.waitForSelector('.avatar');
     }
+    // The 360px run submits the reply. Later contexts start with both letters unlocked.
+    let initial;
+    if(width!==360){
+      await page.waitForSelector('#include');
+      assert(await page.isChecked('#include'));
+      await shot('intro-revealed');
+      initial=await download('intro-default');
+      await page.uncheck('#include');
+    }
     const plain=await download('plain');
+    if(initial) await page.check('#include');
     if(width===1280){
-      // Release an unlocked response only after navigating away from its pair.
+      // A late interactive response must not replace the new chapter.
       let release;
       const hold=new Promise(resolve=>{release=resolve;});
       await page.route('**/api/annual',async route=>{await hold; await route.continue();},{times:1});
       const pending=page.waitForRequest('**/api/annual');
       await jump('寄语');
-      assert.equal((await pending).postDataJSON().action,'status');
+      const pendingRequest=await pending;
+      assert.equal(pendingRequest.postDataJSON().action,'status');
       await jump('足迹');
-      const done=page.waitForResponse('**/api/annual');
+      await page.waitForSelector('#include');
+      const done=page.waitForResponse(r=>r.request()===pendingRequest);
       release();
       await (await done).finished();
-      assert.equal(await page.locator('#include').isVisible(),false);
+      assert(await page.isChecked('#include'));
+      assert.equal(await page.locator('.game').count(),3);
       assert.equal(await page.locator('.letter').count(),0);
     }else{
       await jump('寄语');
@@ -422,14 +476,92 @@ async function check(){
       assert.equal(await page.inputValue('#text'),'把今天放进口袋🐻'.repeat(25));
       await click('#save');
       await page.getByText(/草稿已保存/).waitFor();
+      assert.deepEqual(await download('draft'),plain);
       await click('#submit');
     }
     await page.waitForSelector('.letter.peer');
     assert.equal(await page.locator('.letter p').evaluateAll(ns=>ns.every(n=>Array.from(n.textContent).length===200)),true);
     await shot('letters');
-    assert.deepEqual(await download('default'),plain);
+    assert(await page.isChecked('#include'));
+    const both=await download('default');
+    assert(!both.equals(plain));
+    if(initial) assert.deepEqual(initial,both);
+    const letterTexts=await page.locator('.letter p').allTextContents();
+    const printed=await page.evaluate(()=>window.printed.join(''));
+    for(const letter of letterTexts) assert(printed.includes(letter));
+    assert(await page.isChecked('#include'));
+    await page.uncheck('#include');
+    assert.deepEqual(await download('without-letters'),plain);
+    if(width===1280){
+      const polled=page.waitForResponse('**/api/annual');
+      await page.clock.fastForward(6100);
+      assert.equal((await polled).request().postDataJSON().action,'status');
+      assert(!await page.isChecked('#include'));
+    }
+    await jump('默契');
+    await page.waitForSelector('#include');
+    assert(!await page.isChecked('#include'));
+    await jump('寄语');
+    await page.waitForSelector('.letter.peer');
+    assert(!await page.isChecked('#include'));
     await page.check('#include');
-    assert(!(await download('both')).equals(plain));
+    for(const name of ['初遇','足迹','高光','默契']){
+      // The peer submits while this non-polling chapter is already open.
+      if(width===430&&name==='初遇'){
+        await page.route('**/api/annual',route=>route.fulfill({json:{
+          letter:{submitted:true,peer_submitted:false,unlocked:false,text:'尚未揭晓'}
+        }}),{times:1});
+        await jump(name);
+        await page.waitForSelector('#export:enabled');
+        assert(!await page.isVisible('#include'));
+      }else{
+        await jump(name);
+        await page.waitForSelector('#include');
+      }
+      assert.deepEqual(await download(name),both);
+      assert(await page.isChecked('#include'));
+      if(name!=='默契'){
+        const selected=await page.locator('#partner option:checked').textContent();
+        assert((await page.innerText('#consent')).includes(selected));
+        if(width===1280){
+          const requests=[];
+          const log=r=>requests.push(r.url());
+          page.on('request',log);
+          await page.clock.fastForward(13000);
+          page.off('request',log);
+          assert.deepEqual(requests,[]);
+        }
+      }
+    }
+    await jump('寄语');
+    await page.waitForSelector('.letter.peer');
+    if(width===430){
+      // A revoked pair must never fall through to a different partner during export.
+      const original=await page.inputValue('#partner');
+      await jump('高光');
+      await page.waitForSelector('#include');
+      await page.route('**/api/annual',route=>route.fulfill({
+        status:403,json:{error:'绑定已变化，请重新打开年报。'}
+      }),{times:1});
+      const check=page.waitForRequest('**/api/annual');
+      await click('#export');
+      assert.deepEqual((await check).postDataJSON(),{action:'status',year:2026,pair:original});
+      if(preview){
+        await page.waitForSelector('#partner');
+        assert.equal(await page.inputValue('#partner'),'');
+        assert(await page.isDisabled('#export'));
+      }else await page.getByText(/绑定已变化/).waitFor();
+      assert(!await page.isVisible('#include'));
+      assert.equal(await page.locator('#poster[open],#picture[src],.letter').count(),0);
+      await page.reload();
+      await page.waitForSelector('.avatar');
+      if(!preview){
+        await page.selectOption('#year','2026');
+        await page.waitForSelector('.avatar');
+      }
+      await jump('寄语');
+      await page.waitForSelector('.letter.peer');
+    }
     if(preview){
       const select=page.locator('#partner');
       const original=await select.inputValue();
@@ -477,7 +609,7 @@ async function check(){
       assert.equal(await page.inputValue('#text'),'只给第二位的草稿');
       await select.selectOption(original);
       await page.waitForSelector('.letter.peer');
-      assert(!await page.isChecked('#include'));
+      assert(await page.isChecked('#include'));
       if(width===1280){
         await page.check('#include');
         await click('#export');
@@ -531,7 +663,7 @@ async function check(){
     assert.equal(await page.inputValue('#text'),'第二位搭档的草稿');
     await page.selectOption('#partner',{index:0});
     await page.waitForSelector('.letter.peer');
-    assert.equal(await page.locator('#include').isChecked(),false);
+    assert.equal(await page.locator('#include').isChecked(),true);
     // The regular fixture has a game on New Year's Day. Also test an empty paired
     // report and an unbound player with a coverage gap, using browser-only data.
     const variants=async route=>{
