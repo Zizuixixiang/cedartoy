@@ -231,7 +231,8 @@ class Awards:
             if n >= 3:
                 _add(items, label, f"有 {n} 天在{period}活跃")
         if self.year == 2026 and 0 < profile["rank"] <= 100:
-            _add(items, "开服元老", f"全站在册注册第 {profile['rank']} 位")
+            items.append(dict(name="开服元老", gold=True,
+                              reason=f"全站注册前 100 名，你是第 {profile['rank']} 位"))
         joined = date.fromisoformat(profile["joined"])
         offset = (joined-local_date(self.start)).days
         if offset >= self.last_week and any(mask >> offset for mask in masks.values()):

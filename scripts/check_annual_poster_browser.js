@@ -20,10 +20,10 @@ const data = {
 
 async function check(browser, width, dir) {
   const mobile = width < 500;
-  const badges=['夜航员','花园常客','同频搭档'];
+  const badges=['夜航员','花园常客','开服元老','推理高手','同频搭档'];
   if(width===430) badges.push(...Array.from({length:64},(_,i)=>'冒险收藏家'+(i+1)),'漫长的旅途'.repeat(8));
   const letters={text:'晚安🌙明天见'.repeat(33)+'月末',peer_name:'小熊 <伙伴>',peer_text:'给月亮的回信'.repeat(33)+'信尾'};
-  let payload={...data,badges,gold:[badges[0],badges[2]],letters,...(width===430?{preview:{as_of:'2026-12-30 23:59'}}:{})};
+  let payload={...data,badges,gold:['开服元老','夜航员','同频搭档'],letters,...(width===430?{preview:{as_of:'2026-12-30 23:59'}}:{})};
   const page = await browser.newPage({viewport:{width,height:mobile?800:900}, isMobile:mobile,
     hasTouch:mobile, reducedMotion:'reduce', serviceWorkers:'block'});
   page.setDefaultTimeout(5000);
@@ -68,7 +68,7 @@ async function check(browser, width, dir) {
   const lines=await page.evaluate(()=>window.lines);
   const printed=lines.map(l=>l.s).join('');
   assert(printed.includes(data.title));
-  assert(printed.includes(badges.join('')));
+  assert(printed.includes(['夜航员','开服元老','同频搭档','花园常客','推理高手',...badges.slice(5)].join('')));
   assert(printed.includes(data.profile.name+letters.text+letters.peer_name+letters.peer_text));
   assert(!(await page.innerText('#sharedPoster')).includes(letters.peer_name));
   // Check the decoded image at a phone's reading width, including the last badge and both signatures.

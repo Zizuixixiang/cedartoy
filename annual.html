@@ -625,7 +625,7 @@ function moments(box){
 function currentPartner(){
   return report.partners.find(p=>p.pair===pair);
 }
-function badgeButton({name,reason,gold,tied},paired=false){
+function badgeButton({name,reason,gold,tied,value},paired=false){
   const tag=node('button',(paired?'双人 · ':'')+name,paired?'paired':'');
   if(gold){
     tag.classList.add('gold');
@@ -634,7 +634,8 @@ function badgeButton({name,reason,gold,tied},paired=false){
     cup.setAttribute('aria-hidden','true');
     trophy(cup.getContext('2d'),0,0,24);
     tag.prepend(cup);
-    tag.setAttribute('aria-label',tag.textContent+(tied?'，并列第一':'，第一'));
+    const label=tied?'并列第一':value?'第一':'金标';
+    tag.setAttribute('aria-label',tag.textContent+'，'+label);
   }
   tag.title=reason;
   tag.setAttribute('aria-haspopup','dialog');
@@ -650,10 +651,16 @@ function pairedBadges(choice){
   const earned=choice?.badge;
   return earned&&!list.some(b=>b.name===earned.name)?[...list,earned]:list;
 }
+function goldFirst(items,isGold){
+  const gold=[],other=[];
+  for(const item of items) (isGold(item)?gold:other).push(item);
+  return gold.concat(other);
+}
 function chemistry(box) {
   const badges=node('div',null,'badges');
-  for(const item of report.badges||[]) badges.append(badgeButton(item));
-  if(state) for(const item of pairedBadges(state.choice)) badges.append(badgeButton(item,true));
+  const shared=state?pairedBadges(state.choice):[];
+  const earned=[...(report.badges||[]),...shared.map(b=>({...b,paired:true}))];
+  for(const item of goldFirst(earned,b=>b.gold)) badges.append(badgeButton(item,item.paired));
   if(badges.childElementCount) box.append(badges);
   if(!pair||!state) return;
   const c=state.choice;
@@ -914,7 +921,7 @@ function printPoster(data) {
   const games=data.games.slice(0,3).map(g=>({...g,lines:wrap(g.name,16,212,700),detail:wrap(g.record||'',13,294,500)}));
   // Keep whole names together. Only a name wider than the card needs its own multi-line row.
   const badgeRows=[], gold=new Set(data.gold||[]);
-  for(const name of new Set(data.badges||[])){
+  for(const name of goldFirst(new Set(data.badges||[]),name=>gold.has(name))){
     if(!name.trim()||name===data.title) continue;
     const icon=gold.has(name)?22:0, limit=324-icon;
     const lines=wrap(name,14,limit);

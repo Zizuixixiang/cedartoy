@@ -285,6 +285,30 @@ class PosterTests(unittest.TestCase):
                     add(report, uid)
                     db.execute("UPDATE annual_reports SET report=? WHERE user_id=?", (json.dumps(report), uid))
 
+    def test_gold_order_in_mcp_and_shared_poster(self):
+        self.publish_with_times()
+        personal = [dict(name="个人甲", reason="甲"),
+                    dict(name="个人纪录", reason="并列第一", gold=True, tied=True, value=3),
+                    dict(name="个人乙", reason="乙"),
+                    dict(name="开服元老", reason="全站注册前 100 名，你是第 4 位", gold=True)]
+        paired = [dict(name="双人甲", reason="甲"),
+                  dict(name="双人纪录", reason="第一", gold=True, tied=False, value=5),
+                  dict(name="双人乙", reason="乙")]
+        with sqlite3.connect(self.case.accounts) as db:
+            raw = db.execute("SELECT report FROM annual_reports WHERE user_id=30").fetchone()[0]
+            row = json.loads(raw)
+            row.update(badges=personal, _pair_badges={"1|21|30|2026-10-01 12:00:00": paired})
+            source = json.dumps(row)
+            db.execute("UPDATE annual_reports SET report=? WHERE user_id=30", (source,))
+        report = self.case.mcp(30, "report")
+        self.assertEqual(report["badges"], [personal[i] for i in (1,3,0,2)])
+        self.assertEqual(report["partners"][0]["badges"], [paired[i] for i in (1,0,2)])
+        data = self.read(self.issue()[0])
+        self.assertEqual(data["gold"], ["个人纪录","开服元老","双人纪录"])
+        self.assertEqual(data["badges"], data["gold"] + ["个人甲","个人乙","双人甲","双人乙"])
+        with sqlite3.connect(self.case.accounts) as db:
+            self.assertEqual(db.execute("SELECT report FROM annual_reports WHERE user_id=30").fetchone()[0], source)
+
     def check_badges(self):
         human = self.case.web(21, "report")
         self.assertEqual(human["badges"], [dict(name="个人21", reason="原因21"),

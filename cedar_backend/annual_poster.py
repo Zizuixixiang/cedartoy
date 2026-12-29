@@ -107,7 +107,7 @@ def prepare(db, own, pairs, params):
     # Pin the mutable award separately. An older link must not acquire the
     # later reveal, even when it already included static pair awards.
     match = annual._revealed_badge(db, pair) if pair and (not scope or scope.matched) else None
-    printed = badges + shared + ([match] if match else [])
+    printed = annual._gold_first(badges + shared + ([match] if match else []))
     data["badges"] = list(dict.fromkeys(b["name"] for b in printed))
     if gold := [b["name"] for b in printed if b.get("gold")]:
         data["gold"] = gold

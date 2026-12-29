@@ -285,7 +285,8 @@ async function check(){
     // A full-year synthetic response exercises two touch rows, long labels and
     // a month with site activity only, independently of the partial-year archive.
     const [rank,category,ai]=width===360?[1,1,false]:width===430?[123456,54321,false]:[888888,888888,true];
-    const personal=['夜航员','花园常客','推理高手'], paired=['同频搭档','星光旅伴'];
+    const personal=['花园常客','夜航员','推理高手'], paired=['同频搭档','星光旅伴'];
+    const expectedBadges=(i,prefix='')=>['夜航员',prefix+paired[i],'花园常客','推理高手',prefix+'游戏搭子'];
     const fullYear=async route=>{
       const action=route.request().postDataJSON().action;
       if(!['report','status'].includes(action)) return route.continue();
@@ -296,8 +297,10 @@ async function check(){
       }
       Object.assign(data.profile,{rank,category_rank:category,is_ai:ai});
       if(data.year===2026){
-        data.badges=personal.map((name,i)=>({name,reason:'个人理由 <'+name+'>',gold:i===0,tied:i===0}));
-        paired.forEach((name,i)=>{ data.partners[i].badges=[{name,reason:'搭档理由 '+name,gold:true}]; });
+        data.badges=personal.map((name,i)=>({name,reason:'个人理由 <'+name+'>',...(i===1?{gold:true,tied:true,value:7}:{})}));
+        paired.forEach((name,i)=>{ data.partners[i].badges=[
+          {name:'游戏搭子',reason:'搭档普通理由'},{name,reason:'搭档理由 '+name,gold:true,tied:false,value:8}
+        ]; });
       }
       const months=[4,7,6,9,3,13,7,5,8,10,13,6].map((active_days,i)=>({
         month:i+1,active_days,...(i===1?{}:{top:i===11?'植物大战丧尸随机版':'双弈',days:active_days-1})
@@ -320,7 +323,7 @@ async function check(){
     const printedText=()=>page.evaluate(()=>window.printed.join(''));
     const checkBadges=async i=>{
       const text=await printedText();
-      for(const name of [...personal,paired[i]]) assert(text.includes(name),name);
+      assert(text.includes(expectedBadges(i).join('')),text);
       assert(!text.includes(paired[1-i]));
       assert.doesNotMatch(text,/理由|双人 ·/);
     };
@@ -334,10 +337,12 @@ async function check(){
       assert.doesNotMatch(await printedText(),/星光和软糖|把今天放进口袋/);
     }
     await jump('默契');
-    const tags=page.locator('.badges button'), duo=page.locator('.badges .paired');
+    const tags=page.locator('.badges button'), duo=page.locator('.badges .paired.gold');
     await duo.waitFor();
     assert(await page.isVisible('#heading.title'));
-    assert.deepEqual(await tags.allTextContents(),[...personal,'双人 · '+paired[0]]);
+    assert.deepEqual(await tags.allTextContents(),expectedBadges(0,'双人 · '));
+    assert.equal(await tags.first().getAttribute('aria-label'),'夜航员，并列第一');
+    assert.equal(await duo.getAttribute('aria-label'),'双人 · 同频搭档，第一');
     assert(await tags.evaluateAll(ns=>ns.every(n=>n.offsetHeight>=44&&n.scrollWidth<=n.clientWidth)));
     assert.doesNotMatch(await page.innerText('body'),/理由/);
     await shot('badges');
@@ -361,7 +366,7 @@ async function check(){
     await click('#badgeInfo button');
     await page.selectOption('#partner',{index:1});
     await duo.filter({hasText:paired[1]}).waitFor();
-    assert.deepEqual(await tags.allTextContents(),[...personal,'双人 · '+paired[1]]);
+    assert.deepEqual(await tags.allTextContents(),expectedBadges(1,'双人 · '));
     assert(!await page.isVisible('#include'));
     await shot('badges-other');
     await download('badges-other-poster');
@@ -369,6 +374,7 @@ async function check(){
     assert.doesNotMatch(await printedText(),/星光和软糖|把今天放进口袋/);
     await page.selectOption('#partner',{index:0});
     await duo.filter({hasText:paired[0]}).waitFor();
+    assert.deepEqual(await tags.allTextContents(),expectedBadges(0,'双人 · '));
     await jump('足迹');
     await page.unroute('**/api/annual',fullYear);
     const monthButtons=page.locator('.months button');
@@ -498,6 +504,14 @@ async function check(){
       assert.equal(await step('默契').getAttribute('aria-current'),'page');
     }else await jump('默契');
     await page.waitForSelector('.title');
+    await page.waitForSelector('#export:enabled');
+    const founder=page.getByRole('button',{name:'开服元老，金标',exact:true});
+    assert.equal(await founder.locator('canvas').count(),1);
+    if(preview) assert.deepEqual(await page.locator('.badges .gold').allTextContents(),['开服元老']);
+    await founder.click();
+    assert.equal(await page.innerText('#badgeReason'),'全站注册前 100 名，你是第 2 位');
+    await shot('founder');
+    await click('#badgeInfo button');
     if(width===360){
       await page.waitForSelector('#favorite');
       assert(await page.locator('#partner').isVisible());

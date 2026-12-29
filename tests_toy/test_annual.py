@@ -1525,6 +1525,30 @@ class AnnualTests(unittest.TestCase):
             results = annual_records._duel(db,{i:0 for i in range(1,1001)},START,END,lambda *_:None)
             self.assertEqual(len(results),500)
 
+    def test_founder_gold_uses_global_rank_in_preview_and_formal(self):
+        self.main_games()
+        with sqlite3.connect(self.accounts) as db:
+            db.execute("UPDATE toy_users SET created_at='2025-01-01 00:00:00' WHERE id=21")
+            # 21, 9, 96 accounts outside the preview and 16 precede machines 30 and 40.
+            db.executemany("INSERT INTO toy_users(id,username,is_ai,created_at) VALUES(?,?,?,?)",
+                           [(100+i, str(i), i%2, "2026-01-01 00:00:00") for i in range(96)])
+        self.prepare_preview()
+        self.build_preview(refresh=True, expand_bindings=True)
+        for preview in (True, False):
+            if not preview:
+                self.collect(self.cutoff, END)
+                self.generate()
+                annual.datetime.now.return_value = datetime.fromtimestamp(END, stats.BJ)
+            for rank, row in [(1, self.web(21,"report")), (100, self.mcp(30,"report")),
+                              (101, self.mcp(40,"report",path=True))]:
+                with self.subTest(preview=preview, rank=rank):
+                    self.assertEqual("preview" in row, preview)
+                    self.assertEqual(row["profile"]["rank"], rank)
+                    self.assertLess(row["profile"]["category_rank"], 100)
+                    founder = [b for b in row.get("badges", []) if b["name"] == "开服元老"]
+                    self.assertEqual(founder, [dict(name="开服元老", gold=True,
+                        reason=f"全站注册前 100 名，你是第 {rank} 位")] if rank <= 100 else [])
+
     def test_awards_catalog_submissions_and_pairs_across_freeze(self):
         from deeptalk.catalog import TOPICS
         from scripts.annual_titles import CATALOGS, PERSONALITY
@@ -1561,7 +1585,9 @@ class AnnualTests(unittest.TestCase):
             self.assertTrue({"我比说明书更了解自己","人格拼图收藏家","再测最后一个","今晚不睡了",
                              "无话不谈","同一个问题，不同的我"} <= names(row["badges"]))
             self.assertFalse({"内心宇宙观测员","什么都想聊聊","把话聊开了"} & names(row["badges"]))
-            self.assertFalse(any(b.get("gold") for b in row["badges"]+row["partners"][0]["badges"]))
+            gold = [b for b in row["badges"]+row["partners"][0]["badges"] if b.get("gold")]
+            self.assertEqual([b["name"] for b in gold], ["开服元老"])
+            self.assertEqual(row["badges"][0], gold[0])
             self.assertNotIn("答案勿传", str(row))
             self.assertNotIn("test_latest", str(row))
             self.assertIn(str(row["games"][0]["days"])+" 天", row["title_reason"])

@@ -129,11 +129,17 @@ def _badges(items):
             continue
         badge = dict(name=item["name"], reason=item["reason"])
         if item.get("gold") is True:
-            badge.update(gold=True, tied=item.get("tied") is True)
+            badge["gold"] = True
+            if type(item.get("tied")) is bool:
+                badge["tied"] = item["tied"]
         if type(item.get("value")) is int and item["value"] > 0:
             badge["value"] = item["value"]
         result.append(badge)
     return result
+
+
+def _gold_first(badges):
+    return sorted(badges, key=lambda badge: not badge.get("gold"))
 
 
 def _pair_badges(own, pair):
@@ -212,13 +218,13 @@ def _report(db, own, pairs, action, params):
         top = report["games"][0]
         if top.get("name") and top.get("days"):
             report["title_reason"] = f"最常玩「{top['name']}」，共 {top['days']} 天"
-    report["badges"] = _badges(own.get("badges"))
+    report["badges"] = _gold_first(_badges(own.get("badges")))
     report["partners"] = []
     for p in pairs:
         badges = _pair_badges(own, p)
         if match := _revealed_badge(db, p):
             badges.append(match)
-        report["partners"].append(dict(pair=p["pair"], name=p["name"], badges=badges))
+        report["partners"].append(dict(pair=p["pair"], name=p["name"], badges=_gold_first(badges)))
     return report
 
 
