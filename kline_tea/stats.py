@@ -12,6 +12,7 @@ from . import GAME, PAGE as BASE, runtime
 
 PAGE = BASE + "author-stats"
 ASSETS = {PAGE: ("kline_tea/stats.html", "text/html"),
+          PAGE + "/compat.js": ("kline_tea/compat.js", "text/javascript"),
           PAGE + "/app.js": ("kline_tea/stats.js", "text/javascript")}
 ACCESS, STATS, CSV, FEEDBACK = (PAGE + "/" + x for x in ("access", "stats", "csv", "feedback"))
 WINDOWS = {"1h": 3600, "24h": 86400, "7d": 604800, "14d": 1209600, "30d": 2592000, "all": None}

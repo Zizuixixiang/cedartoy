@@ -4,9 +4,12 @@ import {join} from 'node:path';
 // Only presentation/transport seams of the pinned page. Fail closed on drift.
 export function webPage(source,assets,release,mode,privatePreview) {
   const art={...assets};
+  const phone=[];
   for (const file of readdirSync(join(release,'art/phone'))) {
-    if (/^[\w-]+\.webp$/.test(file))
-      art['phone-'+file.slice(0,-5)]=readFileSync(join(release,'art/phone',file)).toString('base64');
+    if (!/^[\w-]+\.webp$/.test(file)) continue;
+    const key='phone-'+file.slice(0,-5);
+    phone.push(key);
+    art[key]=readFileSync(join(release,'art/phone',file)).toString('base64');
   }
   const bridge=readFileSync(new URL('./frame.js',import.meta.url),'utf8');
   const edit=(from,to)=>{
@@ -19,8 +22,16 @@ export function webPage(source,assets,release,mode,privatePreview) {
     .replaceAll('localStorage','teaStorage').replaceAll('sessionStorage','teaStorage');
   edit('<!-- standalone-gallery-entry -->','<a id="settlement-gallery" href="/?gallery=solo"><svg class="section-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8" cy="9" r="1"/><path d="m4 17 5-4 3 2 4-5 5 6"/></svg>收藏画廊</a>');
   edit(/src="\/art\/settlement\/site-wordmark[^"]+"/,'src="data:image/webp;base64,'+art['site-wordmark']+'"');
-  edit(/function awardDisplayUrl\(key\)\{[^}]+\}/,'function awardDisplayUrl(key){return awardAssetUrl(teaImages["display-"+key]?"display-"+key:key)}');
-  edit(/function awardAssetUrl\(key\) \{[^}]+\}/,'function awardAssetUrl(key){return "data:image/webp;base64,"+(teaImages[key]||"")}');
+  // No eager warm-up of every collectible on the first render.
+  edit('if(!awardWarmupStarted)setTimeout(warmAwardArt,0);','');
+  edit(/function awardDisplayUrl\(key\)\{[\s\S]*?function awardAssetUrl\(key\) \{[^}]+\}/,
+    'function awardDisplayUrl(key){return teaArtUrl(DISPLAY_ART_VERSIONS[key]?"display-"+key:key)}\n'+
+    'function awardAssetUrl(key){return teaArtUrl(key)}');
+  edit(/const PLAYTEST_CONSTRUCTION_URL="[^"]+";/,'const PLAYTEST_CONSTRUCTION_URL=teaArtUrl("construction-head");');
+  edit(/const PLAYTEST_ORIGINAL_URL="[^"]+";/,'const PLAYTEST_ORIGINAL_URL=teaArtUrl("construction-original");');
+  // The sandbox cannot open a new tab. Reuse the image dialog for the original.
+  edit('else original.href=awardAssetUrl(asset);',
+    'else {original.href="#gallery-image";original.onclick=()=>{image.src=awardAssetUrl(asset);original.hidden=true;};}');
   edit('自愿填写，仅提交的正文供开发者阅读。','自愿提交。授权作者可回复、结单，平台管理员可查阅。下方仅显示你本人的意见。');
   edit('initialSoloMode === "play"', 'false');
   edit('还没有登记小机，先添加一只吧。','请在 4399 绑定小机。');
@@ -46,6 +57,6 @@ export function webPage(source,assets,release,mode,privatePreview) {
       .tea-mine-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
       .tea-mine-actions [hidden]{display:none!important}
     </style>
-    <script>const teaPreview=${Boolean(privatePreview)}, teaImages=${JSON.stringify(art)};\n${bridge}</script>`);
-  return source;
+    <script>const teaPreview=${Boolean(privatePreview)}, teaPhoneArt=new Set(${JSON.stringify(phone)});\n${bridge}</script>`);
+  return {page:source,art};
 }

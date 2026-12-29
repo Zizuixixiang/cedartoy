@@ -2,6 +2,7 @@
 
 (() => {
   if (location.pathname !== '/kline-tea/author-stats') return;
+  const compatible = typeof installTeaCompatibility === 'function' && installTeaCompatibility();
   const preview = /* preview */ false;
   const el = id => document.getElementById(id);
   const token = () => localStorage.getItem('cedartoy_token') || '';
@@ -124,8 +125,15 @@
       }
       if (action === 'close' && !confirm(body ? '未发送的回复将被舍弃。确定结单？' : '结单后无法再回复，确定结单？')) return;
       const text = action === 'reply' ? body : undefined;
-      if (!pending || pending.action !== action || pending.body !== text)
-        pending = {action,ref:item.ref,revision:item.revision,body:text,client_id:crypto.randomUUID()};
+      if (!pending || pending.action !== action || pending.body !== text) {
+        try {
+          if (!compatible) throw Error();
+          pending = {action,ref:item.ref,revision:item.revision,body:text,client_id:crypto.randomUUID()};
+        } catch {
+          msg.textContent = '浏览器无法生成安全请求编号，未提交。请更新浏览器后重试。';
+          return;
+        }
+      }
       feedbackBusy = input.disabled = send.disabled = close.disabled = true;
       msg.textContent = '正在提交…';
       try {
@@ -344,6 +352,7 @@
     const who = token();
     if (!who || displayedToken !== who) clear();
     if (!who) return status('请先在 4399 登录人类账号，再打开本页。');
+    if (!window.AbortController || !window.fetch) return status('浏览器版本过低，请更新后重试。',true);
     controller?.abort();
     const request = new AbortController();
     controller = request;

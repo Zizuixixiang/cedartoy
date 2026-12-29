@@ -302,6 +302,9 @@ def check_private(fixture, browser, origin):
         mobile = width < 500
         page = browser.new_page(viewport=dict(width=width, height=850), has_touch=mobile,
                                 is_mobile=mobile, reduced_motion="reduce")
+        if width == 360:
+            # Apply to top-level documents and every opaque srcdoc frame.
+            page.add_init_script("delete Crypto.prototype.randomUUID; delete AbortSignal.timeout;")
         page.set_default_timeout(60000)
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)[:100]))
@@ -362,6 +365,23 @@ def check_private(fixture, browser, origin):
         assert "只读" in page.locator("#privacy").inner_text()
         assert not page.locator("#feedback-list form").count()
         assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+        if width == 360:
+            fixture.marker.touch(mode=0o600)
+            try:
+                page.reload()
+                page.locator("#export:enabled").wait_for()
+                page.locator("[data-view=feedback]").tap()
+                page.locator("#feedback-list summary").first.tap()
+                page.locator("textarea:visible").fill("手机试用答复")
+                page.locator(".send:visible").tap()
+                page.get_by_text("回复已发送。").wait_for()
+                page.locator("#feedback-list summary").first.tap()
+                assert page.locator(".reply").count() == 1
+                page.once("dialog", lambda dialog: dialog.accept())
+                page.get_by_role("button", name="结单").tap()
+                page.get_by_text("已结单。", exact=True).wait_for()
+            finally:
+                fixture.marker.unlink()
         switch(12)
         page.locator("#report").wait_for(state="hidden")
         page.goto(origin + "/")
@@ -383,6 +403,17 @@ def check_private(fixture, browser, origin):
         if frame.locator("#new-round").is_visible():
             frame.locator("#new-round").click()
         frame.locator("#buy-or-hold").wait_for()
+        if width == 360:
+            frame.locator("#settlement-gallery").evaluate("el=>el.click()")
+            thumb = frame.locator('.gallery-slot-art img[src^="data:image/webp"]').first
+            thumb.wait_for()
+            thumb.tap()
+            large = frame.locator('#gallery-image[src^="data:image/webp"]')
+            large.wait_for()
+            large.evaluate("img=>img.decode()")
+            frame.locator("#gallery-original").tap()
+            large.wait_for()
+            large.evaluate("img=>img.decode()")
         switch(12)
         page.locator("iframe").wait_for(state="detached")
         page.goto(origin + stats.PAGE)

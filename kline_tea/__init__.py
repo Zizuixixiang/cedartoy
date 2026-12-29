@@ -183,6 +183,10 @@ def serve(handler, server):
                   "frame-src 'self'; connect-src 'self'; img-src data: blob:; "
                   "frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
         html = (ROOT / filename).read_text(encoding="utf-8")
+        if filename in ("stats.html", "shell.html"):
+            compat = (ROOT / "compat.js").read_text(encoding="utf-8")
+            html = html.replace('<script defer src="/kline-tea/author-stats/compat.js"></script>',
+                                "<script>" + compat + "</script>")
         if filename == "stats.html":
             html = html.replace('<script defer src="/kline-tea/author-stats/app.js"></script>', '')
             html = html.replace("</body>", "<script>" + (ROOT / "stats.js").read_text() + "</script></body>")

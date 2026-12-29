@@ -24,7 +24,7 @@ const meta = JSON.parse(readFileSync(join(release,'cedar.json')));
 if (meta.mode !== mode || meta.commit !== approved[mode]) throw Error('Release mismatch');
 const {default:worker, PAGE, SETTLEMENT_ASSETS} = await import(pathToFileURL(join(release,'dist/server/index.js')));
 const {openDatabase} = await import(pathToFileURL(join(release,'sqlite-adapter.mjs')));
-const page = webPage(PAGE, SETTLEMENT_ASSETS, release, mode, privatePreview);
+const {page,art:pageArt} = webPage(PAGE, SETTLEMENT_ASSETS, release, mode, privatePreview);
 const context = join(release,'market-context.pack.json');
 const packed = existsSync(context) ? JSON.parse(readFileSync(context)) : {};
 const dailyContext = symbol => Object.hasOwn(packed,symbol) ?
@@ -126,6 +126,14 @@ function operation(who,req) {
 async function play(who,req) {
   const ai = who.role === 'ai';
   if (!ai && req.path === '/' && !req.body) return {page};
+  // Web-only read through the normal authenticated /play channel. No file paths,
+  // household database, gameplay bookkeeping or arbitrary worker routes.
+  if (who.role==='human' && typeof req.path==='string' && req.path.startsWith('/api/tea-art/')) {
+    const key=req.path.slice('/api/tea-art/'.length);
+    if (Object.keys(req).length!==1 || !/^[\w-]{1,96}$/.test(key) || !Object.hasOwn(pageArt,key)) denied();
+    const data=pageArt[key], type=data.startsWith('iVBOR')?'png':'webp';
+    return {image:'data:image/'+type+';base64,'+data};
+  }
   const info=operation(who,req);
   if (info.feedback) checkSubmission(who,info.args);
   if (ai && info.args?.seat) info.ticket=seats.get(info.args.seat);

@@ -5,57 +5,86 @@
 <style>
 body{margin:0;background:#f6f2ee;color:#27231f;font:14px/1.5 system-ui,sans-serif}
 main{margin:12vh auto;padding:16px;max-width:32rem}a{color:#245d60;display:inline-block;padding:12px 0}
-iframe{display:block;border:0;width:100%;height:100dvh}
+button{font:inherit;min-height:44px;padding:6px 12px;margin-right:16px;border:1px solid #ddd4ca;border-radius:6px;background:white;color:inherit;cursor:pointer}
+iframe{display:block;border:0;width:100%;height:100vh;height:100dvh}
 </style>
-<main><p role="status">正在进入茶话会…</p><a href="/">返回 4399</a></main>
+<main><p role="status">正在进入茶话会…</p><button hidden>重试</button><a href="/">返回 4399</a></main>
+<script defer src="/kline-tea/author-stats/compat.js"></script>
 <script>
 'use strict';
 const main=document.querySelector('main');
+const retry=main.querySelector('button');
+retry.onclick=()=>{retry.disabled=true;location.reload();};
 const token=()=>localStorage.getItem('cedartoy_token');
 const who=token();
-let frame,port,page,nonce,stopped=false;
+const unsupported='浏览器缺少安全随机源或必要功能，请更新浏览器后重试。';
+const login='登录已变化，请返回 4399 重新登录。';
+const failed='茶话会加载失败，请检查网络后重试。';
+let frame,port,page,nonce,handshake,stopped=false;
 function stop(reason) {
+  clearTimeout(handshake);
   stopped=true; port?.close(); frame?.remove(); page=null; nonce=null;
   main.hidden=false; main.querySelector('p').textContent=reason;
+  retry.hidden=false;
 }
 async function post(request) {
-  if (!who || who!==token()) throw Error('请回到 4399 登录后再进入。');
+  if (stopped || !who || who!==token()) return stop(login);
   const res=await fetch('/kline-tea/game',{method:'POST',credentials:'omit',redirect:'error',
     headers:{Authorization:'Bearer '+who,'Content-Type':'application/json'},
     body:JSON.stringify(request),signal:AbortSignal.timeout(35000)});
-  if (stopped || who!==token() || [401,403,404].includes(res.status)) throw Error('登录已变化，请重新进入。');
-  return {status:res.status,value:await res.json()};
+  if (stopped) return;
+  if (who!==token() || res.status===401) return stop(login);
+  if ([403,404].includes(res.status)) return stop('入口不可用，请返回 4399 核验权限。');
+  const value=await res.json();
+  if (stopped || who!==token()) return stop(login);
+  return {status:res.status,value};
+}
+// Serialized into the opaque frame. Check its own random source before the bridge starts.
+function initSandbox(install) {
+  try {
+    if (!install()) throw Error();
+    crypto.randomUUID();
+  } catch {
+    window.parent.postMessage({unsupported:window.__teaNonce},'*');
+  }
 }
 function show(query) {
-  if (stopped || who!==token()) return;
+  if (stopped) return;
+  if (who!==token()) return stop(login);
   port?.close(); frame?.remove();
   frame=document.createElement('iframe');
   frame.title='K线茶话会';
   frame.setAttribute('sandbox','allow-scripts allow-modals allow-forms');
-  nonce=crypto.randomUUID();
-  const config=JSON.stringify({__teaQuery:query,__teaNonce:nonce}).replaceAll('<','\\u003c');
-  frame.srcdoc=page.replace('<script>',()=>'<script>Object.assign(window,'+config+');');
+  try { nonce=crypto.randomUUID(); } catch { return stop(unsupported); }
+  const config=JSON.stringify({__teaQuery:query,__teaNonce:nonce}).replace(/</g,'\\u003c');
+  const setup='Object.assign(window,'+config+');('+initSandbox+')('+installTeaCompatibility+');';
+  frame.srcdoc=page.replace('<script>',()=>'<script>'+setup);
   main.hidden=true;
+  handshake=setTimeout(()=>stop('游戏页面未响应，请重试或更新浏览器。'),15000);
   document.body.append(frame);
 }
 window.addEventListener('message',event=>{
-  if (!nonce || event.source!==frame.contentWindow || event.origin!=='null' ||
-      event.data?.ready!==nonce || event.ports.length!==1) return;
+  if (!nonce || event.source!==frame.contentWindow || event.origin!=='null') return;
+  if (event.data?.unsupported===nonce) return stop(unsupported);
+  if (event.data?.ready!==nonce || event.ports.length!==1) return;
+  clearTimeout(handshake);
   nonce=null;
   const channel=port=event.ports[0];
   channel.onmessage=async ({data})=>{
-    if (channel!==port) return;
+    if (channel!==port || stopped) return;
     if (typeof data.navigate==='string' && data.navigate.length<2048) return show(data.navigate);
     const {path,body,intent}=data.request||{};
     if (typeof path!=='string'||!path.startsWith('/api/')) return;
-    try { channel.postMessage({id:data.id,...await post({path,body,intent})}); }
-    catch(e) {
-      if (who!==token() || e.message.startsWith('登录')) stop('登录已变化，请重新进入。');
-      else channel.postMessage({id:data.id,status:503,value:{error:'连接中断，请重试。'}});
+    try {
+      const response=await post({path,body,intent});
+      if (response && channel===port) channel.postMessage({id:data.id,...response});
+    } catch {
+      if (who!==token()) stop(login);
+      else channel.postMessage({id:data.id,status:503,value:{error:'连接中断，请核对当前状态后重试。'}});
     }
   };
 });
-window.addEventListener('storage',()=>{if(who!==token())stop('登录已变化，请重新进入。');});
+window.addEventListener('storage',()=>{if(who!==token())stop(login);});
 window.addEventListener('pagehide',()=>stop('请重新进入。'));
 async function recheck() {
   if (stopped || !page || document.hidden) return;
@@ -63,7 +92,8 @@ async function recheck() {
     const response=await fetch('/kline-tea/card',{method:'POST',credentials:'omit',redirect:'error',
       headers:{Authorization:'Bearer '+who,'Content-Type':'application/json'},body:'{}',
       signal:AbortSignal.timeout(10000)});
-    if (!response.ok || who!==token()) stop('登录或权限已变化，请重新进入。');
+    if (who!==token() || response.status===401) stop(login);
+    else if (!response.ok) stop('无法确认当前权限，请重新进入。');
   }
   catch { stop('无法确认当前权限，请重新进入。'); }
 }
@@ -72,8 +102,16 @@ if (/* preview */ false) {
   setInterval(recheck,30000);
 }
 window.addEventListener('pageshow',e=>{if(e.persisted)location.reload();});
-post({path:'/'}).then(({value})=>{
-  if (!value.page) return stop(value.error||'茶话会暂时不可用。');
-  page=value.page; show('');
-}).catch(()=>stop(who?'连接中断，请刷新重试。':'请回到 4399 登录后再进入。'));
+async function enter() {
+  if (!who) return stop(login);
+  if (!installTeaCompatibility() || !window.MessageChannel || !window.fetch) return stop(unsupported);
+  let response;
+  try { response=await post({path:'/'}); }
+  catch { return stop(failed); }
+  if (!response) return;
+  if (response.status!==200 || typeof response.value?.page!=='string') return stop(failed);
+  page=response.value.page;
+  show('');
+}
+enter();
 </script></html>

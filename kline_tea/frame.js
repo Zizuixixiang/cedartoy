@@ -41,13 +41,102 @@ teaPort.port1.onmessage=({data})=>{
 window.fetch=(path,options={})=>new Promise((resolve,reject)=>{
   const id=crypto.randomUUID();
   const body=options.body===undefined?undefined:JSON.parse(options.body);
-  const intent=teaIntent;
+  const intent=path.startsWith('/api/tea-art/')?undefined:teaIntent;
   if (intent && /\/api\/(replays|solo\/watch|tea-notes|duel-gallery|training)\b/.test(path)) teaIntent='';
   teaPending.set(id,resolve);
   options.signal?.addEventListener('abort',()=>{teaPending.delete(id);reject(options.signal.reason);},{once:true});
   teaPort.port1.postMessage({id,request:{path,body,intent}});
 });
 window.parent.postMessage({ready:window.__teaNonce},'*',[teaPort.port2]);
+
+// The pinned UI constructs both HTML images and layered SVG <image>s synchronously.
+// Use a transparent local URL until a connected image is near the viewport.
+const teaArtPrefix='data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7#tea-';
+const teaArtCache=new Map();
+function teaArtUrl(key) {
+  if (key.startsWith('phone-') && !teaPhoneArt.has(key)) key=key.slice(6);
+  return teaArtPrefix+key;
+}
+function teaReadArt(key) {
+  if (!teaArtCache.has(key)) {
+    const read=async()=>{
+      const response=await fetch('/api/tea-art/'+key,{signal:AbortSignal.timeout(20000)});
+      if (!response.ok) throw Error();
+      const {image}=await response.json();
+      if (!/^data:image\/(webp|png);base64,/.test(image)) throw Error();
+      return image;
+    };
+    // Share in-flight reads between layers and rerenders. Never cache a failure.
+    teaArtCache.set(key,read().catch(err=>{teaArtCache.delete(key);throw err;}));
+  }
+  return teaArtCache.get(key);
+}
+function teaArtAttr(node) { return node.localName==='image'?'href':'src'; }
+async function teaPaint(node) {
+  const attr=teaArtAttr(node), url=node.getAttribute(attr);
+  if (!url?.startsWith(teaArtPrefix)) return;
+  const key=url.slice(teaArtPrefix.length);
+  const current=()=>node.isConnected && node.getAttribute(attr)===url;
+  try {
+    const image=await teaReadArt(key);
+    if (current()) {
+      node.removeAttribute('data-tea-retry');
+      node.setAttribute(attr,image);
+    }
+  } catch {
+    if (!current()) return;
+    // A failed mobile/thumbnail read can use the same approved full-size art.
+    const fallback=key.replace(/^(phone|display)-/,'');
+    if (fallback!==key) node.setAttribute(attr,teaArtUrl(fallback));
+    else if (!node.hasAttribute('data-tea-retry')) {
+      node.setAttribute('data-tea-retry','');
+      setTimeout(()=>{if (current()) teaWatchArt(node);},1500);
+    }
+  }
+}
+const teaVisible=window.IntersectionObserver && new IntersectionObserver(entries=>{
+  for (const {target,isIntersecting} of entries) {
+    if (!isIntersecting) continue;
+    teaVisible.unobserve(target);
+    teaPaint(target);
+  }
+},{rootMargin:'160px'});
+function teaWatchArt(node) {
+  if (!node.getAttribute(teaArtAttr(node))?.startsWith(teaArtPrefix)) return;
+  if (!node.isConnected) teaVisible?.unobserve(node);
+  else if (teaVisible && node.closest('#gallery-dialog')) teaVisible.observe(node);
+  else teaPaint(node);
+}
+const teaArtSelector='img[src^="data:image/gif"],image[href^="data:image/gif"]';
+function teaScanArt(nodes) {
+  for (const node of nodes) {
+    if (node.nodeType!==1) continue;
+    if (node.matches(teaArtSelector)) teaWatchArt(node);
+    for (const child of node.querySelectorAll(teaArtSelector)) teaWatchArt(child);
+  }
+}
+const teaArtObserver=new MutationObserver(records=>{
+  for (const record of records) {
+    if (record.type==='attributes') teaWatchArt(record.target);
+    else {
+      teaScanArt(record.removedNodes);
+      teaScanArt(record.addedNodes);
+    }
+  }
+});
+document.addEventListener('DOMContentLoaded',()=>{
+  // Chart and price updates do not need a document-wide observer.
+  const roots=document.querySelectorAll('#award,#gallery-dialog,#gallery-image-dialog');
+  for (const root of roots)
+    teaArtObserver.observe(root,{childList:true,subtree:true,attributeFilter:['src','href']});
+  teaScanArt(roots);
+});
+window.addEventListener('online',()=>{
+  for (const node of document.querySelectorAll('[data-tea-retry]')) {
+    node.removeAttribute('data-tea-retry');
+    teaWatchArt(node);
+  }
+});
 
 // Keep the original form and submission handler. Own history uses a separate
 // account-scoped read, never the household board or a staff route.

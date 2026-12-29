@@ -702,3 +702,36 @@ class Integration(unittest.TestCase):
             self.assertEqual(item["status"], "已结单")
             self.assertEqual([r["body"] for r in item["replies"]], [expected["body"]])
             self.assertNotIn("ref", item)
+
+    @unittest.skipUnless(os.geteuid() == 0, "requires a root-owned disposable gate")
+    def test_private_art(self):
+        self.private_preview()
+        initial = self.web("/")
+        self.assertLess(len(json.dumps(initial, ensure_ascii=False).encode()), 1_000_000)
+        self.assertIn("connect-src 'none'", initial["page"])
+        self.assertNotIn("warmAwardArt", initial["page"])
+        self.assertNotIn("/art/settlement/", initial["page"])
+        self.assertEqual(self.http(stats.PAGE+"/compat.js", method="GET")[0], 404)
+
+        path = "/api/tea-art/"
+        for key in ("display-layer-flat", "phone-layer-flat", "layer-flat", "flowers",
+                    "duo-1", "duel-PP01", "construction-head"):
+            image = self.web(path+key)["image"]
+            self.assertTrue(image.startswith("data:image/webp;base64,UklGR"))
+            self.assertNotIn(image, initial["page"])
+        self.assertFalse(list((self.runtime / "review/saves").iterdir()))
+        with stats.report_db(server) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM usage").fetchone()[0], 0)
+
+        asset = path + "layer-flat"
+        for key in ("", "__proto__", "constructor", "unknown", "../profiles", "layer-flat?x", "%2e%2e"):
+            self.web(path+key, code=400)
+        self.web(asset, {}, code=400)
+        for uid in (None, 12, 13, 14):
+            response = self.web(asset, who=uid, code=401 if uid is None else 403)
+            self.assertEqual(set(response), {"error"})
+        self.assertEqual(self.http(tea.PAGE+"game", method="GET")[0], 404)
+        self.assertEqual(self.http(tea.PAGE+"game", 11, dict(path=asset),
+                                   headers={"Origin":"https://wrong.invalid"})[0], 403)
+        self.config.unlink()
+        self.web(asset, code=404)

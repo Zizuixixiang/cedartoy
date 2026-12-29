@@ -2,24 +2,43 @@
 <html lang="zh-CN"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>4399 · CEDAR TOY</title>
-<p role="status">正在核验登录状态…</p><a href="/">返回 4399</a>
+<style>
+body{margin:12vh auto;padding:16px;max-width:32rem;background:#f6f2ee;color:#27231f;font:14px/1.5 system-ui,sans-serif}
+a{color:#245d60;display:inline-block;padding:12px 0}
+button{font:inherit;min-height:44px;padding:6px 12px;margin-right:16px;border:1px solid #ddd4ca;border-radius:6px;background:white;color:inherit;cursor:pointer}
+</style>
+<p role="status">正在核验登录状态…</p><button hidden>重试</button><a href="/">返回 4399</a>
 <script>
 (async () => {
+  const retry = document.querySelector('button');
+  retry.onclick = () => { retry.disabled = true; location.reload(); };
+  function fail(message) {
+    document.querySelector('p').textContent = message;
+    retry.hidden = false;
+  }
+  const login = '请返回 4399 登录后重新进入。';
   const token = () => localStorage.getItem('cedartoy_token');
-  const who = token();
+  let who;
+  try { who = token(); }
+  catch { return fail('浏览器无法读取登录状态，请允许本地存储。'); }
+  if (!who) return fail(login);
+  if (!window.AbortController || !window.fetch) return fail('浏览器版本过低，请更新后重试。');
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 10000);
   try {
-    if (!who) throw Error();
     const response = await fetch(location.pathname, {method:'POST', credentials:'omit',
-      cache:'no-store', redirect:'error', signal:AbortSignal.timeout(10000),
+      cache:'no-store', redirect:'error', signal:controller.signal,
       headers:{Authorization:'Bearer '+who,'Content-Type':'application/json'}, body:'{}'});
+    if (response.status === 401) return fail(login);
+    if ([403,404].includes(response.status)) return fail('入口不可用，请返回 4399 核验权限。');
     if (!response.ok || !response.headers.get('Content-Type')?.startsWith('text/html')) throw Error();
     const html = await response.text();
-    if (token() !== who) throw Error();
+    if (token() !== who) return fail('登录已变化，请重新进入。');
     document.open();
     document.write(html);
     document.close();
   } catch {
-    document.querySelector('p').textContent = '入口不可用，请返回 4399 核验登录状态。';
-  }
+    fail('页面加载失败，请检查网络后重试。');
+  } finally { clearTimeout(timer); }
 })();
 </script></html>
