@@ -256,7 +256,9 @@ def bindings(accounts, owners, end):
     """One pass over current, unambiguous bindings. Old schemas lack a reliable start."""
     result = {}
     with closing(stats.read_only(accounts)) as db:
-        if "created_at" not in _columns(db, "user_bindings"):
+        if not {"id", "human_user_id", "ai_user_id", "created_at"} <= _columns(db, "user_bindings"):
+            return result
+        if "deletion_requested_at_epoch" not in _columns(db, "toy_users"):
             return result
         for bid, h, ai, raw in db.execute("""
                 SELECT b.id,h.id,a.id,b.created_at FROM user_bindings b
@@ -264,6 +266,8 @@ def bindings(accounts, owners, end):
                 JOIN toy_users a ON a.id=b.ai_user_id AND a.is_ai=1
                 WHERE h.deleted_at IS NULL AND a.deleted_at IS NULL
                 AND h.deletion_requested_at_epoch IS NULL AND a.deletion_requested_at_epoch IS NULL
+                AND b.ai_user_id NOT IN (SELECT ai_user_id FROM user_bindings
+                    WHERE ai_user_id IS NOT NULL GROUP BY ai_user_id HAVING count(*) > 1)
                 AND b.human_user_id IN (SELECT value FROM json_each(?))""",
                 (json.dumps([uid for uid, machine in owners.items() if not machine]),)):
             if owners.get(ai) != 1 or type(bid) is not int or bid <= 0:
@@ -302,22 +306,39 @@ def tea_days(accounts, owners, start, end, mark, *, runtime, review):
         if runtime is None or os.getenv("KLINE_TEA_MODE") in ("review", "preview"):
             return
         root = Path(runtime)
-        if not root.is_absolute() or root == kline_tea.preview.RUNTIME:
+        if not root.is_absolute() or root.is_relative_to(kline_tea.preview.RUNTIME):
             raise ValueError("须指定茶话会正式运行根的绝对路径")
         path = root / "production" / "analytics.sqlite"
         actors = {(kline_tea.actor_key(uid), "ai" if ai else "human"): uid for uid, ai in owners.items()}
-    if not actors or path.resolve() != path or not path.is_file() or path.stat().st_nlink != 1:
+    try:
+        if not actors or path.resolve() != path or not path.is_file() or path.stat().st_nlink != 1:
+            raise OSError
+        _tea_usage(path, actors, start, end, mark)
+        if review and gate.config() != settings:
+            raise ValueError("茶话会私测授权已变化")
+    except (OSError, sqlite3.Error):
         logging.warning("年报茶话会独立来源不可用，保留通用采集")
-        return
+
+
+def _tea_usage(path, actors, start, end, mark):
     # Minutes are floored Unix seconds. An incomplete final minute could
     # contain actions beyond the preview cutoff. Keep only the last proof/day.
     with closing(stats.read_only(path)) as db:
         db.execute("PRAGMA trusted_schema=OFF")
-        for actor, role, minute in db.execute("""
-                SELECT actor,role,max(minute) FROM usage
-                WHERE active=1 AND typeof(minute)='integer' AND minute%60=0
+        if {"cmd", "feature"} <= _columns(db, "usage"):
+            from kline_tea.stats import activity_source
+            source = activity_source(db)
+        else:
+            source = "SELECT actor,role,minute AS first_minute,minute AS last_minute FROM usage WHERE active=1"
+        rows = db.execute(f"""
+                WITH signals AS ({source}), activity AS (
+                    SELECT actor,role,first_minute AS minute FROM signals
+                    UNION ALL SELECT actor,role,last_minute FROM signals WHERE last_minute!=first_minute)
+                SELECT actor,role,max(minute) FROM activity
+                WHERE typeof(minute)='integer' AND minute%60=0
                   AND minute>=? AND minute<=? AND role IN ('human','ai')
-                GROUP BY actor,role,(minute+28800)/86400""", (start, end-60)):
+                GROUP BY actor,role,(minute+28800)/86400""", (start, end-60))
+        for actor, role, minute in rows:
             uid = actors.get((actor, role))
             if uid is not None:
                 mark(uid, "kline_tea", minute)

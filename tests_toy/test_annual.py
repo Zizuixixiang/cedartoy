@@ -1618,3 +1618,111 @@ class AnnualTests(unittest.TestCase):
         self.assertIn("K线茶话会",[g["name"] for g in h["games"]])
         self.assertEqual(next(g["days"] for g in self.mcp(30,"report")["games"]
                               if g["name"]=="K线茶话会"),1)
+
+    def archived(self):
+        with sqlite3.connect(self.accounts) as db:
+            return {uid: json.loads(report) for uid, report in db.execute(
+                "SELECT user_id,report FROM annual_reports WHERE year=2026")}
+
+    def preview_reports(self):
+        with sqlite3.connect(self.snapshot) as db:
+            obj = json.loads(db.execute("SELECT payload FROM snapshot").fetchone()[0])
+        return {21: obj["human"], **{row["ai_id"]: row["ai"] for row in obj["bindings"]}}
+
+    def test_tea_days_and_hour_badges(self):
+        from kline_tea import actor_key
+        self.main_games()
+        root = self.root/"tea"
+        folder = root/"production"
+        folder.mkdir(parents=True)
+        analytics = folder/"analytics.sqlite"
+        first = from_bj("2026-01-01")
+        oct1 = from_bj("2026-10-01")
+        with sqlite3.connect(analytics) as db:
+            db.execute("CREATE TABLE usage(minute INTEGER, actor TEXT, role TEXT, active INTEGER)")
+            db.executemany("INSERT INTO usage VALUES(?,?,?,?)", [
+                (minute, actor_key(9), "ai", 1)
+                for minute in (first-60, first, oct1, oct1+60, END-60, END, END-61)])
+            db.executemany("INSERT INTO usage VALUES(?,?,?,?)", [
+                (oct1+86400,actor_key(9),"human",1), (oct1+86400,actor_key(9),"ai",0),
+                (oct1+86400,actor_key(21),"human",1), (oct1,actor_key(40),"human",1)])
+        with sqlite3.connect(self.sessions) as db:
+            db.executemany("INSERT INTO game_activity_events VALUES(?,'kline_tea','9','ai','play')",
+                           [(oct1+d*86400+h*3600,) for d in range(3) for h in (0,4,5,7)])
+        self.collect(START, END)
+        with patch.dict(os.environ, KLINE_TEA_MODE="preview"):
+            annual_records.tea_days(self.accounts, {9:1}, first, END, self.fail, runtime=root, review=False)
+        with self.assertLogs(level="WARNING"):
+            annual_records.tea_days(self.accounts, {9:1}, first, END, self.fail,
+                                    runtime=self.root/"absent", review=False)
+        self.assertFalse((self.root/"absent").exists())
+        before = analytics.read_bytes()
+        job.generate(self.accounts,self.sessions,self.stats,self.key,2026,now=END,duel=self.duel,
+                     tarot=self.tarot,kline_runtime=root)
+        self.assertEqual(analytics.read_bytes(), before)
+        reports = self.archived()
+        ai = reports[9]
+        self.assertEqual((ai["title"],ai["game_count"],ai["active_days"]),("K线品茶师",1,5))
+        self.assertEqual(ai["months"][1],dict(month=10,active_days=3,top="K线茶话会",days=3))
+        self.assertEqual(ai["games"][0]["days"],5)
+        self.assertEqual({b["name"] for b in ai["badges"] if "3 天在" in b["reason"]},
+                         {"凌晨的常客","早起的鸟儿"})
+        self.assertIn("K线茶话会",ai["moment"])
+        self.assertEqual([g["days"] for g in reports[21]["games"] if g["id"]=="kline_tea"],[1])
+        for uid in (30, 40):
+            self.assertNotIn("kline_tea", str(reports[uid]))
+
+    def test_tea_private_roster_and_formal_separation(self):
+        import kline_tea
+        self.main_games()
+        self.prepare_preview()
+        root = self.root/"private-tea"
+        folder = root/"review"
+        folder.mkdir(parents=True)
+        gate = kline_tea.preview
+        with sqlite3.connect(self.accounts) as db:
+            db.execute("UPDATE toy_users SET is_admin=1 WHERE id IN (21,30,40)")
+        with patch.object(gate,"RUNTIME",root), patch.object(gate,"config",return_value=(21,b"x"*32)) as grant:
+            actors = {uid:gate.roster(server,uid)["actor"] for uid in (21,30,40)}
+            with sqlite3.connect(folder/"analytics.sqlite") as db:
+                db.execute("CREATE TABLE usage(minute INTEGER, actor TEXT, role TEXT, active INTEGER)")
+                db.executemany("INSERT INTO usage VALUES(?,?,?,1)", [
+                    (self.cutoff-60,actors[30],"ai"), (self.cutoff,actors[30],"ai"),
+                    (self.cutoff-86400,actors[30],"human"), (self.cutoff-86400,actors[40],"ai"),
+                    (self.cutoff-86400,kline_tea.actor_key(21),"human")])
+            with sqlite3.connect(self.accounts) as db:
+                db.execute("UPDATE toy_users SET is_admin=0 WHERE id=40")
+            self.build_preview(refresh=True,expand_bindings=True,kline_review=True)
+            reports = self.preview_reports()
+            self.assertEqual([g["days"] for g in reports[30]["games"] if g["id"]=="kline_tea"],[1])
+            for uid in (21, 40, 9):
+                self.assertNotIn("kline_tea",str(reports[uid]))
+            with self.assertRaises(ValueError):
+                self.build_preview(refresh=True,kline_review=True,kline_runtime=root)
+            grant.return_value = (16,b"x"*32)
+            self.build_preview(refresh=True,kline_review=True)
+            self.assertNotIn("kline_tea",str(self.preview_reports()))
+            grant.reset_mock()
+            self.collect(self.cutoff, END)
+            self.generate()
+            grant.assert_not_called()
+            self.assertNotIn("kline_tea",str(self.archived()))
+
+    def test_tea_web_activity_and_old_signals_share_a_day(self):
+        tea = self.root / "tea.sqlite"
+        first = from_bj("2026-10-02")
+        with sqlite3.connect(tea) as db:
+            db.execute("CREATE TABLE usage(minute, actor, role, cmd, feature, active)")
+            db.execute("CREATE TABLE web_activity(first_minute, last_minute, actor, feature)")
+            db.executemany("INSERT INTO usage VALUES(?,?,?,?,?,1)", [
+                (first, "h", "human", "web.move", ""),
+                (first+86400, "h", "human", "web.status", ""),
+                (first, "a", "ai", "game_move", "")])
+            db.executemany("INSERT INTO web_activity VALUES(?,?,?,?)", [
+                (first, first+60, "h", ""), (first+60, first+120, "h", "notes"),
+                (first+172800, first+172920, "h", ""), (first, first, "a", "")])
+        seen = []
+        annual_records._tea_usage(tea, {("h","human"):21, ("a","ai"):30}, first, first+172860,
+                                  lambda uid, game, at: seen.append((uid, game, at)))
+        self.assertCountEqual(seen, [(21,"kline_tea",first+120),(21,"kline_tea",first+172800),
+                                     (30,"kline_tea",first)])
