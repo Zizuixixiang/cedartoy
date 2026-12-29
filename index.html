@@ -10375,7 +10375,8 @@
         if (!privateCard) {
           privateCard = game;
           games.push(game);
-          homepageGames.unshift(game);
+          homepageGames.push(game);
+          homepageGames.sort(compareHomepageGames);
           renderGames();
         }
       } catch {
