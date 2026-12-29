@@ -97,14 +97,15 @@ def _dispatch(db, data, links, role, action, params, catalog):
         return {"options": catalog()}
     if action == "years":
         return dict(years=[2026], pending=None)
-    year = params.get("year", 2026 if action == "report" else None)
+    year = params.get("year", 2026 if action in ("report", "poster") else None)
     if type(year) is not int or year != 2026:
         raise annual.Error("这一年的个人报告尚未归档或不在册。", 404)
-    if action == "report":
+    if action in ("report", "poster"):
         own = links[0]["ai"] if role == "ai" else data["human"]
-        partners = [dict(pair=row["pair"], name=(data["human"] if role == "ai" else row["ai"])["profile"]["name"])
-                    for row in links]
-        return dict(year=year, **own, partners=partners)
+        pairs = [dict(binding(row), year=year, human_id=data["allow"]["human_id"], pair=row["pair"],
+                      name=(data["human"] if role == "ai" else row["ai"])["profile"]["name"])
+                 for row in links]
+        return annual._report(db, dict(own, year=year), pairs, action, params)
     selected = next((row for row in links if row["pair"] == params.get("pair")), None)
     if not selected:
         raise annual.Error("绑定已变化，请重新打开年报。", 403)
@@ -131,14 +132,13 @@ def execute(user, action, params, db_connect, catalog):
                 active = active_bindings(src, allow["human_id"])
                 if not active or (role == "ai" and uid not in active):
                     return None
-                db.execute("BEGIN" if action in ("years", "report", "status", "options") else "BEGIN IMMEDIATE")
+                db.execute("BEGIN" if action in ("years", "report", "poster", "status", "options") else "BEGIN IMMEDIATE")
                 data = _read(db, allow)
                 links = [row for row in data["bindings"] if (role == "human" or row["ai_id"] == uid)
                          and active.get(row["ai_id"]) == binding(row)]
                 if not links:
                     return None
-                if action != "report":
-                    result = _dispatch(db, data, links, role, action, params, catalog)
+                result = _dispatch(db, data, links, role, action, params, catalog)
                 # Recheck after any lock wait or decryption. A different pair's
                 # revocation must not block this exchange or the surviving list.
                 active = active_bindings(src, allow["human_id"])
@@ -146,8 +146,9 @@ def execute(user, action, params, db_connect, catalog):
                 if not links:
                     raise ValueError("预览已失效")
                 if action == "report":
-                    result = _dispatch(db, data, links, role, action, params, catalog)
-                elif action not in ("years", "options") and not any(row["pair"] == params.get("pair") for row in links):
+                    authorized = {row["pair"] for row in links}
+                    result["partners"] = [p for p in result["partners"] if p["pair"] in authorized]
+                elif action not in ("years", "options", "poster") and not any(row["pair"] == params.get("pair") for row in links):
                     raise annual.Error("绑定已变化，请重新打开年报。", 403)
                 now = annual.datetime.now(annual.BJ)
                 if (now.year != 2026 or data["generated"] > now.timestamp()

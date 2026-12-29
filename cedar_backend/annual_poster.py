@@ -1,4 +1,5 @@
 """Short-lived access to a single machine's printable annual summary."""
+from dataclasses import dataclass
 from datetime import timedelta
 import hashlib
 import json
@@ -15,7 +16,44 @@ HEADERS = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
            "X-Content-Type-Options": "nosniff", "Cross-Origin-Resource-Policy": "same-origin"}
 LIMIT = 4096
 _lock = threading.Lock()
-_links = {}  # token digest -> (deadline, owner, year, snapshot digest), never images or reports
+_links = {}  # token digest -> (deadline, owner, year, scope, snapshot digest)
+
+
+@dataclass(frozen=True)
+class _Scope:
+    binding: bytes | None
+    pin_handle: bool
+    letters: bool
+    pair_badges: bool
+    matched: bool
+
+
+def _identity(pair, pin_handle):
+    if not pair:
+        return None
+    fields = [pair[k] for k in ("year", "binding_id", "human_id", "ai_id", "bound_at")]
+    # Pin an existing pair even when no letters were shared. A first report
+    # read may legitimately create a handle where there was none at issue.
+    if pin_handle:
+        fields.append(pair["pair"])
+    return hashlib.sha256(json.dumps(fields).encode()).digest()
+
+
+def _select(pairs, params, scope):
+    if scope is not None:
+        if scope.binding is None:
+            return None
+        selected = next((p for p in pairs if _identity(p, scope.pin_handle) == scope.binding), None)
+    elif "pair" in params:
+        handle = params["pair"]
+        selected = next((p for p in pairs if p["pair"] and p["pair"] == handle), None)
+    elif len(pairs) > 1:
+        raise annual.Error("请从本人年报的 partners 中指定一个 pair。")
+    else:
+        return pairs[0] if pairs else None
+    if selected is None:
+        raise annual.Error("绑定已变化，请重新打开年报。", 403)
+    return selected
 
 
 def _fields(row, *, text=(), counts=(), flags=()):
@@ -56,29 +94,62 @@ def _project(source):
         data.update(_fields(source, counts=("peak_month",)))
         data["months"] = [_fields(m, counts=("month", "active_days")) for m in source["months"]
                           if m["month"] == data["peak_month"]][:1]
-    if source.get("preview"):
-        as_of = source["preview"]["as_of"]
-        if not isinstance(as_of, str):
-            raise ValueError
-        data["preview"] = {"as_of": as_of[:16]}
     return data
+
+
+def prepare(db, own, pairs, params):
+    """Resolve the sharing scope inside the same transaction as the report."""
+    scope = params.get("_scope")
+    pair = _select(pairs, params, scope)
+    data = _project(own)
+    badges = annual._badges(own.get("badges"))
+    shared = annual._pair_badges(own, pair) if pair and (not scope or scope.pair_badges) else []
+    # Pin the mutable award separately. An older link must not acquire the
+    # later reveal, even when it already included static pair awards.
+    match = annual._revealed_badge(db, pair) if pair and (not scope or scope.matched) else None
+    printed = badges + shared + ([match] if match else [])
+    data["badges"] = list(dict.fromkeys(b["name"] for b in printed))
+    if gold := [b["name"] for b in printed if b.get("gold")]:
+        data["gold"] = gold
+    include = scope.letters if scope else params.get("include_letters", True)
+    if include and pair and pair["pair"]:
+        letters = annual._exchange(db, pair, "ai", "letter", "poster", {}, ())
+        if letters:
+            data["letters"] = _fields(letters, text=("text", "peer_text", "peer_name"))
+    if scope is None:
+        pin = bool(pair and pair["pair"])
+        scope = _Scope(binding=_identity(pair, pin), pin_handle=pin,
+                       letters="letters" in data, pair_badges=bool(shared), matched=bool(match))
+    elif (scope.letters != ("letters" in data) or scope.pair_badges != bool(shared)
+          or scope.matched != bool(match)):
+        raise annual.Error("海报分享内容已失效。", 403)
+    return dict(data=data, scope=scope, shared=[b["name"] for b in shared])
 
 
 def _snapshot(uid, params, db_connect):
     try:
-        source = annual._dispatch({"id": uid, "is_ai": True}, "poster", params, db_connect, tuple)
-        data = _project(source)
-        # A rebuilt preview or new binding must not upgrade an old link.
-        binding = source["partners"][0]["pair"] if "preview" in data else None
-        stamp = hashlib.sha256(json.dumps([binding, data], sort_keys=True).encode()).digest()
-        return data, stamp
+        result = annual._dispatch({"id": uid, "is_ai": True}, "poster", params, db_connect, tuple)
+        data = result["data"]
+        if "preview" in result:
+            as_of = result["preview"]["as_of"]
+            if not isinstance(as_of, str):
+                raise ValueError
+            data["preview"] = {"as_of": as_of[:16]}
+        stamp = hashlib.sha256(json.dumps(
+            [result["shared"], data], sort_keys=True).encode()).digest()
+        return data, result["scope"], stamp
     except (KeyError, IndexError, TypeError, ValueError, AttributeError, RecursionError):
         raise annual.Error("海报暂时无法生成。", 503) from None
 
 
 def issue(user, params, db_connect):
     uid = int(user["id"])
-    data, stamp = _snapshot(uid, params, db_connect)
+    annual._validate("poster", params)
+    if type(params.get("include_letters", True)) is not bool:
+        raise annual.Error("include_letters 只能为 true 或 false。")
+    # A caller can select a public handle, never supply the server's replay scope.
+    request = {k: params[k] for k in ("year", "pair", "include_letters") if k in params}
+    data, scope, stamp = _snapshot(uid, request, db_connect)
     token = secrets.token_urlsafe(32)
     with _lock:
         now = annual.datetime.now(annual.BJ)
@@ -92,7 +163,7 @@ def issue(user, params, db_connect):
             del _links[key]
         if len(_links) >= LIMIT:
             raise annual.Error("海报链接暂时已满，请稍后重试。", 503)
-        _links[hashlib.sha256(token.encode()).digest()] = (deadline, uid, data["year"], stamp)
+        _links[hashlib.sha256(token.encode()).digest()] = (deadline, uid, data["year"], scope, stamp)
     return {"url": ORIGIN + PAGE + "#" + token, "expires_at": deadline.isoformat()}
 
 
@@ -104,13 +175,13 @@ def _redeem(token, db_connect):
         link = _links.get(key)
         if not link:
             return None
-        deadline, uid, year, stamp = link
+        deadline, uid, year, scope, stamp = link
         if deadline <= annual.datetime.now(annual.BJ):
             del _links[key]
             return None
     # Re-run account, archive and preview checks outside the cache lock.
     try:
-        data, current = _snapshot(uid, {"year": year}, db_connect)
+        data, _, current = _snapshot(uid, {"year": year, "_scope": scope}, db_connect)
     except annual.Error:
         current = None
     with _lock:

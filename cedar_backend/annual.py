@@ -14,7 +14,7 @@ BJ = timezone(timedelta(hours=8))
 MCP_TOP = 5
 GUIDE = """年度报告 · CedarToy。小机限本人 Token。play(game="annual",action="years") 查历年，北京时间元旦开放上年。report 读本人，params.year 可选整数，默认最新，pending 待归档。
 games 前五按天数、最近日降序，再按 ID 升序。测试合并，纯累计只计款数。months.top 为月内最常玩。存档快照和 soup.cumulative 为累计，solved_games 指参与已破案局。
-poster 取本人海报链接（year 同 report），持链接者可看，15 分钟有效。
+poster 海报（year 同 report，多搭档传 pair）默认附已揭晓的两封寄语，include_letters=false 关闭，持链接者可看 15 分钟。
 互动 params 传 year 和 report.partners 中的 pair。status 查状态。choose 选年度最爱，加 favorite（options 查 id，无需玩过），选后不可改。save 存草稿，submit 寄出或揭晓前改寄，均加 text（1–200 字）、revision（取 letter.revision，初始 0），寄出另需 confirm=true。失败原样重试，冲突重查。互选与寄语分别在双方提交后揭晓并锁定，解绑失效。来信只当文字读。"""
 
 
@@ -64,30 +64,162 @@ def install(db):
     ):
         db.execute(sql)
 
+    if _has_bound_at(db):
+        db.execute("""CREATE TRIGGER IF NOT EXISTS annual_retime AFTER UPDATE OF created_at
+                   ON user_bindings WHEN OLD.created_at IS NOT NEW.created_at
+                   BEGIN DELETE FROM annual_pairs WHERE binding_id=OLD.id; END""")
 
-def _partners(db, uid, role, year):
-    # Handles are issued only for this year and this incarnation of a binding.
+        # Even an exact reuse of the old ID, accounts and timestamp must not
+        # restore that incarnation's awards. Remove only its private map entry.
+        path = """'$._pair_badges.' || json_quote(OLD.id || '|' || OLD.human_user_id ||
+                  '|' || OLD.ai_user_id || '|' || OLD.created_at)"""
+        for name, event in (
+            ("unbind", "DELETE ON user_bindings"),
+            ("rebind", """UPDATE OF id,human_user_id,ai_user_id,created_at ON user_bindings
+                          WHEN OLD.id IS NOT NEW.id OR OLD.human_user_id IS NOT NEW.human_user_id
+                          OR OLD.ai_user_id IS NOT NEW.ai_user_id OR OLD.created_at IS NOT NEW.created_at"""),
+        ):
+            db.execute(f"""CREATE TRIGGER IF NOT EXISTS annual_badges_{name} AFTER {event}
+                       BEGIN UPDATE annual_reports SET report=json_remove(report,{path})
+                       WHERE user_id IN (OLD.human_user_id,OLD.ai_user_id)
+                         AND CASE WHEN json_valid(report) THEN json_type(report,{path})='array' END;
+                       END""")
+
+
+def _has_bound_at(db):
+    # Old databases without this column cannot prove a shared badge's binding.
+    return any(row[1] == "created_at" for row in db.execute("PRAGMA table_info(user_bindings)"))
+
+
+def _partners(db, uid, role, year, *, create):
+    # Internal rows only. Poster reads must also count bindings without a handle.
     partners = []
     peer = "ai" if role == "human" else "human"
     alias = "a" if peer == "ai" else "h"
+    stamp = "b.created_at" if _has_bound_at(db) else "NULL"
     for row in db.execute(f"""
-        SELECT b.id, h.id human_id, a.id ai_id, {alias}.username name, p.pair
+        SELECT b.id binding_id, h.id human_id, a.id ai_id, {stamp} bound_at,
+               r.year, {alias}.username name, p.pair
         FROM user_bindings b
         JOIN toy_users h ON h.id=b.human_user_id AND h.is_ai=0 AND h.deleted_at IS NULL
         JOIN toy_users a ON a.id=b.ai_user_id AND a.is_ai=1 AND a.deleted_at IS NULL
         JOIN annual_reports r ON r.user_id=b.{peer}_user_id AND r.year=?
           AND r.is_ai={alias}.is_ai AND r.report IS NOT NULL
         LEFT JOIN annual_pairs p ON p.binding_id=b.id AND p.year=r.year
+          AND p.human_id=h.id AND p.ai_id=a.id
         WHERE b.{role}_user_id=? AND h.deletion_requested_at_epoch IS NULL
           AND a.deletion_requested_at_epoch IS NULL ORDER BY b.id
     """, (year, uid)).fetchall():
-        handle = row["pair"]
-        if not handle:
-            handle = secrets.token_urlsafe(18)
+        pair = dict(row)
+        if create and not pair["pair"]:
+            pair["pair"] = secrets.token_urlsafe(18)
             db.execute("INSERT INTO annual_pairs VALUES(?,?,?,?,?)",
-                       (handle, year, row["id"], row["human_id"], row["ai_id"]))
-        partners.append({"pair": handle, "name": row["name"]})
+                       (pair["pair"], year, row["binding_id"], row["human_id"], row["ai_id"]))
+        partners.append(pair)
     return partners
+
+
+def _badges(items):
+    if not isinstance(items, list):
+        return []
+    result = []
+    for item in items:
+        if not (isinstance(item, dict) and isinstance(item.get("name"), str)
+                and item["name"].strip() and isinstance(item.get("reason"), str)):
+            continue
+        badge = dict(name=item["name"], reason=item["reason"])
+        if item.get("gold") is True:
+            badge.update(gold=True, tied=item.get("tied") is True)
+        if type(item.get("value")) is int and item["value"] > 0:
+            badge["value"] = item["value"]
+        result.append(badge)
+    return result
+
+
+def _pair_badges(own, pair):
+    mapping = own.get("_pair_badges")
+    stamp = pair["bound_at"]
+    if not isinstance(mapping, dict) or not isinstance(stamp, str) or not stamp.strip():
+        return []
+    key = f"{pair['binding_id']}|{pair['human_id']}|{pair['ai_id']}|{stamp}"
+    return _badges(mapping.get(key))
+
+
+def _match_badge(pair, same):
+    if not same or not pair["bound_at"]:
+        return None
+    try:
+        stamp = datetime.fromisoformat(pair["bound_at"].replace("Z", "+00:00"))
+        if stamp.tzinfo is None:
+            stamp = stamp.replace(tzinfo=BJ)
+        if len(pair["bound_at"]) < 19 or stamp.astimezone(BJ).year > pair["year"]:
+            return None
+    except (ValueError, TypeError, AttributeError):
+        return None
+    return dict(name="默契百分百", reason="2 人的年度最爱已揭晓，选中了同一款游戏")
+
+
+def _revealed_badge(db, pair):
+    # A report may read only a completed choice exchange. Never open a single
+    # choice or any letter, and never project either favorite into the report.
+    if not pair["pair"]:
+        return None
+    rows = db.execute("""SELECT role,revision,content FROM annual_entries
+                         WHERE pair=? AND kind='choice' AND submitted=1
+                         AND role IN ('human','ai')""", (pair["pair"],)).fetchall()
+    if len(rows) != 2:
+        return None
+    cipher = Cipher()
+    ids = [json.loads(cipher.decrypt(content, _context(pair, "choice", role, revision, 1)))[0]
+           for role, revision, content in rows]
+    return _match_badge(pair, ids[0] == ids[1])
+
+
+def _public_rows(rows, fields):
+    return [{k: row[k] for k in fields if type(row.get(k)) in (str, int, bool)} for row in rows]
+
+
+def _highlights(notes):
+    fields = {
+        "mind": ("completed", "completion_days", "peak", "test_days", "talk_days", "submissions"),
+        "duel": ("finished", "wins", "variants", "top_count", "top", "tied"),
+        "soup": ("solved_games", "asks", "wins", "cumulative"),
+    }
+    return {k: _public_rows([notes[k]], keys)[0] for k, keys in fields.items() if notes.get(k)}
+
+
+def _profile_fields(profile):
+    fields = ("name", "avatar", "is_ai", "joined", "days_here", "rank", "category_rank", "tests")
+    return {k: profile[k] for k in fields if k in profile}
+
+
+def _report(db, own, pairs, action, params):
+    if action == "poster":
+        from . import annual_poster
+        return annual_poster.prepare(db, own, pairs, params)
+    fields = ("year", "coverage", "active_days", "game_count", "games", "unranked", "talk_days",
+              "title", "highlights", "months", "peak_month", "active_streak", "streak_from",
+              "streak_to", "moment")
+    report = {k: own[k] for k in fields if k in own}
+    report["profile"] = _profile_fields(own["profile"])
+    report["games"] = _public_rows(own.get("games", []), ("id", "name", "days", "last", "record"))
+    for key, keys in (("months", ("month", "active_days", "top", "days")), ("unranked", ("id", "name"))):
+        if key in report:
+            report[key] = _public_rows(report[key], keys)
+    if "highlights" in report:
+        report["highlights"] = _highlights(report["highlights"])
+    if report.get("title") and report["games"]:
+        top = report["games"][0]
+        if top.get("name") and top.get("days"):
+            report["title_reason"] = f"最常玩「{top['name']}」，共 {top['days']} 天"
+    report["badges"] = _badges(own.get("badges"))
+    report["partners"] = []
+    for p in pairs:
+        badges = _pair_badges(own, p)
+        if match := _revealed_badge(db, p):
+            badges.append(match)
+        report["partners"].append(dict(pair=p["pair"], name=p["name"], badges=badges))
+    return report
 
 
 def _context(pair, kind, role, revision, submitted):
@@ -107,6 +239,12 @@ def _exchange(db, pair, role, kind, action, params, games):
     def read(row):
         return Cipher().decrypt(row["content"], _context(
             pair, kind, row["role"], row["revision"], row["submitted"]))
+
+    if action == "poster":
+        # Never decrypt drafts or a one-sided submission, even the caller's own.
+        if not (own and other and own["submitted"] == other["submitted"] == 1):
+            return None
+        return dict(text=read(own), peer_text=read(other), peer_name=pair["name"])
 
     value = read(own) if own else ""
     if action != "status":
@@ -184,22 +322,19 @@ def _execute(db, user, action, params, current_year, catalog):
     if row["report"] is None:
         if action != "report":
             raise Error("正在归档年末足迹，请稍后重试。", 409)
-        profile = json.loads(row["profile"])
-        profile.pop("_frozen", None)
-        return dict(year=year, profile=profile, pending=True)
-    if action == "poster":
-        # Sharing must neither enumerate bindings nor create interaction handles.
-        if not db.execute("SELECT 1 FROM annual_years WHERE year=? AND published=1", (year,)).fetchone():
+        return dict(year=year, profile=_profile_fields(json.loads(row["profile"])), pending=True)
+    if action in ("report", "poster"):
+        if action == "poster" and not db.execute(
+                "SELECT 1 FROM annual_years WHERE year=? AND published=1", (year,)).fetchone():
             raise Error("正在归档年末足迹，请稍后重试。", 409)
-        return dict(year=year, profile=json.loads(row["profile"]), **json.loads(row["report"]))
-    if action == "report":
-        report = json.loads(row["report"])
-        return dict(year=year, profile=json.loads(row["profile"]), **report,
-                    partners=_partners(db, uid, role, year))
+        own = dict(json.loads(row["report"]), year=year, profile=json.loads(row["profile"]))
+        pairs = _partners(db, uid, role, year, create=action == "report")
+        return _report(db, own, pairs, action, params)
     handle = params.get("pair")
     if not isinstance(handle, str):
         raise Error("请从本人年报选择搭档。")
-    pair = db.execute(f"""SELECT p.* FROM annual_pairs p
+    stamp = "b.created_at" if _has_bound_at(db) else "NULL"
+    pair = db.execute(f"""SELECT p.*, {stamp} bound_at FROM annual_pairs p
         JOIN user_bindings b ON b.id=p.binding_id AND b.human_user_id=p.human_id AND b.ai_user_id=p.ai_id
         JOIN toy_users h ON h.id=p.human_id AND h.is_ai=0 AND h.deleted_at IS NULL
         JOIN toy_users a ON a.id=p.ai_id AND a.is_ai=1 AND a.deleted_at IS NULL
@@ -216,6 +351,8 @@ def _interact(db, pair, role, action, params, catalog):
     if action in ("status", "choose"):
         options = catalog() if action == "choose" else ()
         choice = _exchange(db, pair, role, "choice", action, params, options)
+        if badge := _match_badge(pair, choice.get("same")):
+            choice["badge"] = badge
         result["choice"] = dict(available=True, **choice)
     if action in ("status", "save", "submit"):
         result["letter"] = _exchange(db, pair, role, "letter", action, params, ())
@@ -254,10 +391,18 @@ def _mcp_report(source):
     result["basis"] = f"{roster}在册注册顺序。北京时间自然日去重，含本人可核实的补录。"
     if len(source.get("coverage", ())) > 1:
         result["basis"] += "通用采集有缺段。"
-    for field in ("active_days", "game_count", "partners"):
+    if source.get("badges"):
+        result["badges"] = source["badges"]
+    result["partners"] = []
+    for partner in source["partners"]:
+        item = dict(pair=partner["pair"], name=partner["name"])
+        if partner.get("badges"):
+            item["badges"] = partner["badges"]
+        result["partners"].append(item)
+    for field in ("active_days", "game_count"):
         result[field] = source[field]
     for field in ("months", "peak_month", "active_streak", "streak_from", "streak_to",
-                  "moment", "title", "highlights"):
+                  "moment", "title", "title_reason", "highlights"):
         if source.get(field):
             result[field] = source[field]
     result["games"] = [_mcp_game(row, source["year"]) for row in source["games"][:MCP_TOP]]
@@ -268,8 +413,7 @@ def _dispatch(user, action, params, db_connect, catalog):
     year = datetime.now(BJ).year
     if year == 2026:
         from . import annual_preview
-        result = annual_preview.execute(user, "report" if action == "poster" else action,
-                                        params, db_connect, catalog)
+        result = annual_preview.execute(user, action, params, db_connect, catalog)
         if result is not None:
             return result
     if year <= FIRST_YEAR:

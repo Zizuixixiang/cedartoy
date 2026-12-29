@@ -91,7 +91,9 @@ def _publish(data, accounts, previous, expand):
 
 
 def generate(accounts, sessions, statistics, key_file, *, duel=None, tarot=None, refresh=False,
-             expand_bindings=False, soup_days=None):
+             expand_bindings=False, soup_days=None, kline_runtime=None, kline_review=False):
+    if kline_review and kline_runtime is not None:
+        raise ValueError("茶话会正式与私测来源不可混用")
     now = annual.datetime.now(stats.BJ)
     if now.year != 2026:
         raise ValueError("仅限北京时间 2026 年生成预览")
@@ -130,14 +132,15 @@ def generate(accounts, sessions, statistics, key_file, *, duel=None, tarot=None,
         if not end or not start < end <= now.timestamp():
             raise ValueError("统计采集时间无效")
         key = load_key(key_file)
-        result = job._activity(src, key, roster, start, end)
+        result = job._activity(src, key, roster, start, end, accounts=accounts)
         if result is None:
             raise ValueError("暂无可用统计覆盖")
     with closing(stats.read_only(sessions)) as src:
         completed = job._completed(src, start, end, ids)
     profiles = _profiles(accounts, ids, now, completed, end)
     reports = job.build_reports(result, roster, start, end, accounts, sessions, duel, tarot, profiles,
-                                soup_days=soup_days, key=key)
+                                soup_days=soup_days, key=key, kline_runtime=kline_runtime,
+                                kline_review=kline_review)
     as_of = datetime.fromtimestamp(end, stats.BJ).strftime("%Y-%m-%d %H:%M:%S")
     data = dict(allow=allow, generated=now.timestamp(), roster_date=str(now.date()), as_of=as_of,
                 human=dict(profile=profiles[human], **reports[human]), bindings=links)
@@ -168,6 +171,7 @@ def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
     job.add_sources(parser)
+    parser.add_argument("--kline-review", action="store_true", help="仅预览，复核茶话会私测白名单后读取隔离库")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--clean", action="store_true", help="清除空预览，保留配置")
     mode.add_argument("--refresh", action="store_true", help="刷新同一绑定的快照，保留互动")

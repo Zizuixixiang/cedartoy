@@ -914,7 +914,7 @@ class AnnualTests(unittest.TestCase):
                 self.assertEqual([g["record"] for g in a["games"][3:]],
                                  ["存档快照 · 槽1 · 抛竿 450 次","存档快照 · 槽1 · 口碑 83"])
                 self.assertEqual(a["months"][2],dict(month=11,active_days=3,top="旅行",days=3))
-                self.assertEqual((a["peak_month"],a["title"]),(10,"不偏科的游戏收藏家"))
+                self.assertEqual((a["peak_month"],a["title"]),(10,job.TITLES["arcade"]))
                 self.assertEqual((a["active_streak"],a["streak_from"],a["streak_to"]),(10,"2026-09-30","2026-10-09"))
                 self.assertIn("清晨 5 点多",a["moment"])
                 self.assertEqual(a["highlights"]["soup"]["asks"],5)
@@ -1208,10 +1208,15 @@ class AnnualTests(unittest.TestCase):
         self.assertEqual(self.web(21,"status",**args)["letter"]["text"],"草稿")
         self.assertNotIn("来信",str(self.web(21,"status",**args)))
         self.assertNotIn("草稿",str(self.mcp(30,"status",**args)))
-        self.assertTrue(self.mcp(30,"choose",favorite="market",**args)["choice"]["same"])
+        choice = self.mcp(30,"choose",favorite="market",**args)["choice"]
+        self.assertTrue(choice["same"])
+        self.assertEqual(choice["badge"]["name"],"默契百分百")
         self.assertEqual(self.web(21,"submit",revision=1,text="回信",confirm=True,**args)["letter"]["peer_text"],"来信")
         self.build_preview(refresh=True)
         self.assertEqual(self.mcp(30,"status",**args)["letter"]["peer_text"],"回信")
+        for report in (self.mcp(30,"report"), self.web(21,"report")):
+            self.assertEqual(report["partners"][0]["badges"].count(choice["badge"]),1)
+            self.assertNotIn("来信",str(report))
         raw=self.snapshot.read_bytes()
         self.allow_file.write_text(json.dumps(dict(self.allow,ai_id=40,binding_id=2)))
         with self.assertRaises(ValueError):
@@ -1466,9 +1471,9 @@ class AnnualTests(unittest.TestCase):
     def test_catalog_and_additional_snapshot_fields(self):
         names = {g["game"]: g["name"] for g in job.public_stats._activity_catalog(
             index_path=job.ROOT/"index.html", ritual_display_name="星轨塔罗", identity_games=frozenset())}
-        names["tests"] = "测试"
+        names.update(tests="测试", kline_tea="K线茶话会")
         report = job._report({game: 1 for game in job.TITLES}, [], names, END-86400)
-        self.assertEqual(len(report["games"]),32)  # 31 games and the combined tests row
+        self.assertEqual(len(report["games"]),33)  # 32 games and the combined tests row
         self.assertTrue(all(g["name"] and g["name"] != g["id"] for g in report["games"]))
         self.assertEqual([g["id"] for g in report["games"]],sorted(job.TITLES))
         life = annual_records.ai_life
@@ -1519,3 +1524,97 @@ class AnnualTests(unittest.TestCase):
             db.set_progress_handler(lambda: 1, 500_000)
             results = annual_records._duel(db,{i:0 for i in range(1,1001)},START,END,lambda *_:None)
             self.assertEqual(len(results),500)
+
+    def test_awards_catalog_submissions_and_pairs_across_freeze(self):
+        from deeptalk.catalog import TOPICS
+        from scripts.annual_titles import CATALOGS, PERSONALITY
+        self.main_games()
+        self.assertEqual(CATALOGS[0] - CATALOGS[1], {"aidep"})
+        self.assertEqual(PERSONALITY, {"mbti","enneagram","twelve_affection","lbti","fwti","kuma","ipip_big_five"})
+        when = from_bj("2026-10-02 16:00:00")
+        with sqlite3.connect(self.sessions) as db:
+            db.execute("DELETE FROM test_results")
+            for uid in (21, 30, 40):
+                games = CATALOGS[0] - ({"mbti"} if uid == 40 else set())
+                db.executemany("INSERT INTO test_results VALUES(?,?,?)",
+                    [(str(uid),g,when) for g in games | {"attribute","bdsmtest","unknown"}])
+                db.execute("INSERT INTO test_results VALUES(?, 'dnd', ?)", (str(uid)+":4",when+1))
+            db.executescript("""DROP TABLE deeptalk_rounds;
+                CREATE TABLE deeptalk_rounds(id TEXT PRIMARY KEY,human_id,ai_id,sharing_mode,
+                    topic_id,created_at,human_submitted,ai_submitted,human_answers);""")
+            for i, topic in enumerate([*TOPICS, "couple_50", "couple_50"]):
+                stamp = "2026-10-03T00:00:00Z"
+                db.execute("INSERT INTO deeptalk_rounds VALUES(?,21,30,'single_ai',?,?,?,?, '答案勿传')",
+                           (str(i),topic,stamp,stamp,stamp))
+            db.executemany("INSERT INTO deeptalk_rounds VALUES(?,21,30,?,'couple_50',?,?,?, '答案勿传')", [
+                ("shared","bound_shared",stamp,"2026-10-04T00:00:00Z",stamp),
+                ("draft","single_ai",stamp,None,None),
+                ("old","single_ai",None,"2026-09-29T00:00:00Z",stamp),
+                ("future","single_ai",None,"2027-01-01T00:00:00+08:00",None)])
+        self.prepare_preview()
+        h, a = self.web(21,"report"), self.mcp(30,"report")
+        def names(rows):
+            return {b["name"] for b in rows}
+        for row, role in ((h,0),(a,1)):
+            self.assertEqual(row["highlights"]["mind"]["completed"], len(CATALOGS[role]))
+            self.assertEqual(row["highlights"]["mind"]["peak"], len(CATALOGS[role]))
+            self.assertTrue({"我比说明书更了解自己","人格拼图收藏家","再测最后一个","今晚不睡了",
+                             "无话不谈","同一个问题，不同的我"} <= names(row["badges"]))
+            self.assertFalse({"内心宇宙观测员","什么都想聊聊","把话聊开了"} & names(row["badges"]))
+            self.assertFalse(any(b.get("gold") for b in row["badges"]+row["partners"][0]["badges"]))
+            self.assertNotIn("答案勿传", str(row))
+            self.assertNotIn("test_latest", str(row))
+            self.assertIn(str(row["games"][0]["days"])+" 天", row["title_reason"])
+        self.assertEqual(h["partners"][0]["badges"],a["partners"][0]["badges"])
+        self.assertTrue({"双人实验室","无话不说","交换日记"} <= names(a["partners"][0]["badges"]))
+        self.assertEqual(a["highlights"]["mind"]["submissions"], len(TOPICS)+3)
+        self.collect(self.cutoff, END)
+        self.generate()
+        annual.datetime.now.return_value = datetime.fromtimestamp(END, stats.BJ)
+        h, a = self.web(21,"report"), self.mcp(30,"report",path=True)
+        self.assertEqual(h["partners"][0]["badges"], a["partners"][0]["badges"])
+        marks = {b["name"]:b for b in a["badges"]+a["partners"][0]["badges"]}
+        self.assertFalse({"交换日记","双人实验室","再测最后一个"} & marks.keys())
+        for name, value in (("测试狂魔",len(CATALOGS[1])),("灵魂访谈家",1),("年度话痨",len(TOPICS)+3),
+                            ("灵魂搭档",len(TOPICS)+2),("另一个我",len(CATALOGS[1]))):
+            self.assertEqual(marks[name]["value"], value)
+            self.assertTrue(marks[name]["gold"])
+            self.assertFalse(marks[name]["tied"])
+        second = self.mcp(40,"report")
+        self.assertEqual(second["partners"][0]["badges"], h["partners"][1]["badges"])
+        self.assertIn("内心宇宙观测员",names(second["badges"]))
+        self.assertFalse({"人格拼图收藏家","我比说明书更了解自己","无话不说","灵魂搭档"} &
+                         names(second["badges"]+second["partners"][0]["badges"]))
+
+    def test_binding_hour_and_tea_actor(self):
+        import kline_tea
+        self.main_games()
+        runtime = self.root / "kline"
+        folder = runtime / "production"
+        folder.mkdir(parents=True)
+        stamp = from_bj("2026-10-01 13:00:00")
+        with sqlite3.connect(folder/"analytics.sqlite") as db:
+            db.execute("CREATE TABLE usage(actor,role,minute,active)")
+            db.executemany("INSERT INTO usage VALUES(?,?,?,?)",[
+                (kline_tea.actor_key(21),"human",stamp,1),
+                (kline_tea.actor_key(30),"ai",stamp,1),
+                (kline_tea.actor_key(30),"human",stamp+86400,1),
+                (kline_tea.actor_key(30),"ai",stamp+86400,0)])
+        with sqlite3.connect(self.sessions) as db:
+            for uid, role in (("21","human"),("30","ai")):
+                db.executemany("INSERT INTO game_activity_events VALUES(?,?,?,?,'play')",
+                               [(stamp+i*86400,"bar",uid,role) for i in range(7)])
+                db.executemany("INSERT INTO game_activity_events VALUES(?,?,?,?,'play')",
+                               [(stamp-7200,"travel",uid,role), (stamp,"market",uid,role),
+                                (stamp,"fishing",uid,role)])
+        self.prepare_preview()
+        with patch.dict(os.environ,KLINE_TEA_MODE=""):
+            self.build_preview(refresh=True,kline_runtime=runtime)
+        h = self.web(21, "report")
+        pair = {b["name"]:b["reason"] for b in h["partners"][0]["badges"]}
+        self.assertIn("7 天",pair["形影不离"])
+        self.assertIn("兴趣相投",pair)
+        self.assertIn("5 款",pair["游戏搭子"])  # bar, market, fishing, eco and tea, not travel
+        self.assertIn("K线茶话会",[g["name"] for g in h["games"]])
+        self.assertEqual(next(g["days"] for g in self.mcp(30,"report")["games"]
+                              if g["name"]=="K线茶话会"),1)

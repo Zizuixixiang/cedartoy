@@ -49,6 +49,13 @@ small,.hint,.code { font-size:13px; line-height:1.55; color:var(--muted) }
 .ranks,.answer,.letter { padding:14px; background:#faf6ff; border-left:4px solid var(--purple); margin:12px 0 }
 .ranks strong { color:#694c87; font-size:20px }
 .title { color:#874462; margin-bottom:4px }
+.title button { max-width:100%; padding:0; background:transparent; color:inherit; font-size:inherit; line-height:inherit; text-align:left; overflow-wrap:anywhere; box-shadow:none; text-decoration:underline dotted 2px; text-underline-offset:5px }
+.badges { display:flex; flex-wrap:wrap; gap:6px; margin-top:12px }
+.badges button { max-width:100%; overflow-wrap:anywhere; padding:5px 10px; background:#f4effb; color:var(--ink); font-size:13px; box-shadow:none }
+.badges .paired { background:#fff2f5 }
+.badges .gold { gap:5px; border:2px solid #b47a0b; padding:3px 8px; background:#fff8dc; color:#674608 }
+.gold canvas { flex:none; width:18px; height:18px; image-rendering:pixelated }
+.badges button:focus-visible { outline-offset:-3px }
 .answer { background:#fff2f5; border-color:var(--pink) }
 .moment { margin-bottom:0 }
 .moment span { display:inline-block; max-width:100% }
@@ -95,6 +102,8 @@ dialog { width:min(440px,94vw); max-height:94dvh; padding:14px; box-shadow:none 
 dialog::backdrop { background:#382d48aa }
 dialog img { width:100%; max-height:67dvh; object-fit:contain; display:block; margin:auto }
 dialog p { text-align:center; margin:8px 0 }
+#badgeInfo { width:min(340px,90vw); text-align:center; overflow-wrap:anywhere }
+#badgeInfo h2 { color:var(--ink) }
 #sharedPoster img { display:block; width:100%; height:auto; -webkit-touch-callout:default }
 #sharedPoster .row { flex-wrap:wrap; padding:0 4%; margin-bottom:10px }
 #sharedPoster [role=status] { margin:18px 0; text-align:center }
@@ -143,6 +152,11 @@ dialog .buttons>* { flex:1 }
   <button class="secondary" id="export">一键导出海报</button>
 </div>
 </main>
+<dialog id="badgeInfo" aria-labelledby="badgeName" aria-describedby="badgeReason">
+  <h2 id="badgeName"></h2>
+  <p id="badgeReason" class="hint"></p>
+  <form method="dialog"><button class="secondary">关闭</button></form>
+</dialog>
 <dialog id="picker" aria-labelledby="pickTitle">
   <h2 id="pickTitle">年度最爱</h2>
   <input id="search" type="search" placeholder="搜索游戏" aria-label="搜索游戏" autocomplete="off" autofocus>
@@ -199,7 +213,7 @@ function openSharedPoster(render) {
       timer=setTimeout(clear,deadline-Date.now());
       const data=await res.json();
       if(current!==version) return;
-      const blob=await render(data,null);
+      const blob=await render(data);
       if(current!==version) return;
       url=URL.createObjectURL(blob);
       image.src=url;
@@ -219,6 +233,23 @@ function openSharedPoster(render) {
   window.addEventListener('hashchange',open);
   document.addEventListener('visibilitychange',()=>{ if(url && Date.now()>=deadline) clear(); });
   open();
+}
+
+// Shared pixel art for the web badges and both Canvas exports.
+function trophy(c,x,y,size){
+  const palette={d:'#875200',g:'#ffca37',h:'#fff4a7',s:'#da8806'};
+  const rows=[
+    '..dddddddd..','dddghgggsddd','d.dghgggsd.d','d.dgggggsd.d',
+    '.ddgggggsdd.','...dgggsd...','....dssd....','.....dd.....',
+    '.....dg.....','....dggd....','...dhggsd...','...dddddd...'
+  ];
+  c.save();
+  c.translate(x,y);
+  c.scale(size/12,size/12);
+  rows.forEach((row,j)=>[...row].forEach((v,i)=>{
+    if(palette[v]){ c.fillStyle=palette[v]; c.fillRect(i,j,1,1); }
+  }));
+  c.restore();
 }
 
 function startAnnual() {
@@ -318,6 +349,8 @@ function reset() {
   generation++;
   clearTimeout(poll);
   dismiss();
+  if($('badgeInfo').open) $('badgeInfo').close();
+  $('badgeName').textContent=$('badgeReason').textContent='';
   if($('picker').open) $('picker').close();
   $('solo').hidden=true;
   $('solo').textContent='';
@@ -427,7 +460,7 @@ async function load(year,retainedDrafts) {
     pages=['初遇'];
     if(data.games.length||data.months?.length) pages.push('足迹');
     if(highlights(data).length) pages.push('高光');
-    if(data.partners.length||data.title) pages.push('默契');
+    if(data.partners.length||data.title||data.badges?.length) pages.push('默契');
     if(data.partners.length) pages.push('寄语');
     drawYear(data.year);
     steps.hidden=pages.length===1;
@@ -589,7 +622,39 @@ function moments(box){
     box.append(group);
   }
 }
+function currentPartner(){
+  return report.partners.find(p=>p.pair===pair);
+}
+function badgeButton({name,reason,gold,tied},paired=false){
+  const tag=node('button',(paired?'双人 · ':'')+name,paired?'paired':'');
+  if(gold){
+    tag.classList.add('gold');
+    const cup=node('canvas');
+    cup.width=cup.height=24;
+    cup.setAttribute('aria-hidden','true');
+    trophy(cup.getContext('2d'),0,0,24);
+    tag.prepend(cup);
+    tag.setAttribute('aria-label',tag.textContent+(tied?'，并列第一':'，第一'));
+  }
+  tag.title=reason;
+  tag.setAttribute('aria-haspopup','dialog');
+  tag.onclick=()=>{
+    $('badgeName').textContent=tag.textContent;
+    $('badgeReason').textContent=reason;
+    $('badgeInfo').showModal();
+  };
+  return tag;
+}
+function pairedBadges(choice){
+  const list=currentPartner()?.badges||[];
+  const earned=choice?.badge;
+  return earned&&!list.some(b=>b.name===earned.name)?[...list,earned]:list;
+}
 function chemistry(box) {
+  const badges=node('div',null,'badges');
+  for(const item of report.badges||[]) badges.append(badgeButton(item));
+  if(state) for(const item of pairedBadges(state.choice)) badges.append(badgeButton(item,true));
+  if(badges.childElementCount) box.append(badges);
   if(!pair||!state) return;
   const c=state.choice;
   if(c.unlocked) {
@@ -661,7 +726,7 @@ function letters(box) {
   if(!state) return;
   const l=state.letter;
   if(l.unlocked) {
-    for(const [name,text,cls] of [['我',l.text,''],[report.partners.find(p=>p.pair===pair).name,l.peer_text,'peer']]) {
+    for(const [name,text,cls] of [['我',l.text,''],[currentPartner().name,l.peer_text,'peer']]) {
       const paper=node('div',null,'letter '+cls);
       paper.append(node('strong',name),node('p',text));
       box.append(paper);
@@ -697,9 +762,16 @@ function letters(box) {
 function interactivePage(){ return ['默契','寄语'].includes(pages[page]); }
 function renderPage(){
   const name=pages[page], box=$('page');
-  const titles={'初遇':'嗨，又见面了！','足迹':report.game_count?'玩过 '+report.game_count+' 款游戏':'这一年的足迹','高光':'这一年的高光','默契':report.title||'我们的年度最爱','寄语':state?.letter.unlocked?'两封信，都到了':'写给彼此'};
-  $('heading').textContent=titles[name];
-  $('heading').classList.toggle('title',name==='默契'&&!!report.title);
+  const hasBadges=report.badges?.length||currentPartner()?.badges?.length;
+  const titles={
+    '初遇':'嗨，又见面了！','足迹':report.game_count?'玩过 '+report.game_count+' 款游戏':'这一年的足迹',
+    '高光':'这一年的高光','默契':report.title||(hasBadges?'年度称号':'我们的年度最爱'),
+    '寄语':state?.letter.unlocked?'两封信，都到了':'写给彼此'
+  };
+  const main=name==='默契'&&!!report.title;
+  $('heading').classList.toggle('title',main);
+  if(main&&report.title_reason) $('heading').replaceChildren(badgeButton({name:report.title,reason:report.title_reason}));
+  else $('heading').textContent=titles[name];
   box.replaceChildren();
   ({'初遇':intro,'足迹':tracks,'高光':moments,'默契':chemistry,'寄语':letters})[name](box);
   if(interactivePage()&&pair&&!state) box.append(hint('正在读取…'));
@@ -790,7 +862,7 @@ $('partner').onchange=()=>{
   show(page);
 };
 document.addEventListener('keydown',e=>{
-  if($('poster').open||$('picker').open||e.target.closest('select,textarea,input')||e.altKey||e.ctrlKey) return;
+  if(document.querySelector('dialog[open]')||e.target.closest('select,textarea,input')||e.altKey||e.ctrlKey) return;
   if(e.key==='ArrowRight') show(page+1);
   if(e.key==='ArrowLeft') show(page-1);
 });
@@ -814,7 +886,7 @@ window.addEventListener('storage',()=>{ if(!signedIn()) clearAll('账号已切�
 window.addEventListener('pagehide',()=>clearAll('正在重新确认账号…'));
 window.addEventListener('pageshow',e=>{ if(e.persisted) location.reload(); });
 // A separate print layout. Measure grapheme clusters before allocating the final canvas.
-function printPoster(data,letters) {
+function printPoster(data) {
   const canvas=document.createElement('canvas'),c=canvas.getContext('2d');
   const ink='#514561', muted='#70607f', accent='#a04468';
   const font=(size,weight=600)=>{c.font=weight+' '+size+'px "PingFang SC","Microsoft YaHei","Noto Sans CJK SC",system-ui,sans-serif';};
@@ -840,7 +912,24 @@ function printPoster(data,letters) {
   if(data.active_days) facts.push(['活跃',data.active_days+' 天']);
   if(data.game_count) facts.push(['玩过',data.game_count+' 款']);
   const games=data.games.slice(0,3).map(g=>({...g,lines:wrap(g.name,16,212,700),detail:wrap(g.record||'',13,294,500)}));
-  const mail=letters?[[p.name,letters.text],[report.partners.find(p=>p.pair===pair).name,letters.peer_text]].map(([n,t])=>({
+  // Keep whole names together. Only a name wider than the card needs its own multi-line row.
+  const badgeRows=[], gold=new Set(data.gold||[]);
+  for(const name of new Set(data.badges||[])){
+    if(!name.trim()||name===data.title) continue;
+    const icon=gold.has(name)?22:0, limit=324-icon;
+    const lines=wrap(name,14,limit);
+    const width=20+icon+Math.min(limit,Math.max(...lines.map(s=>c.measureText(s).width)));
+    let row=badgeRows.at(-1);
+    if(!row||row.width+6+width>344){
+      row={items:[],width:0,height:0};
+      badgeRows.push(row);
+    }
+    row.width+=(row.items.length?6:0)+width;
+    row.height=Math.max(row.height,lines.length*21+8);
+    row.items.push({lines,width,icon});
+  }
+  const {letters}=data;
+  const mail=letters?[[p.name,letters.text],[letters.peer_name,letters.peer_text]].map(([n,t])=>({
     names:wrap(n,14,312,700),lines:wrap(t,14,312,400)
   })):[];
   const notes=highlights(data).map(([title,lines])=>{
@@ -856,8 +945,10 @@ function printPoster(data,letters) {
   const rows=games.reduce((h,g)=>h+g.lines.length*23+g.detail.length*22+17,0);
   const top=213+Math.max(2,names.length)*25;
   const contentTop=top+156;
-  const body=contentTop+(data.title?60:0)+rows+notes.reduce((h,n)=>h+36+n.lines.length*20,0);
-  const height=Math.max(566,body+(!games.length&&!mail.length&&!notes.length?40:0)+mail.reduce((h,m)=>h+48+21*m.names.length+23*m.lines.length,0)+104);
+  const badgeHeight=badgeRows.reduce((h,r)=>h+r.height+6,0)+(badgeRows.length?10:0);
+  const body=contentTop+(data.title?60:0)+badgeHeight+rows+notes.reduce((h,n)=>h+36+n.lines.length*20,0);
+  const empty=!games.length&&!mail.length&&!notes.length&&!badgeRows.length;
+  const height=Math.max(566,body+(empty?40:0)+mail.reduce((h,m)=>h+48+21*m.names.length+23*m.lines.length,0)+104);
   const scale=Math.min(3,Math.max(1080/420,4050/height));
   canvas.width=Math.ceil(420*scale);
   canvas.height=Math.ceil(height*scale);
@@ -907,6 +998,20 @@ function printPoster(data,letters) {
     rect(38,y,344,43,'#fff0f3');
     text('★  '+data.title+'  ★',210,y+22,18,accent,800,'center',322);y+=60;
   }
+  for(const row of badgeRows){
+    let left=(420-row.width)/2;
+    for(const {lines,width,icon} of row.items){
+      if(icon){
+        rect(left,y,width,row.height,'#b47a0b');
+        rect(left+2,y+2,width-4,row.height-4,'#fff8dc');
+        trophy(c,left+8,y+(row.height-18)/2,18);
+      }else rect(left,y,width,row.height,'#f4effb');
+      lines.forEach((s,i)=>text(s,left+(width+icon)/2,y+15+21*i,14,icon?'#674608':ink,600,'center',width-20-icon));
+      left+=width+6;
+    }
+    y+=row.height+6;
+  }
+  if(badgeRows.length) y+=10;
   for(const [i,g] of games.entries()){
     text('0'+(i+1),42,y+11,14,accent,800);
     text(g.days+' 天',378,y+11,16,ink,800,'right');
@@ -926,7 +1031,7 @@ function printPoster(data,letters) {
     m.lines.forEach(s=>{text(s,54,y+13,14,ink,400);y+=23;});
     y+=34;
   }
-  if(!games.length&&!mail.length&&!notes.length){
+  if(empty){
     text('下一次冒险，从这里开始。',210,y+15,16,accent,700,'center');
   }
   const foot=height-57;
@@ -940,9 +1045,14 @@ async function exportImage() {
   $('export').disabled=true;
   $('feedback').replaceChildren();
   try {
-    const verify=pair&&(includeLetters||report.preview);
-    const verified=verify?(await api('status',current())).letter:null;
+    const partner=currentPartner();
+    const fresh=pair?await api('status',current()):null;
     if(g!==generation) return;
+    const verified=fresh?.letter;
+    if(fresh?.choice&&JSON.stringify(fresh.choice)!==JSON.stringify(state.choice)){
+      state.choice=fresh.choice;
+      if(pages[page]==='默契') renderPage();
+    }
     if(verified&&state.letter.unlocked&&!verified.unlocked) throw Object.assign(Error('请重新查看揭晓状态。'),{status:403});
     // The other letter may have arrived since the last chapter change.
     if(verified?.unlocked&&!state.letter.unlocked){
@@ -951,7 +1061,11 @@ async function exportImage() {
       if(pages[page]==='寄语') renderPage();
       else updateLetterOption();
     }
-    const image=await printPoster(report,includeLetters&&verified?.unlocked?verified:null);
+    const earned=[...(report.badges||[]),...pairedBadges(fresh?.choice)];
+    const badges=earned.map(b=>b.name), gold=earned.filter(b=>b.gold).map(b=>b.name);
+    const letters=includeLetters&&verified?.unlocked?
+      {text:verified.text,peer_text:verified.peer_text,peer_name:partner.name}:null;
+    const image=await printPoster({...report,badges,gold,letters});
     if(g!==generation||!signedIn()) return;
     posterURL=URL.createObjectURL(image);
     $('picture').src=$('download').href=posterURL;

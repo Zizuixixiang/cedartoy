@@ -50,6 +50,9 @@ try:
         annual_soup.extract(case.accounts,[backup],case.key,annual_soup.DEFAULT)
         case.build_preview(refresh=True,expand_bindings=True)
     else:
+        with sqlite3.connect(case.accounts) as db:
+            db.execute("ALTER TABLE user_bindings ADD COLUMN created_at TEXT")
+            db.execute("UPDATE user_bindings SET created_at='2026-10-01 12:00:00'")
         case.publish()
     p=case.mcp(30,'report')['partners'][0]['pair']
     case.mcp(30,'submit',text="星光和软糖🌟回忆里的你"*18+"晚安",revision=0,confirm=True,year=2026,pair=p)
@@ -143,6 +146,7 @@ async function check(){
       await click('#export');
       await page.waitForSelector('#poster[open] img');
       await page.locator('#picture').evaluate(img=>img.decode());
+      if(name==='ranks'||name==='badges-only-poster') await shot(name+'-preview');
       const event=page.waitForEvent('download');
       await click('#download');
       const p=path.join(dir,width+'-'+name+'.png');
@@ -166,7 +170,7 @@ async function check(){
           assert.equal(r.color,'#694c87');
         }else assert.equal(r.color,'#70607f');
       }
-      // Decode the downloaded file and check that both numbers made it into the raster.
+      // Decode the downloaded file and check that both numbers and the gold artwork made it into the raster.
       assert(await page.evaluate(async ({png,runs})=>{
         const img=new Image();
         img.src='data:image/png;base64,'+png;
@@ -175,6 +179,10 @@ async function check(){
         c.canvas.width=img.width;
         c.canvas.height=img.height;
         c.drawImage(img,0,0);
+        const pixels=c.getImageData(0,0,img.width,img.height).data;
+        for(const [r,g,b] of [[180,122,11],[255,202,55]]){
+          if(!pixels.some((v,i)=>i%4===0&&v===r&&pixels[i+1]===g&&pixels[i+2]===b)) return false;
+        }
         return [runs[1],runs[4]].every(({x,y,end,scale})=>{
           const {data}=c.getImageData(x*scale,(y-14)*scale,(end-x)*scale,28*scale);
           return data.some((v,i)=>i%4===0&&v===105&&data[i+1]===76&&data[i+2]===135);
@@ -277,10 +285,20 @@ async function check(){
     // A full-year synthetic response exercises two touch rows, long labels and
     // a month with site activity only, independently of the partial-year archive.
     const [rank,category,ai]=width===360?[1,1,false]:width===430?[123456,54321,false]:[888888,888888,true];
+    const personal=['夜航员','花园常客','推理高手'], paired=['同频搭档','星光旅伴'];
     const fullYear=async route=>{
-      if(route.request().postDataJSON().action!=='report') return route.continue();
+      const action=route.request().postDataJSON().action;
+      if(!['report','status'].includes(action)) return route.continue();
       const response=await route.fetch(), data=await response.json();
+      if(action==='status'){
+        delete data.choice.badge; // Deterministic mock, independent of earlier contexts.
+        return route.fulfill({response,json:data});
+      }
       Object.assign(data.profile,{rank,category_rank:category,is_ai:ai});
+      if(data.year===2026){
+        data.badges=personal.map((name,i)=>({name,reason:'个人理由 <'+name+'>',gold:i===0,tied:i===0}));
+        paired.forEach((name,i)=>{ data.partners[i].badges=[{name,reason:'搭档理由 '+name,gold:true}]; });
+      }
       const months=[4,7,6,9,3,13,7,5,8,10,13,6].map((active_days,i)=>({
         month:i+1,active_days,...(i===1?{}:{top:i===11?'植物大战丧尸随机版':'双弈',days:active_days-1})
       }));
@@ -298,9 +316,61 @@ async function check(){
       await page.selectOption('#year','2026');
       await page.waitForSelector('.avatar');
     }
-    await page.unroute('**/api/annual',fullYear);
     await checkRanks(await download('ranks'),rank,category,ai);
+    const printedText=()=>page.evaluate(()=>window.printed.join(''));
+    const checkBadges=async i=>{
+      const text=await printedText();
+      for(const name of [...personal,paired[i]]) assert(text.includes(name),name);
+      assert(!text.includes(paired[1-i]));
+      assert.doesNotMatch(text,/理由|双人 ·/);
+    };
+    await checkBadges(0);
+    if(width!==360){
+      assert(await page.isChecked('#include'));
+      assert.match(await printedText(),/星光和软糖/);
+      await page.uncheck('#include');
+      await download('badges-without-letters');
+      await checkBadges(0);
+      assert.doesNotMatch(await printedText(),/星光和软糖|把今天放进口袋/);
+    }
+    await jump('默契');
+    const tags=page.locator('.badges button'), duo=page.locator('.badges .paired');
+    await duo.waitFor();
+    assert(await page.isVisible('#heading.title'));
+    assert.deepEqual(await tags.allTextContents(),[...personal,'双人 · '+paired[0]]);
+    assert(await tags.evaluateAll(ns=>ns.every(n=>n.offsetHeight>=44&&n.scrollWidth<=n.clientWidth)));
+    assert.doesNotMatch(await page.innerText('body'),/理由/);
+    await shot('badges');
+    assert.equal(await page.locator('.badges .gold canvas').count(),2);
+    assert.equal(await tags.first().evaluate(b=>getComputedStyle(b).borderTopColor),'rgb(180, 122, 11)');
+    const main=page.locator('#heading button');
+    if(width<500) await main.tap();
+    else { await main.hover(); assert.match(await main.getAttribute('title'),/最常玩/); await main.press('Space'); }
+    assert.match(await page.innerText('#badgeReason'),/最常玩.*[0-9]+ 天/);
+    await page.keyboard.press('Escape');
+    const before=await tags.first().boundingBox();
+    if(width<500) await tags.first().tap();
+    else await tags.first().press('Enter');
+    assert.equal(await page.innerText('#badgeReason'),'个人理由 <夜航员>');
+    await shot('reason');
+    await page.keyboard.press('Escape');
+    assert(await tags.first().evaluate(n=>n===document.activeElement));
+    assert.deepEqual(await tags.first().boundingBox(),before);
+    await duo.click();
+    assert.equal(await page.innerText('#badgeReason'),'搭档理由 '+paired[0]);
+    await click('#badgeInfo button');
+    await page.selectOption('#partner',{index:1});
+    await duo.filter({hasText:paired[1]}).waitFor();
+    assert.deepEqual(await tags.allTextContents(),[...personal,'双人 · '+paired[1]]);
+    assert(!await page.isVisible('#include'));
+    await shot('badges-other');
+    await download('badges-other-poster');
+    await checkBadges(1);
+    assert.doesNotMatch(await printedText(),/星光和软糖|把今天放进口袋/);
+    await page.selectOption('#partner',{index:0});
+    await duo.filter({hasText:paired[0]}).waitFor();
     await jump('足迹');
+    await page.unroute('**/api/annual',fullYear);
     const monthButtons=page.locator('.months button');
     const activeMonth=page.locator('.months [aria-pressed=true]');
     const monthText=page.locator('.month-detail');
@@ -344,7 +414,7 @@ async function check(){
       initial=await download('intro-default');
       await page.uncheck('#include');
     }
-    const plain=await download('plain');
+    let plain=await download('plain');
     if(initial) await page.check('#include');
     if(width===1280){
       // A late interactive response must not replace the new chapter.
@@ -459,6 +529,13 @@ async function check(){
       await click('#choose');
     }
     await page.getByText(/选到一起了/).waitFor();
+    assert.equal(await page.getByText('双人 · 默契百分百',{exact:true}).count(),1);
+    if(width===360){
+      const revealed=await download('revealed');
+      assert(!revealed.equals(plain));
+      assert.match(await printedText(),/默契百分百/);
+      plain=revealed;
+    }
     await shot('choice');
     await jump('寄语');
     if(width===360){
@@ -603,7 +680,8 @@ async function check(){
         assert(!await page.locator('#include').isVisible());
       }
       await shot('other');
-      assert.deepEqual(await download('other-default'),plain);
+      await download('other-default');
+      assert.doesNotMatch(await printedText(),/默契百分百|星光和软糖/);
       await select.selectOption({index:1});
       await page.waitForSelector('#text');
       assert.equal(await page.inputValue('#text'),'只给第二位的草稿');
@@ -706,9 +784,34 @@ async function check(){
     assert.match(await page.innerText('#page'),/暂无活跃记录/);
     await shot('single');
     await download('single-poster');
+    const many=[...Array.from({length:60},(_,i)=>'足迹收藏家'+(i+1)),'星星'.repeat(20)+'终点'];
+    const specialOnly=async route=>{
+      if(route.request().postDataJSON().action!=='report') return route.continue();
+      const response=await route.fetch(), data=await response.json();
+      data.badges=many.map(name=>({name,reason:'特别理由'}));
+      await route.fulfill({response,json:data});
+    };
+    await page.route('**/api/annual',specialOnly);
+    await page.reload();
+    await step('称号').waitFor();
+    await page.unroute('**/api/annual',specialOnly);
+    await jump('称号');
+    assert.deepEqual(await tags.allTextContents(),many);
+    assert(!await page.isVisible('#partner'));
+    assert.equal(await page.innerText('#heading'),'年度称号');
+    await shot('badges-only');
+    if(width===360){
+      const enlarged=await page.addStyleTag({content:'.badges button { font-size:26px }'});
+      assert(await tags.evaluateAll(ns=>ns.every(n=>n.scrollWidth<=n.clientWidth)));
+      await enlarged.evaluate(n=>n.remove());
+    }
+    await download('badges-only-poster');
+    assert((await printedText()).includes(many.join('')));
+    assert.doesNotMatch(await printedText(),/特别理由|下一次冒险/);
     await page.selectOption('#year','2026');
     await page.waitForSelector('.avatar');
-    assert.deepEqual(await steps.locator('button').allTextContents(),['初遇','高光']);
+    assert.doesNotMatch(await page.innerText('body'),/足迹收藏家/);
+    assert.deepEqual(await steps.locator('button').allTextContents(),['初遇','高光','称号']);
     await jump('高光');
     assert.equal(await page.locator('.highlight').count(),1);
     assert.match(await page.innerText('#page'),/提问 133 次/);

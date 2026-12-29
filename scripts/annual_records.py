@@ -2,16 +2,21 @@
 from collections import Counter, defaultdict
 from contextlib import closing
 from datetime import datetime, timezone
+from itertools import groupby
 import json
 import logging
+import os
 from pathlib import Path
 import sqlite3
+from types import SimpleNamespace
 
 import detroit_adapter
 from cedar_backend import operations_statistics as stats
 from cedar_backend.player_identity import _account_slot_player_id, max_save_slot
 from nowhere_adapter import storage as nowhere
 from save_locks import save_directory_locks
+from scripts.annual_titles import Bond
+from cedar_backend.duel_history import _duel_history_outcome
 from vendor_cmd_adapter import (ai_life, bar, base, burger, candle, crucible_echoes, delve, fishing,
                                 forest, imitator_td, jungle, leek, market, memoria, travel, white_room)
 
@@ -247,6 +252,77 @@ def _instant(value, *, naive_zone=None):
     return None
 
 
+def bindings(accounts, owners, end):
+    """One pass over current, unambiguous bindings. Old schemas lack a reliable start."""
+    result = {}
+    with closing(stats.read_only(accounts)) as db:
+        if "created_at" not in _columns(db, "user_bindings"):
+            return result
+        for bid, h, ai, raw in db.execute("""
+                SELECT b.id,h.id,a.id,b.created_at FROM user_bindings b
+                JOIN toy_users h ON h.id=b.human_user_id AND h.is_ai=0
+                JOIN toy_users a ON a.id=b.ai_user_id AND a.is_ai=1
+                WHERE h.deleted_at IS NULL AND a.deleted_at IS NULL
+                AND h.deletion_requested_at_epoch IS NULL AND a.deletion_requested_at_epoch IS NULL
+                AND b.human_user_id IN (SELECT value FROM json_each(?))""",
+                (json.dumps([uid for uid, machine in owners.items() if not machine]),)):
+            if owners.get(ai) != 1 or type(bid) is not int or bid <= 0:
+                continue
+            since = _instant(raw, naive_zone=stats.BJ)
+            if since is not None and since < end:
+                result[h, ai] = Bond(f"{bid}|{h}|{ai}|{raw}", since)
+    return result
+
+
+def tea_days(accounts, owners, start, end, mark, *, runtime, review):
+    """Explicit sources only. Actor identifies the caller, never the household save."""
+    import kline_tea
+    from cedar_backend.errors import _McpError
+
+    if review:
+        # Private worker actors use a different namespace. Reuse the actual
+        # gate for each member of the already locked, small annual preview.
+        gate = kline_tea.preview
+        settings = gate.config()
+        if runtime is not None or not settings or owners.get(settings[0]) != 0:
+            return
+        server = SimpleNamespace(TURTLE_DB_PATH=accounts, _read_only_connect=stats.read_only)
+        path = gate.RUNTIME / "review" / "analytics.sqlite"
+        actors = {}
+        for uid, ai in owners.items():
+            try:
+                who = gate.roster(server, uid)
+            except _McpError:
+                continue
+            if who["role"] == ("ai" if ai else "human"):
+                actors[who["actor"], who["role"]] = uid
+        if gate.config() != settings:
+            raise ValueError("茶话会私测授权已变化")
+    else:
+        if runtime is None or os.getenv("KLINE_TEA_MODE") in ("review", "preview"):
+            return
+        root = Path(runtime)
+        if not root.is_absolute() or root == kline_tea.preview.RUNTIME:
+            raise ValueError("须指定茶话会正式运行根的绝对路径")
+        path = root / "production" / "analytics.sqlite"
+        actors = {(kline_tea.actor_key(uid), "ai" if ai else "human"): uid for uid, ai in owners.items()}
+    if not actors or path.resolve() != path or not path.is_file() or path.stat().st_nlink != 1:
+        logging.warning("年报茶话会独立来源不可用，保留通用采集")
+        return
+    # Minutes are floored Unix seconds. An incomplete final minute could
+    # contain actions beyond the preview cutoff. Keep only the last proof/day.
+    with closing(stats.read_only(path)) as db:
+        db.execute("PRAGMA trusted_schema=OFF")
+        for actor, role, minute in db.execute("""
+                SELECT actor,role,max(minute) FROM usage
+                WHERE active=1 AND typeof(minute)='integer' AND minute%60=0
+                  AND minute>=? AND minute<=? AND role IN ('human','ai')
+                GROUP BY actor,role,(minute+28800)/86400""", (start, end-60)):
+            uid = actors.get((actor, role))
+            if uid is not None:
+                mark(uid, "kline_tea", minute)
+
+
 def _puzzles(db, owners, start, end, mark):
     # Only authenticated AI draw/open inserts a row. A human reveal never does.
     # Both timestamps use SQLite CURRENT_TIMESTAMP (UTC), not local save times.
@@ -269,28 +345,37 @@ def _puzzles(db, owners, start, end, mark):
     return counts
 
 
-def _talks(db, owners, start, end, mark):
+def _talks(db, owners, start, end, mark, *, awards=None):
     columns = _columns(db, "deeptalk_rounds")
     counts = Counter()
-    for ai, role in enumerate(("human", "ai")):
-        if role+"_submitted" not in columns:
-            continue
-        # Only the human can explicitly start a round. Never use updated_at,
-        # which can be changed by either participant.
-        created = "created_at" if not ai and "created_at" in columns else "NULL"
-        # Shared rounds have no provable individual AI submitter.
-        condition = " AND sharing_mode='single_ai'" if ai and "sharing_mode" in columns else ""
-        ids = [uid for uid, machine in owners.items() if machine == ai]
-        for uid, opened, stamp in db.execute(f"""SELECT {role}_id,{created},{role}_submitted FROM deeptalk_rounds
-            WHERE {role}_id IN (SELECT value FROM json_each(?))
-            {condition}""", (json.dumps(ids),)):
-            first = _instant(opened)
-            if first is not None and start <= first < end:
-                mark(uid, "deeptalk", first)
-            epoch = _instant(stamp)
-            if epoch is not None and start <= epoch < end:
+    if not {"human_id", "ai_id"} <= columns:
+        return counts
+    # One row per round, no answers, drafts, update times or question snapshots.
+    fields = ("topic_id", "sharing_mode", "created_at", "human_submitted", "ai_submitted")
+    projection = ",".join(k if k in columns else "NULL" for k in fields)
+    identity = "id" if "id" in columns else "rowid"
+    ids = json.dumps(list(owners))
+    rows = db.execute(f"""SELECT {identity},human_id,ai_id,{projection} FROM deeptalk_rounds
+                          WHERE human_id IN (SELECT value FROM json_each(?))
+                             OR ai_id IN (SELECT value FROM json_each(?)) ORDER BY 1""", (ids, ids))
+    for rid, group in groupby(rows, key=lambda row: row[0]):
+        _, h, a, topic, mode, created, hs, ais = next(group)
+        if rid in (None, "") or next(group, None) is not None:
+            continue  # Conflicting duplicate round IDs are not proof.
+        opened = _instant(created)
+        if owners.get(h) == 0 and opened is not None and start <= opened < end:
+            mark(h, "deeptalk", opened)  # Existing activity chart only.
+        stamps = (_instant(hs), _instant(ais) if mode == "single_ai" else None)
+        for role, (uid, stamp) in enumerate(zip((h, a), stamps)):
+            if owners.get(uid) == role and stamp is not None and start <= stamp < end:
                 counts[uid] += 1
-                mark(uid, "deeptalk", epoch)
+                mark(uid, "deeptalk", stamp)
+                if awards:
+                    awards.submitted(uid, stamp, topic)
+        bond = awards.bonds.get((h, a)) if awards else None
+        if bond and all(t is not None and max(start, bond.since) <= t < end for t in stamps):
+            bond.talks += 1
+            bond.topics.add(topic)
     return counts
 
 
@@ -307,7 +392,7 @@ DUEL_NAMES = {
 }
 
 
-def _duel(db, owners, start, end, mark):
+def _duel(db, owners, start, end, mark, *, awards=None):
     # Real room IDs never contain 0 (desktop/KWX demo IDs do). Room timestamps
     # are ISO UTC with offset. Recovered achievement rows must not double count
     # or overrule a live room, including a room that was later archived.
@@ -316,20 +401,11 @@ def _duel(db, owners, start, end, mark):
     ids = json.dumps([str(uid) for uid in owners])
     totals, wins, modes = Counter(), Counter(), defaultdict(Counter)
     queries = [
-        """SELECT {mode},r.terminal_at,p.player_id,p.role,p.participant_kind,
-            CASE WHEN json_valid(r.result_json) THEN
-              CASE WHEN json_extract(r.result_json,'$.outcomes_by_player."'||p.player_id||'".outcome') IS NOT NULL
-                   THEN json_extract(r.result_json,'$.outcomes_by_player."'||p.player_id||'".outcome')='win'
-                   WHEN json_array_length(r.result_json,'$.tied_player_ids')>0 THEN 0
-                   WHEN json_array_length(r.result_json,'$.winning_player_ids')>0
-                     OR json_array_length(r.result_json,'$.winner_player_ids')>0 THEN
-                     EXISTS (SELECT 1 FROM json_each(r.result_json,'$.winning_player_ids') WHERE value=p.player_id)
-                     OR EXISTS (SELECT 1 FROM json_each(r.result_json,'$.winner_player_ids') WHERE value=p.player_id)
-                   ELSE coalesce(r.winner_player_id,json_extract(r.result_json,'$.winner_player_id'))=p.player_id END
-              ELSE r.winner_player_id=p.player_id END
+        """SELECT r.room_id,{created},p.join_status,{mode},r.terminal_at,p.player_id,p.role,p.participant_kind,
+            r.winner_player_id, r.result_json, {seat_count}, {legacy}
             FROM rooms r JOIN room_participants p USING(room_id)
             WHERE r.status='finished' AND p.join_status IN ('joined','left')""",
-        """SELECT {mode},r.terminal_at,p.player_id,p.subject_type,p.participant_kind,p.outcome='win'
+        """SELECT r.room_id,NULL,NULL,{mode},r.terminal_at,p.player_id,p.subject_type,p.participant_kind,p.outcome,NULL,NULL,NULL
             FROM achievement_matches r JOIN achievement_match_participants p USING(room_id)
             WHERE r.normal_outcome=1 AND p.subject_id=p.player_id
             """,
@@ -341,27 +417,61 @@ def _duel(db, owners, start, end, mark):
         if table == "achievement_matches" and _columns(db, "rooms"):
             query += " AND NOT EXISTS (SELECT 1 FROM rooms WHERE room_id=r.room_id)"
         mode = "r.game_type" if "game_type" in columns else "NULL"
-        query = query.format(mode=mode)
+        # Achievement timestamps prove a finish, not when the original room opened.
+        created = "r.created_at" if awards and table == "rooms" and "created_at" in columns else "NULL"
+        # Count all seats before filtering by this roster. Two visible accounts
+        # can otherwise be teammates or be playing against an invisible NPC.
+        seat_count = ("(SELECT count(*) FROM room_participants q WHERE q.room_id=r.room_id)"
+                      if created != "NULL" and awards.bonds else "NULL")
+        query = query.format(mode=mode, created=created, seat_count=seat_count,
+                             legacy="r.winner" if "winner" in columns else "NULL")
         try:
             rows = db.execute(query + """ AND r.terminal_reason='game_result' AND instr(r.room_id,'0')=0
                 AND CAST(p.player_id AS TEXT) IN (SELECT value FROM json_each(?))
-                AND r.terminal_at IS NOT NULL""", (ids,))
+                AND r.terminal_at IS NOT NULL ORDER BY r.room_id""", (ids,))
         except sqlite3.OperationalError as exc:
             if "no such table" in str(exc):
                 continue
             raise
-        for mode, at, player, role, kind, won in rows:
-            epoch = _instant(at)
-            if epoch is None or not start <= epoch < end:
-                continue
-            uid = int(player)
-            expected = ("ai", "bound_machine") if owners[uid] else ("human", "human")
-            if (role, kind) == expected:
+        for room, seats in groupby(rows, key=lambda r: r[0]):
+            participants = {}
+            exited = False
+            outcomes = {}
+            for _, opened, status, mode, at, player, role, kind, winner, raw, size, legacy in seats:
+                exited |= status == "left"
+                epoch = _instant(at)
+                if epoch is None or not start <= epoch < end:
+                    continue
+                uid = int(player)
+                expected = ("ai", "bound_machine") if owners[uid] else ("human", "human")
+                if (role, kind) != expected or uid in participants:
+                    continue
+                participants[uid] = role
+                if table == "rooms":
+                    try:
+                        result = json.loads(raw) if raw else {}
+                    except (TypeError, ValueError, RecursionError):
+                        result = {}
+                    outcomes[uid] = _duel_history_outcome(
+                        dict(winner_player_id=winner, winner=legacy),
+                        result if isinstance(result, dict) else {}, str(player), role)
+                else:
+                    outcomes[uid] = winner
                 totals[uid] += 1
-                wins[uid] += int(bool(won))
+                wins[uid] += int(outcomes[uid] == "win")
                 mark(uid, "duel", epoch)
                 if mode:
                     modes[uid][mode] += 1
+            if awards and participants and not exited and opened:
+                first = _instant(opened)
+                if first is not None and first <= epoch:
+                    # Dealer games and team modes cannot establish a head-to-head result.
+                    direct = size == 2 and mode in DUEL_NAMES and mode not in (
+                        "blackjack", "guandan", "doudizhu")
+                    victor = None
+                    if direct and set(outcomes.values()) == {"win", "loss"}:
+                        victor = next(uid for uid in outcomes if outcomes[uid] == "win")
+                    awards.duel(first, epoch, participants, opponents=direct, winner=victor)
     results = {}
     for uid, n in totals.items():
         item = results[uid] = dict(finished=n, wins=wins[uid])
@@ -376,7 +486,7 @@ def _duel(db, owners, start, end, mark):
     return results
 
 
-def highlights(owners, start, end, mark, *, accounts, sessions, duel):
+def highlights(owners, start, end, mark, *, accounts, sessions, duel, awards=None):
     # Independent batch passes, even for players without a single activity bucket.
     result = defaultdict(dict)
     for path, reader, key in ((accounts, _soup, "soup"), (sessions, _talks, "submissions"),
@@ -386,7 +496,8 @@ def highlights(owners, start, end, mark, *, accounts, sessions, duel):
         try:
             with closing(stats.read_only(path)) as db:
                 db.execute("BEGIN")
-                for uid, value in reader(db, owners, start, end, mark).items():
+                extra = {"awards": awards} if reader in (_duel, _talks) else {}
+                for uid, value in reader(db, owners, start, end, mark, **extra).items():
                     result[uid][key] = value
         except (OSError, sqlite3.Error):
             logging.warning("年报 %s 高光数据源不可用", key)
