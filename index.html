@@ -1812,6 +1812,10 @@
       gap: 10px;
     }
 
+    #announcementModal .modal-actions { flex-wrap: nowrap; flex-shrink: 0; }
+    .announcement-annual { min-height: 44px; white-space: normal; color: var(--screen-bg); }
+    .announcement-annual[hidden] { display: none; }
+
     .announcement-list {
       min-height: 0;
       max-height: 60vh;
@@ -1897,7 +1901,6 @@
     .announcement-toggle[aria-expanded="true"] .announcement-arrow { transform: rotate(45deg); }
     .announcement-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 9px; padding: 0 14px 14px; min-width: 0; }
     .announcement-body[hidden] { display: none; }
-    .announcement-annual { min-height: 44px; white-space: normal; color: var(--screen-bg); }
 
     .announcement-meta {
       color: var(--pink-dark);
@@ -4069,6 +4072,7 @@
       <p class="modal-hint" id="announcementHint"></p>
       <div class="announcement-list" id="announcementList"></div>
       <div class="modal-actions">
+        <button class="pixel-btn announcement-annual" id="announcementAnnual" type="button" hidden>查看我的年度报告</button>
         <button class="pixel-btn" data-close-modal type="button">关闭</button>
       </div>
     </div>
@@ -5959,8 +5963,6 @@
             <div class="announcement-body" id="announcement-body-${itemIndex}" ${expanded ? "" : "hidden"}>
               <div class="announcement-meta">${escapeHtml(announcementTargetLabel(item.target_game))}${pollLabel}</div>
               <div class="announcement-content">${renderAnnouncementMarkdown(item.content || "")}</div>
-              ${item.id === "annual_2026_20270101" && item.type !== "poll"
-                ? '<button type="button" class="pixel-btn announcement-annual">查看我的年度报告</button>' : ""}
               ${poll}
             </div>
           </article>
@@ -5973,8 +5975,16 @@
       return announcementState.visibleIds.map((id) => byId.get(id)).filter(Boolean);
     }
 
+    function syncAnnouncementAnnual(items = visibleAnnouncements()) {
+      $("announcementAnnual").hidden = !items.some(item =>
+        item.id === "annual_2026_20270101" && item.type !== "poll" &&
+        (announcementState.automatic || announcementState.expandedId === item.id));
+    }
+
     function renderVisibleAnnouncements() {
-      $("announcementList").innerHTML = renderAnnouncementItems(visibleAnnouncements());
+      const items = visibleAnnouncements();
+      $("announcementList").innerHTML = renderAnnouncementItems(items);
+      syncAnnouncementAnnual(items);
     }
 
     function toggleAnnouncement(button) {
@@ -5986,6 +5996,7 @@
         toggle.setAttribute("aria-expanded", String(expanded));
         $(toggle.getAttribute("aria-controls")).hidden = !expanded;
       });
+      syncAnnouncementAnnual();
       // Closing a long preceding item can move the clicked row above the scrollport.
       const list = $("announcementList");
       const row = button.getBoundingClientRect();
@@ -11425,8 +11436,8 @@
     $("searchInput").addEventListener("focus", () => document.body.classList.add("searching"));
     $("searchInput").addEventListener("blur", () => document.body.classList.remove("searching"));
     $("notificationBell").addEventListener("click", openAnnouncementList);
+    $("announcementAnnual").addEventListener("click", () => location.assign("/annual"));
     $("announcementList").addEventListener("click", (event) => {
-      if (event.target.closest(".announcement-annual")) location.assign("/annual");
       const button = event.target.closest("[data-announcement-toggle]");
       if (button) toggleAnnouncement(button);
     });

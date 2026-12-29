@@ -80,6 +80,7 @@ const fixture = () => [
         assert.ok(g.top>=0 && g.bottom<=g.height && g.left>=0 && g.right<=g.width,JSON.stringify(g));
         assert.equal(g.overflow,false); assert.equal(g.windowY,0);
         assert.equal(await page.locator('#announcementModal [data-close-modal]').isVisible(),true);
+        assert.deepEqual(await page.locator('#announcementModal .modal-actions button:visible').allTextContents(),['关闭']);
         return g;
       };
       const shot = name => page.locator('#announcementModal').screenshot({path:path.join(out,`${width}-${name}.png`)});

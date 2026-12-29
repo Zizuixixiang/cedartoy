@@ -127,9 +127,9 @@ async function check(){
       if(early && ['/api/auth/login','/api/auth/register'].includes(u.pathname)) return route.fulfill({json:{user,token:tokens[21]}});
       if(early && u.pathname==='/api/announcements'){
         const notice={id:'annual_2026_20270101',title:'2026 年度报告',type:'notice',unread,
-          content:'这一年的足迹和寄语都在这里。'.repeat(6)+'\nMCP account(action="annual",pair="'+'abcdef'.repeat(28)+'")'};
-        return route.fulfill({json:{authenticated:true,unread_count:Number(unread),
-          announcements:[notice,{...notice,id:notice.id+'_other',unread:false}]}});
+          content:'这一年的足迹和寄语都在这里。\n'.repeat(45)+'MCP account(action="annual",pair="'+'abcdef'.repeat(28)+'")'};
+        const other={...notice,id:notice.id+'_other',title:'其他通知',content:'普通通知'};
+        return route.fulfill({json:{authenticated:true,unread_count:unread?2:0,announcements:[other,notice]}});
       }
       if(early && u.pathname==='/api/announcements/read') unread=false;
       if(u.pathname==='/api/auth/favorites') return route.fulfill({json:{self:{games:[]}}});
@@ -216,6 +216,11 @@ async function check(){
     if(early){
       const mine='[data-bottom-action="mine"]';
       const button=page.getByRole('button',{name:'查看我的年度报告',exact:true});
+      const list=page.locator('#announcementList');
+      const close=page.locator('#announcementModal [data-close-modal]');
+      const viewport=page.viewportSize();
+      const annual='[data-announcement-toggle="annual_2026_20270101"]';
+      const other='[data-announcement-toggle="annual_2026_20270101_other"]';
       for(const mode of ['popup','bell']){
         if(mode==='bell'){
           await page.goto(origin);
@@ -226,19 +231,50 @@ async function check(){
           // Exercise preformatted commands too, without loading the Markdown CDN.
           await page.evaluate(()=>{ window.marked={parse:s=>'<pre><code>'+s+'</code></pre>'}; });
           await click('#notificationBell');
-          await click('[data-announcement-toggle="annual_2026_20270101_other"]');
+          await page.waitForSelector(annual);
           assert.equal(await button.count(),0);
-          await click('[data-announcement-toggle="annual_2026_20270101"]');
+          await click(annual);
+          await button.waitFor();
+          await click(annual);
+          assert.equal(await button.count(),0);
+          await click(annual);
+          await click(other);
+          assert.equal(await button.count(),0);
+          await click(annual);
+          await close.click();
+          assert(await list.isHidden());
+          await click('#notificationBell');
+          await page.waitForSelector(annual);
+          assert.equal(await button.count(),0);
+          await click(annual);
         }
         await button.waitFor();
-        assert.equal(await page.locator('#announcementList .announcement-annual').count(),1);
-        assert((await button.boundingBox()).height>=44);
-        assert(await page.locator('#announcementList,.announcement-body:visible,.announcement-content:visible,.announcement-content pre:visible')
-          .evaluateAll(nodes=>nodes.every(n=>n.scrollWidth<=n.clientWidth)));
-        await button.scrollIntoViewIfNeeded();
-        await shot(mode);
-        if(width<500) await button.tap();
+        assert.equal(await page.locator('#announcementModal .announcement-annual').count(),1);
+        assert.equal(await list.locator('.announcement-annual').count(),0);
+        for(const height of [viewport.height,500]){
+          await page.setViewportSize({width,height});
+          assert(await list.evaluate(el=>el.scrollHeight>el.clientHeight && el.scrollTop===0));
+          assert(await page.locator('#announcementList,.announcement-body:visible,.announcement-content:visible,.announcement-content pre:visible')
+            .evaluateAll(nodes=>nodes.every(n=>n.scrollWidth<=n.clientWidth)));
+          const a=await button.boundingBox(),c=await close.boundingBox(),r=await list.boundingBox();
+          assert(a.height>=44 && a.height===c.height && a.y===c.y);
+          assert(a.x>=0 && a.x+a.width<c.x && c.x+c.width<=width && a.y+a.height<=height);
+          assert(r.y+r.height<=a.y && await button.evaluate(el=>el.parentElement.matches('.modal-actions')));
+          await shot(height===500?mode+'-short':mode);
+        }
+        if(mode==='bell'){
+          const before=await button.boundingBox();
+          await list.evaluate(el=>{el.scrollTop=el.scrollHeight;});
+          assert(await list.evaluate(el=>el.scrollTop>0 && !window.scrollY));
+          assert.deepEqual(await button.boundingBox(),before);
+          await list.evaluate(el=>{el.scrollTop=0;});
+        }
+        // Hit the visible target directly, without Playwright scrolling it into view.
+        const {x,y,width:w,height:h}=await button.boundingBox();
+        if(width<500) await page.touchscreen.tap(x+w/2,y+h/2);
         else await button.press('Enter');
+        await page.waitForURL(origin+'/annual');
+        await page.setViewportSize(viewport);
         await page.waitForSelector('.avatar');
         assert.equal(page.url(),origin+'/annual');
         assert.equal(await page.innerText('#asOf'),'截至 '+cutoff);
