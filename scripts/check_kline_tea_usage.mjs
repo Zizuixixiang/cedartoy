@@ -69,13 +69,19 @@ try {
   call('web.notes','/api/tea-notes',forged,{}, {feature:'notes'});
   call('web.gallery','/api/duel-gallery?round='+current,undefined,{}, {feature:'gallery'});
 
+  time += 60000;
+  call('web.notes','/api/tea-notes',forged,{}, {feature:'notes'});
+  const signals = db.prepare('SELECT * FROM web_activity ORDER BY feature').all();
+  assert.deepEqual(signals.map(r=>r.feature), ['gallery','notes']);
+  assert.deepEqual(Object.keys(signals[0]), ['day','actor','feature','first_minute','last_minute']);
+  assert.equal(signals[1].last_minute-signals[1].first_minute,60);
   const share = {round:current,share_mode:'sync'};
   for (let i=0; i<2; i++) call('web.tea-social',social,share,share);
   call('tea_social','/mcp',share,share);
   call('game_review','/mcp',{mode:'sync',round:archive.slice(0,8)},{mode:'sync'});
   time = midnight+86400000-1000;
   call('web.review-thread','/api/review-thread',{body:secret},{share_mode:'independent'});
-  assert.equal(db.prepare('SELECT sum(calls) n FROM usage').get().n,24);
+  assert.equal(db.prepare('SELECT sum(calls) n FROM usage').get().n,6);
   assert.equal(db.prepare('SELECT count(*) n FROM feedback').get().n,4);
   assert.equal(db.prepare('SELECT count(*) n FROM rounds').get().n,0);
 
@@ -105,16 +111,17 @@ try {
     .all(time/1000).map(r => [r.cmd,r.mode,Boolean(r.round_key)]);
   assert.deepEqual(last, [
     ['game_chat','sync',true], ['game_chat','unlinked',false],
-    ['game_review','sync',false], ['web.review','sync',false]
+    ['game_review','sync',false]
   ]);
   const rows = db.prepare('SELECT * FROM usage').all();
   for (const row of rows) {
-    assert.equal(row.role, row.cmd.startsWith('web.') ? 'human' : 'ai');
+    assert.equal(row.role, 'ai');
+    assert.ok(!row.cmd.startsWith('web.'));
     if (row.round_key) assert.match(row.round_key,/^[a-f0-9]{64}$/);
     if (row.mode==='unlinked') assert.equal(row.round_key,'');
   }
   for (const value of [secret, current, archive, watch, collision, human.family, ai.profile])
-    assert.ok(!JSON.stringify(rows).includes(value));
+    assert.ok(!JSON.stringify([rows,signals]).includes(value));
   db.close();
   memory.close();
   execFileSync('python3',['-B','scripts/check_kline_tea_usage.py',file], {stdio:'inherit'});

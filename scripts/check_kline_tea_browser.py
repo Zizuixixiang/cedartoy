@@ -6,8 +6,6 @@ import sys
 import threading
 from unittest.mock import patch
 
-from playwright.sync_api import sync_playwright
-
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tests_toy.test_kline_tea import Integration, server, stats, tea
 
@@ -28,6 +26,31 @@ class Handler(server.CedarToyHandler):
 
     def log_message(self, *args):
         pass
+
+
+def seed_stats(fixture):
+    # Synthetic high-volume cohorts and calls in a historical window, independent
+    # of the live clock, with mixed per-command and single-contributor groups.
+    import sqlite3
+    from datetime import datetime
+    base = int(datetime(2025,12,30,tzinfo=stats.BJ).timestamp())
+    with sqlite3.connect(fixture.runtime/'review/analytics.sqlite') as db:
+        for day in (0,1,7):
+            for n in range(44):
+                db.execute("INSERT INTO usage VALUES(?,?,?,?,?,?,?,?,?,?)",
+                           (base+day*86400,str(n),'ai','game_review','review',12560,1234567890,
+                            1,'sync','game'+str(n)))
+        db.execute("INSERT INTO usage VALUES(?,?,?,?,?,?,?,?,?,?)",
+                   (base,'0','ai','game_move','',3,60,1,'sync','game0'))
+        db.execute("INSERT INTO usage VALUES(?,?,?,?,?,?,?,?,?,?)",
+                   (base,'other','ai','player_profiles','',1,30,0,'unlinked',''))
+
+        for day in (-3, -2):
+            db.execute("INSERT INTO usage VALUES(?,?,?,?,?,?,?,?,?,?)",
+                       (base+day*86400,'h','human','web.tea-social','',19,931,1,'unlinked',''))
+        for cmd in ('player_profiles','tea_board.feedback'):
+            db.execute("INSERT INTO usage VALUES(?,?,?,?,?,?,?,?,?,?)",
+                       (base-3*86400,'ai1','ai',cmd,'',3,72,0,'unlinked',''))
 
 
 def check(fixture, browser, origin):
@@ -109,21 +132,8 @@ def check(fixture, browser, origin):
         a,b = [page.locator('#'+k).bounding_box() for k in ('start','end')]
         assert a['y']==b['y'] and abs(a['width']-b['width']) <= 1
 
-    # Synthetic high-volume cohorts and calls in a historical window, independent
-    # of the live clock, with mixed per-command and single-contributor groups.
-    import sqlite3
     from datetime import datetime, timedelta
-    base = int(datetime(2025,12,30,tzinfo=stats.BJ).timestamp())
-    with sqlite3.connect(fixture.runtime/'review/analytics.sqlite') as db:
-        for day in (0,1,7):
-            for n in range(44):
-                db.execute("INSERT INTO usage VALUES(?,?,?,?,?,?,?,?,?,?)",
-                           (base+day*86400,str(n),'human','web.review','review',12560,1234567890,
-                            1,'sync','game'+str(n)))
-        db.execute("INSERT INTO usage VALUES(?,?,?,?,?,?,?,?,?,?)",
-                   (base,'single','ai','game_move','',3,60,1,'sync','game0'))
-        db.execute("INSERT INTO usage VALUES(?,?,?,?,?,?,?,?,?,?)",
-                   (base,'other','ai','player_profiles','',1,30,0,'unlinked',''))
+    seed_stats(fixture)
 
     # Exercise the pinned worker and original UI, including the new inline icon.
     for width,uid in ((360,11),(430,12),(1280,14)):
@@ -190,16 +200,28 @@ def check(fixture, browser, origin):
         assert page.locator('#mode option').all_text_contents() == ['全部玩法','自己玩','小机玩','一起翻','结算见']
         assert page.locator('#start').input_value() == '2025-12-30'
         assert page.locator('#end').input_value() == '2026-01-06'
-        assert page.locator('.metrics').first.locator('dd').all_text_contents() == [str(44*3*12560+4),str(44*3*12560),'4']
-        other = page.locator('.other-calls')
-        other.locator('summary').click()
-        other.locator('.calls').wait_for()
-        other_rows = other.locator('.calls').inner_text()
-        assert 'player_profiles' in other_rows and '每局调用次数' not in other_rows and '局均' not in other_rows
-        snap(page,'other-calls',width)
+        totals = page.locator('.metrics dd')
+        assert totals.all_text_contents() == [str(44*3*12560+4),'44','37680.07']
+        assert 'player_profiles' in page.locator('.calls').inner_text()
+        assert not page.locator('#tables details').count()
+        select_day(page,'2025-12-27','2025-12-27')
+        assert totals.all_text_contents() == ['6','0','—']
+        calls = page.locator('.calls').inner_text()
+        assert 'player_profiles' in calls and 'tea_board.feedback' in calls
+        assert all(x not in calls for x in ('web.', '网页请求', '未关联', '公共及其他操作'))
+        snap(page,'tools',width)
+        page.locator('#end').fill('2025-12-28')
+        ready(page)
+        page.locator('#start').fill('2025-12-28')
+        ready(page)
+        assert totals.all_text_contents() == ['0','0','—'] and not page.locator('.calls').count()
+        page.locator('#end').fill('2026-01-06')
+        ready(page)
+        page.locator('#start').fill('2025-12-30')
+        ready(page)
         page.locator('#mode').select_option('sync')
         ready(page)
-        assert not other.count() and 'player_profiles' not in page.locator('#tables').inner_text()
+        assert 'player_profiles' not in page.locator('#tables').inner_text()
         assert page.locator('.metrics div').filter(has_text='涉及局数').locator('dd').inner_text()=='44'
         assert '—' in page.locator('.calls').inner_text()
         assert page.locator('#tables').inner_text().count('样本不足') == 1
@@ -222,8 +244,8 @@ def check(fixture, browser, origin):
         assert download.value.failure() is None
         csv = download.value.path().read_text()
         assert '一起翻' in csv and '2025-12-30' in csv and '测试意见' not in csv
-        assert 'player_profiles' not in csv and 'web.review' in csv and 'game_move' in csv
-        assert f'{44*12560+3},{44*12560},3' in csv
+        assert 'player_profiles' not in csv and 'web.' not in csv and 'game_review' in csv and 'game_move' in csv
+        assert f'{44*12560+3},{44*12560+3},44,12560.07' in csv
 
         tab(page,'feedback')
         assert not page.locator('#toolbar').is_visible()
@@ -458,6 +480,7 @@ def check_private(fixture, browser, origin):
 
 
 def main():
+    from playwright.sync_api import sync_playwright
     Integration.setUpClass()
     fixture = Integration()
     try:

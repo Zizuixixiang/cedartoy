@@ -3865,7 +3865,7 @@ def _stats_guide(game, data, token):
             data["guide"] += (f'\n\n【本作管理统计·只读】play(game="{game}", action="stats", '
                               f'params={{"range":"1h"}})；可选 {periods}，仅返回匿名聚合数据。')
             if game == "kline_tea":
-                data["guide"] += ('\n通信筛选 mode=all/human_solo/agent_solo/sync/independent/unlinked。'
+                data["guide"] += ('\n通信仅计小机 MCP，mode=all/human_solo/agent_solo/sync/independent。每局仅计可确认对局的调用。'
                                   '自选 range=custom，start_date 和 end_date 用 YYYY-MM-DD，北京时间含首尾，可与 mode 同用。')
     return json.dumps(data, ensure_ascii=False)
 

@@ -31,36 +31,30 @@ def check(file):
             for cmd, count, *values in table["rows"]:
                 counts[cmd] += count
                 assert [cmd, str(count), *[stats.SMALL if x is None else str(x) for x in values]] in data
-                if mode == "independent":
-                    # One browser, known mode, no round. Bytes masked, per-round undefined.
-                    assert values == [stats.SMALL, stats.SMALL, None]
-        assert sum(counts.values()) == sum(s["calls"] for s in summaries)
+        assert len(tables) == 1 and not any(cmd.startswith("web.") for cmd in counts)
         total = web["communication"]
-        web_calls = sum(n for cmd, n in counts.items() if cmd.startswith("web."))
-        assert total["calls"] == sum(counts.values())
-        assert (total["web"], total["tools"]) == (web_calls, total["calls"] - web_calls)
-        assert [str(total[k]) for k in ("calls", "web", "tools")] in data
+        assert total["calls"] == sum(counts.values()) == summaries[0]["calls"]
+        assert set(total) == {"calls", "rounds", "addressed", "per_round"}
+        assert [str(total[k]) if total[k] is not None else stats.SMALL
+                for k in ("calls", "addressed", "rounds", "per_round")] in data
         assert stats.SMALL == "—"
         for secret in ("测试正文不能出现在统计中", "explicit fixture feedback", "test-family", "test-profile"):
             assert secret not in str(web) and secret not in str(data)
         return summaries, counts
 
     summary, counts = report()
-    assert summary == [dict(calls=4, rounds=2, per_round=1.5), dict(calls=20)], summary
-    assert counts == {"web.tea-social": 13, "tea_social": 1, "game_review": 1,
-                      "web.review-thread": 1, "web.feedback": 2, "tea_board.feedback": 2,
-                      "player_profiles": 2, "web.notes": 1, "web.gallery": 1}, counts
-    # A web call and an MCP call share one round. The other round is archived.
-    assert report("sync") == ([dict(calls=3, rounds=2, per_round=1.5)],
-                              {"web.tea-social": 1, "tea_social": 1, "game_review": 1})
-    assert report("independent") == ([dict(calls=1, rounds=0, per_round=None)], {"web.review-thread": 1})
-    for mode in ("human_solo", "agent_solo"):
+    assert summary == [dict(calls=6, rounds=2, per_round=stats.SMALL)], summary
+    assert counts == {"tea_social": 1, "game_review": 1, "tea_board.feedback": 2, "player_profiles": 2}, counts
+    assert report("sync") == ([dict(calls=2, rounds=2, per_round=stats.SMALL)],
+                              {"tea_social": 1, "game_review": 1})
+    for mode in ("human_solo", "agent_solo", "independent"):
         assert report(mode) == ([dict(calls=0, rounds=0, per_round=None)], {})
     day = "2026-01-04"
-    assert report("agent_solo", day, day) == ([dict(calls=2, rounds=1, per_round=stats.SMALL)], {"web.review": 2})
-    assert report("human_solo", day, day)[1] == {"web.tea-social": 1}
-    assert report("sync", end=day)[0] == [dict(calls=5, rounds=2, per_round=2)]
-    assert report(start=day, end=day)[0] == [dict(calls=5, rounds=3, per_round=1), dict(calls=8)]
+    assert report("agent_solo", day, day)[1] == {}
+    assert report("human_solo", day, day)[1] == {}
+    assert report("sync", end=day)[0] == [dict(calls=4, rounds=2, per_round=stats.SMALL)]
+    assert report(start=day, end=day) == ([dict(calls=6, rounds=1, per_round=stats.SMALL)],
+                                         {"tea_social": 3, "tea_board": 1, "tea_notes": 1, "tea_gallery": 1})
     print("PASS isolated usage, deduplication, attribution, Beijing dates, Web/MCP and CSV")
 
 

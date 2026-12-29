@@ -218,16 +218,21 @@ class Integration(unittest.TestCase):
         self.assertEqual(tables[2]["rows"][0][1:4],[4,"100.0%",2])
         calls={r[0]:r[1] for t in tables[5:] for r in t["rows"]}
         self.assertEqual(calls["game_move"],15)
-        self.assertEqual(calls["web.move"],15)
-        self.assertEqual(calls["web.gallery"],1)
+        self.assertFalse(any(cmd.startswith("web.") for cmd in calls))
+        self.assertEqual(tables[4]["rows"][3][1], 1)
+        self.assertEqual(self.rpc("stats", {"mode":"human_solo"})["communication"]["calls"], 0)
+        with stats.report_db(server) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM usage WHERE role='human'").fetchone()[0], 0)
+            self.assertEqual([r[0] for r in db.execute("SELECT feature FROM web_activity ORDER BY feature")],
+                             ["", "gallery"])
         self.assertNotIn(first,str(tables))
-        for mode, cmd in [("agent_solo", "game_move"), ("human_solo", "web.move"),
+        for mode, cmd in [("agent_solo", "game_move"),
                           ("sync", "game_start"), ("independent", "game_start")]:
             selected = self.rpc("stats", {"mode":mode})["tables"][5]["rows"]
             counts = {row[0]: row[1] for row in selected}
             self.assertEqual(counts[cmd], 15 if cmd.endswith("move") else 1)
             self.assertNotIn("player_profiles", counts)
-        self.assertIn("player_profiles", {row[0] for row in tables[6]["rows"]})
+        self.assertIn("player_profiles", calls)
 
     def test_grants_and_feedback(self):
         self.assertEqual(self.http(stats.ACCESS)[1],{"allowed":True,"feedback":True,"stats":True,"handle":True})
@@ -235,7 +240,10 @@ class Integration(unittest.TestCase):
         self.assertEqual(self.http(stats.STATS,14)[0],403)
         self.rpc("stats",who=15,ok=False)
         self.assertNotIn('action="stats"',self.rpc("get_guide",who=15)["guide"])
-        self.assertIn('action="stats"',self.rpc("get_guide")["guide"])
+        guide = self.rpc("get_guide")["guide"]
+        self.assertIn('action="stats"', guide)
+        self.assertIn("小机 MCP", guide)
+        self.assertNotIn("unlinked", guide)
         self.rpc("stats",{"profile_id":"ignored"},ok=False)
         self.rpc("feedback",ok=False)
         for _ in range(2):
@@ -291,7 +299,7 @@ class Integration(unittest.TestCase):
             self.assertEqual(tables[3]["rows"], [[15,5,2]])
             self.assertEqual(tables[4]["rows"][0],["复盘",1,"25.0%"])
             calls = {r[0]:r[1:] for r in tables[5]["rows"]}
-            self.assertEqual(calls["web.move"],[9,12,108,2.25])
+            self.assertEqual(set(calls), {"game_move"})
             self.assertEqual(calls["game_move"][1:], [stats.SMALL]*3)
             db.execute("UPDATE rounds SET advanced=? WHERE done=0",(now,))
             self.assertEqual(stats.aggregate(db,"all",now)["tables"][3]["rows"],[])
@@ -332,6 +340,34 @@ class Integration(unittest.TestCase):
             db.execute("INSERT INTO user_bindings(human_user_id,ai_user_id) VALUES(11,13)")
         self.assertNotEqual(self.rpc("player_profiles")["profile"]["id"],first)
 
+    def test_web_activity_without_request_metrics(self):
+        for _ in range(2):
+            self.web("/api/profiles")
+            self.web("/api/tea-social", dict(action="board", board_action="post", body="普通闲话"))
+            self.web("/api/tea-social", dict(action="board", board_action="feedback",
+                                             body="网页意见", client_id="same"))
+        self.assertEqual(len(self.web("/api/my-feedback")["items"]), 1)
+        self.assertEqual(self.rpc("stats")["summary"]["active"], 0)
+        profile = self.web("/api/profiles")["profiles"][0]["id"]
+        notes = "/api/tea-notes?profile_id=" + profile
+        self.web(notes, intent="notes")
+        self.assertEqual(self.rpc("stats")["tables"][4]["rows"][2][1], 1)
+        for _ in range(2):
+            self.web(notes, intent="notes")
+            self.web("/api/replays?kind=solo&all=1", intent="gallery")
+            self.web("/api/replays?kind=solo&all=1", intent="review")
+            self.web("/api/replays?kind=solo&all=1", intent="training")
+        report = self.rpc("stats")
+        self.assertEqual(report["summary"]["human"], dict(active=1, first=1))
+        self.assertEqual(report["communication"]["calls"], 0)
+        self.assertEqual([r[1:] for r in report["tables"][4]["rows"]], [[1,"100.0%"]]*4)
+        self.assertNotIn("普通闲话", str(report))
+        self.assertNotIn("网页意见", str(report))
+        with stats.report_db(server) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM usage").fetchone()[0], 0)
+            self.assertEqual([r[0] for r in db.execute("SELECT feature FROM web_activity ORDER BY feature")],
+                             ["gallery", "notes", "review", "training"])
+
     def test_duel_both_sides_and_text_bytes(self):
         for agent, mode in [(13, "sync"), (15, "independent")]:
             profile = self.rpc("player_profiles", who=agent)["profile"]["id"]
@@ -348,7 +384,7 @@ class Integration(unittest.TestCase):
         self.assertEqual((count,per_round),(30,15))
         self.assertGreater(size,0)
         self.assertEqual(round(size/count,1),average)
-        self.assertEqual(calls["web.move"][0],30)
+        self.assertNotIn("web.move", calls)
 
     def test_gateway_boundaries(self):
         self.rpc("game_state", {"token":"not-a-credential"},ok=False)
@@ -473,7 +509,7 @@ class Integration(unittest.TestCase):
             insert(86400,"a","sync","old",3)
             insert(2*86400,"b","sync","other",99)
         query=dict(range="custom",start_date="2026-01-03",end_date="2026-01-03",mode="sync")
-        for mode, count in (("all",13),("sync",7),("independent",6),("agent_solo",0),("unlinked",55)):
+        for mode, count in (("all",55),("sync",7),("independent",6),("agent_solo",0),("human_solo",0)):
             body={**query,"mode":mode}
             data=self.rpc("stats",body)
             web = self.http(stats.STATS,11,body)[1]
@@ -481,8 +517,8 @@ class Integration(unittest.TestCase):
             self.assertEqual(web, data)
             if mode == "sync":
                 self.assertEqual(totals, [dict(calls=11, rounds=2, per_round=4)])
-            if mode == "unlinked":
-                self.assertEqual(totals, [dict(calls=55)])
+            if mode == "all":
+                self.assertEqual(totals, [dict(calls=72, rounds=3, per_round=4.67)])
             if mode == "independent":
                 self.assertEqual(totals[0]["per_round"], stats.SMALL)
             csv_data = self.http(stats.CSV,11,body)[1]
@@ -495,12 +531,14 @@ class Integration(unittest.TestCase):
                 self.assertNotIn("tea_notes",str(table))
                 self.assertIsNone(next(r[-1] for r in table["rows"] if r[0]=="game_review"))
             if mode=="all":
-                self.assertEqual(data["tables"][6]["rows"][0][-1],None)
+                self.assertEqual(len(data["tables"]), 6)
+                self.assertEqual(table["rows"][0], ["tea_notes",55,stats.SMALL,stats.SMALL,None])
+                self.assertEqual(table["rows"][1], ["game_move",13,25,325,4.33])
             if mode=="independent":
                 self.assertEqual(table["rows"][0][2:], [stats.SMALL]*3)
         extended=self.rpc("stats",{**query,"end_date":"2026-01-04"})["tables"][5]
         self.assertEqual(extended["rows"][0][1:],[10,25,250,5])
-        for bad in (dict(mode="guess"),dict(start_date="2026-01-04"),dict(end_date="2026-02-30"),
+        for bad in (dict(mode="unlinked"),dict(mode="guess"),dict(start_date="2026-01-04"),dict(end_date="2026-02-30"),
                     dict(range="7d"),dict(end_date=None),dict(start_date="20260103")):
             params={**query,**bad}
             self.rpc("stats",params,ok=False)
@@ -530,7 +568,9 @@ class Integration(unittest.TestCase):
             tables=self.rpc("stats")["tables"]
             self.assertEqual(tables[0]["rows"][0][1],1)
             self.assertEqual(tables[5]["rows"],[])
-            self.assertEqual(tables[6]["rows"][0][:2],["web.move",5])
+            self.assertEqual(len(tables), 6)
+            with sqlite3.connect(file) as db:
+                self.assertEqual(db.execute("SELECT cmd,calls,bytes FROM usage").fetchall(), [("web.move",5,200)])
             self.stop_worker()
 
     @unittest.skipUnless(os.geteuid() == 0, "requires a root-owned disposable gate")

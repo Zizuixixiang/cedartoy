@@ -20,7 +20,6 @@ BJ = timezone(timedelta(hours=8))
 MODES = {"human_solo": "自己玩", "agent_solo": "小机玩", "sync": "一起翻", "independent": "结算见"}
 FEATURES = {"review": "复盘", "training": "成绩单", "notes": "个人笔记", "gallery": "图鉴"}
 SMALL = "—"
-GENERAL = "公共及其他操作"
 MISSING = "— 表示无数据或样本不足。"
 
 
@@ -45,20 +44,37 @@ def group(label, columns, rows, note):
     return dict(title=label, columns=columns.split(), rows=rows, note=note)
 
 
+def activity_source(db):
+    # Old workers stored page traffic in usage. Only actual play and feature
+    # signals qualify, both for the selected period and for first-ever play.
+    source = """
+        SELECT minute AS first_minute, minute AS last_minute, actor, role,
+               CASE WHEN cmd='web.tea-notes' THEN 'notes' ELSE feature END AS feature
+        FROM usage WHERE active=1 AND (
+            (role='ai' AND cmd NOT GLOB 'web.*') OR
+            (role='human' AND cmd IN ('web.new','web.restart','web.move','web.change-mode',
+              'web.change-length','web.review','web.training','web.notes','web.tea-notes','web.gallery')))"""
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='web_activity'").fetchone():
+        source += """
+            UNION ALL SELECT first_minute, last_minute, actor, 'human', feature FROM web_activity"""
+    return source
+
+
 def aggregate(db, period, now, mode="all", start=None, *, web=False):
     if start is None:
         start = report_start(period, now)
     begin = start - start % 60
     active = defaultdict(set)
     # A returning player may have started long before the selected window.
-    first = dict(db.execute(
-        "SELECT actor, min(minute) FROM usage WHERE active=1 AND minute<=? GROUP BY actor", (now,)))
+    source = activity_source(db)
+    first = dict(db.execute(f"""
+        SELECT actor,min(first_minute) FROM ({source}) WHERE first_minute<=? GROUP BY actor""", (now,)))
     features = defaultdict(set)
     by_role = defaultdict(set)
-    for stamp, actor, role, feature in db.execute("""
-            SELECT min(minute),actor,role,feature FROM usage
-            WHERE active=1 AND minute BETWEEN ? AND ?
-            GROUP BY (minute+28800)/86400,actor,role,feature""", (begin, now)):
+    for stamp, actor, role, feature in db.execute(f"""
+            SELECT min(first_minute),actor,role,feature FROM ({source})
+            WHERE last_minute>=? AND first_minute<=?
+            GROUP BY (first_minute+28800)/86400,actor,role,feature""", (begin, now)):
         day = datetime.fromtimestamp(stamp, BJ).date()
         active[day, role].add(actor)
         by_role[role].add(actor)
@@ -150,7 +166,7 @@ def filters(body):
         raise ValueError("筛选参数无效")
     period = body.get("range", "custom" if "start_date" in body or "end_date" in body else "7d")
     mode = body.get("mode", "all")
-    if not isinstance(mode, str) or mode not in (*MODES, "all", "unlinked"):
+    if not isinstance(mode, str) or mode not in (*MODES, "all"):
         raise ValueError("请选择有效玩法")
     if period == "custom":
         try:
@@ -171,60 +187,42 @@ def filters(body):
 def communication(db, begin, now, mode, *, web=False):
     # The denominator is the union of addressed rounds across commands, not
     # starts, caller count, or a sum of per-command round counts.
-    results = []
-    totals = dict(calls=0, web=0, tools=0)
-    for linked in (True, False):
-        if (linked and mode == "unlinked") or (not linked and mode not in ("all", "unlinked")):
-            continue
-        where = "minute BETWEEN ? AND ?"
-        args = [begin, now]
-        if mode in MODES:
-            where += " AND mode=?"
-            args.append(mode)
-        else:
-            # Only a recorded, known mode can contribute to per-round figures.
-            placeholders = ",".join("?" for _ in MODES)
-            where += f" AND mode {'IN' if linked else 'NOT IN'} ({placeholders})"
-            args.extend(MODES)
-        calls, addressed, players, rounds = db.execute(f"""
-            SELECT coalesce(sum(calls),0),sum(CASE WHEN round_key<>'' THEN calls ELSE 0 END),
-                   count(DISTINCT CASE WHEN round_key<>'' THEN actor END),count(DISTINCT nullif(round_key,''))
-            FROM usage WHERE {where}""", args).fetchone()
-        totals["calls"] += calls
-        label = MODES.get(mode, "玩法明细") if linked else GENERAL
-        if linked:
-            average = None
-            if rounds:
-                average = round(addressed / rounds, 2) if players >= 2 and rounds >= 2 else SMALL
-            totals.update(linked=calls, addressed=addressed or 0, rounds=rounds, per_round=average)
-            note = ("每局次数只计有对局的调用，局数去重。" if rounds
-                    else "浏览等调用可能不涉及具体对局。")
-        else:
-            totals["unlinked"] = calls
-            note = "含查档案等及无玩法记录的旧调用，不计局均。"
-        rows = []
-        for cmd, count, size, people, assigned, actors in db.execute(f"""
-                SELECT cmd,sum(calls),sum(bytes),count(DISTINCT actor),
-                       sum(CASE WHEN round_key<>'' THEN calls ELSE 0 END),
-                       count(DISTINCT CASE WHEN round_key<>'' THEN actor END)
-                FROM usage WHERE {where} GROUP BY cmd ORDER BY 2 DESC,cmd""", args):
-            # Source is recorded in the command name, independent of mode/round attribution.
-            totals["web" if cmd.startswith("web.") else "tools"] += count
-            per_round = None
-            if linked and assigned:
-                per_round = round(assigned / rounds, 2) if actors >= 2 and rounds >= 2 else SMALL
-            rows.append([cmd, count, round(size/count, 1) if people >= 2 else SMALL,
-                         size if people >= 2 else SMALL, per_round])
-        results.append(group("游戏通信 · " + label, "指令 调用次数 每次返回字节 累计返回字节 每局调用次数",
-                             rows, note))
-        if web:
-            # Expose the already redacted figures for layout, without parsing
-            # prose or re-computing ratios from per-command rows in the client.
-            summary = {"calls": calls}
-            if linked:
-                summary.update(rounds=rounds, per_round=average)
-            results[-1]["summary"] = summary
-    return totals, results
+    placeholders = ",".join("?" for _ in MODES)
+    source = f"""
+        WITH tools AS (
+          SELECT cmd,actor,calls,bytes,
+                 CASE WHEN mode IN ({placeholders}) THEN nullif(round_key,'') END AS game
+          FROM usage WHERE role='ai' AND cmd NOT GLOB 'web.*' AND minute BETWEEN ? AND ?
+          {"AND mode=?" if mode != "all" else ""}
+        )"""
+    args = [*MODES, begin, now]
+    if mode != "all":
+        args.append(mode)
+    calls, addressed, players, rounds = db.execute(source + """
+        SELECT coalesce(sum(calls),0),sum(CASE WHEN game IS NOT NULL THEN calls ELSE 0 END),
+               count(DISTINCT CASE WHEN game IS NOT NULL THEN actor END),count(DISTINCT game)
+        FROM tools""", args).fetchone()
+
+    def per_round(count, people):
+        if not count or not rounds:
+            return None
+        return round(count / rounds, 2) if people >= 2 and rounds >= 2 else SMALL
+
+    totals = dict(calls=calls, addressed=addressed or 0, rounds=rounds, per_round=per_round(addressed, players))
+    rows = []
+    for cmd, count, size, people, assigned, actors in db.execute(source + """
+            SELECT cmd,sum(calls),sum(bytes),count(DISTINCT actor),
+                   sum(CASE WHEN game IS NOT NULL THEN calls ELSE 0 END),
+                   count(DISTINCT CASE WHEN game IS NOT NULL THEN actor END)
+            FROM tools GROUP BY cmd ORDER BY 2 DESC,cmd""", args):
+        rows.append([cmd, count, round(size/count, 1) if people >= 2 else SMALL,
+                     size if people >= 2 else SMALL, per_round(assigned, actors)])
+    note = f"局均按 {addressed} 次对局调用 ÷ 去重局数计算。" if rounds else ""
+    table = group("小机 MCP 通信", "工具 调用次数 每次返回字节 累计返回字节 每局调用次数", rows,
+                  note + "返回文本按 UTF-8 计。")
+    if web:
+        table["summary"] = dict(calls=calls, rounds=rounds, per_round=totals["per_round"])
+    return totals, [table]
 
 
 def read(server, params, *, web=False):
@@ -259,7 +257,7 @@ def csv_bytes(data):
     out = io.StringIO()
     writer = csv.writer(out)
     writer.writerow(["北京时间", data.get("start_date", data["range"]), data.get("end_date", ""),
-                     "通信玩法", MODES.get(data["mode"], GENERAL if data["mode"] == "unlinked" else "全部玩法")])
+                     "通信玩法", MODES.get(data["mode"], "全部玩法")])
     summary = data["summary"]
     writer.writerow(["时段汇总", summary["note"], data["missing"]])
     writer.writerow(["身份", "活跃", "首玩"])
@@ -273,13 +271,9 @@ def csv_bytes(data):
         writer.writerow([label, item["eligible"], item["returned"] if item["returned"] is not None else SMALL,
                          item["rate"] or SMALL])
     calls = data["communication"]
-    writer.writerow(["总调用次数", "网页请求", "小机工具"])
-    writer.writerow([calls["calls"], calls["web"], calls["tools"]])
-    writer.writerow(["web. 前缀为网页请求，其余为小机工具。返回量按 UTF-8 文本计字节。"])
-    fields = [("calls", "调用次数"), ("linked", "玩法调用次数"), ("unlinked", GENERAL),
-              ("addressed", "涉及对局的调用"), ("rounds", "涉及局数"), ("per_round", "每局调用次数")]
-    writer.writerow([label for key, label in fields if key in calls])
-    writer.writerow([calls[key] if calls[key] is not None else SMALL for key, _ in fields if key in calls])
+    writer.writerow(["小机 MCP 调用次数", "涉及对局的调用", "涉及局数", "每局调用次数"])
+    writer.writerow([calls["calls"], calls["addressed"], calls["rounds"],
+                     calls["per_round"] if calls["per_round"] is not None else SMALL])
     for table in data["tables"]:
         writer.writerow([table["title"], table["note"]])
         writer.writerow(table["columns"])

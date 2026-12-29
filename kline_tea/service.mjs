@@ -103,25 +103,16 @@ function operation(who,req) {
       (args.target_profile_id ?? 'human') !== 'human') denied();
   const feedback = path === '/api/tea-social' && args?.action === 'board' && args.board_action === 'feedback';
   if (feedback) args.client_id ??= randomUUID();
-  let cmd, feature;
-  if (args && !['/api/notifications','/api/agent-movement'].includes(path)) {
-    if (path === '/api/solo' || path === '/api/player/v3') {
-      if (args.turns !== undefined && ![15,20,30,40].includes(args.turns)) denied();
-      cmd = 'web.' + (['new','restart','change-mode','change-length','observe'].includes(args.action) ? args.action : 'move');
-    } else if (path !== '/api/tea-social' || !['settings','inbox','people'].includes(args.action) || args.settings)
-      cmd = 'web.' + path.slice(5);
-  }
+  const play = Boolean(args && (path === '/api/solo' || path === '/api/player/v3'));
+  if (play && args.turns !== undefined && ![15,20,30,40].includes(args.turns)) denied();
   const features = {
     '/api/replays':['gallery','review','training'], '/api/solo/watch':['gallery','review','training'],
     '/api/duel-gallery':['gallery'], '/api/tea-notes':['notes'], '/api/training':['training']
   };
-  if (features[path]?.includes(req.intent)) {
-    feature=req.intent;
-    cmd='web.'+feature;
-  }
-  if (path === '/api/review-thread' && !args?.body && !args?.action) cmd=undefined;
-  if (feedback) cmd='web.feedback';
-  return {cmd,args,feature,feedback,url,body:args};
+  // Opening a feature carries a UI intent. A reminder update can follow much later.
+  const feature = path === '/api/tea-notes' && args ? 'notes' :
+    features[path]?.includes(req.intent) ? req.intent : undefined;
+  return {play,args,feature,feedback,url,body:args};
 }
 
 // One preview household shares one save. Opening the game adapter would create
@@ -158,8 +149,7 @@ async function play(who,req) {
   const db=openDatabase(join(saves,who.family+'.sqlite'));
   try {
     await roster(db,who);
-    const track=info.cmd && info.cmd !== 'game_wait';
-    const before=info.cmd ? snapshot(db) : new Map();
+    const before=ai || info.play ? snapshot(db) : new Map();
     const headers={'oai-authenticated-user-id':who.family,Origin:origin,'Content-Type':'application/json'};
     const request=new Request(info.url,{headers,method:info.body?'POST':'GET',body:JSON.stringify(info.body)});
     let art;
@@ -170,7 +160,7 @@ async function play(who,req) {
           if (existsSync(file)) art=readFileSync(file).toString('base64');
         }
       }});
-    const text=await response.text(), data=JSON.parse(text);
+    const data=await response.json();
     const result=ai ? data.result : data;
     if (!ai && !response.ok && data.restartConfirmation)
       return {restartConfirmation:data.restartConfirmation,error:data.error};
@@ -179,12 +169,16 @@ async function play(who,req) {
     }
     if (mode === 'review' && info.cmd === 'tea_credits' && !result.isError)
       result.content = [{type:'text', text:JSON.stringify({credits:'西宁、徵远 · 小红书号 3814222800 · 隔离试用仅含模拟行情'})}];
-    if (!result.isError) {
-      const body=ai ? result.content.filter(x=>x.type==='text').map(x=>x.text).join('') : text;
+    if (!result.isError && ai) {
+      const body=result.content.filter(x=>x.type==='text').map(x=>x.text).join('');
       let parsed;
       try { parsed=JSON.parse(body); } catch { parsed={}; }
-      record(who,req,info,before,track?snapshot(db):before,parsed,body,db);
-      if (ai && art) result.content.push({type:'image',mimeType:'image/webp',data:art});
+      record(who,req,info,before,info.cmd==='game_wait'?before:snapshot(db),parsed,body,db);
+      if (art) result.content.push({type:'image',mimeType:'image/webp',data:art});
+    } else if (!result.isError && (info.play || info.feature || info.feedback)) {
+      const signal = info.feedback ? {feedback:true, args:info.args} : {feature:info.feature};
+      const {saved, duplicate, moveStatus} = result;
+      record(who,undefined,signal,before,info.play?snapshot(db):before,{saved,duplicate,moveStatus});
     }
     return result;
   } finally { db.close(); }

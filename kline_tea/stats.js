@@ -254,27 +254,22 @@
     tea_scene:'查工具', tea_training:'成绩单', tea_notes:'笔记', tea_gallery:'图鉴',
     tea_marker_style:'装扮与分享', tea_social:'茶友动态', tea_board:'闲话',
     'tea_board.feedback':'提交意见', game_notifications:'通知', tea_guide:'玩法说明',
-    tea_credits:'来源鸣谢', 'web.new':'开局', 'web.restart':'重开', 'web.move':'落子',
-    'web.change-mode':'换玩法', 'web.change-length':'换局长', 'web.observe':'围观',
-    'web.review':'复盘', 'web.training':'成绩单', 'web.gallery':'图鉴', 'web.notes':'笔记',
-    'web.tea-social':'茶友动态', 'web.round-chat':'对局聊天', 'web.review-thread':'复盘讨论',
-    'web.feedback':'提交意见', 'web.tea-notes':'茶间笔记', 'web.human-card-color':'卡片配色'
+    tea_credits:'来源鸣谢'
   };
 
   function commandName(tag, cmd) {
     const name = Object.hasOwn(tools,cmd) ? tools[cmd] : '';
-    const source = cmd.startsWith('web.') ? '网页' : '小机';
-    const node = cell(tag,source + ' · ' + (name || cmd));
+    const node = cell(tag,name || cmd);
     if (name) node.append(cell('span',cmd,'note'));
     return node;
   }
 
-  function communicationMobile({rows,columns}, linked) {
+  function communicationMobile({rows,columns}) {
     const list = cell('div','','commands');
     for (const row of rows) {
       const block = document.createElement('article');
       const fields = cell('dl','','command');
-      for (const i of linked ? [1,4,2,3] : [1,2,3]) metric(fields,columns[i],row[i]);
+      for (const i of [1,4,2,3]) metric(fields,columns[i],row[i]);
       block.append(commandName('h3',row[0]),fields);
       list.append(block);
     }
@@ -348,43 +343,22 @@
     return panels;
   }
 
-  function commandList(data, linked) {
-    const box = cell('div','','calls');
-    const {columns,rows} = data;
-    const visible = linked ? data : {columns:columns.slice(0,-1),rows:rows.map(row => row.slice(0,-1))};
-    box.append(makeTable(visible,'wide-calls'),communicationMobile(data,linked));
-    return box;
-  }
-
-  function callPanels({communication:c,tables,mode,missing}) {
-    if (!c.calls) return emptyPanel('所选日期暂无调用。');
+  function callPanels({communication:c,tables,missing}) {
+    const data = tables[5];
     const panel = cell('section','','panel');
     const counts = cell('dl','','metrics');
     metric(counts,'总调用次数',c.calls);
-    metric(counts,'网页请求',c.web);
-    metric(counts,'小机工具',c.tools);
-    panel.append(cell('h2','通信汇总'),counts,cell('p','按 UTF-8 计。' + missing,'note'));
-
-    const [game,other] = tables.slice(5);
-    if (mode === 'all' && c.unlinked) {
-      const details = cell('details','','breakdown other-calls');
-      details.append(cell('summary',other.title.replace('游戏通信 · ','') + ' · ' + c.unlinked + ' 次'),cell('p',other.note,'note'));
-      details.addEventListener('toggle',() => {
-        if (details.open && !details.querySelector('.calls')) details.append(commandList(other,false));
-      });
-      panel.append(details);
+    metric(counts,'涉及局数',c.rounds);
+    metric(counts,'每局调用次数',c.per_round);
+    panel.append(cell('h2',data.title),counts);
+    if (c.calls) {
+      const box = cell('div','','calls');
+      box.append(makeTable(data,'wide-calls'),communicationMobile(data));
+      panel.append(cell('p',data.note + missing,'note'),box);
+    } else {
+      panel.append(cell('p','所选日期和玩法暂无调用。','note'));
     }
-    if (!c.linked) return [panel];
-    const section = cell('section','','panel');
-    const metrics = cell('dl','','metrics');
-    if (mode === 'all') metric(metrics,'玩法调用次数',c.linked);
-    else if (c.addressed < c.calls) metric(metrics,'涉及对局的调用',c.addressed);
-    metric(metrics,'涉及局数',c.rounds);
-    metric(metrics,'每局调用次数',c.per_round);
-    const note = mode === 'all' && c.rounds && c.addressed < c.linked
-      ? '其中 ' + c.addressed + ' 次涉及对局，按去重局数计算。' : game.note;
-    section.append(cell('h2',game.title.replace('游戏通信 · ','')),metrics,cell('p',note,'note'),commandList(game,true));
-    return [panel,section];
+    return [panel];
   }
 
   function render(data) {

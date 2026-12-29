@@ -25,50 +25,33 @@ export function snapshot(db) {
 // Only an engine-confirmed address, a validated seat, or an actual transition
 // can associate a call. A general tool never inherits a household's last mode.
 function socialCall({cmd,args}) {
-  return (cmd === 'web.tea-social' || cmd === 'tea_social') &&
+  return cmd === 'tea_social' &&
     !['board','settings','inbox','people'].includes(args?.action);
 }
 
 function scopedMode(info, response) {
-  const {cmd,args,url} = info;
+  const {cmd,args} = info;
   // Only use the engine's own scope. Generic social actions may silently
   // ignore extra request fields, even a real round in the same household.
-  if (socialCall(info) || ['game_review','web.review','web.replays','web.review-thread'].includes(cmd)) {
+  if (socialCall(info) || cmd === 'game_review') {
     if (modes.has(response?.share_mode)) return response.share_mode;
     if (modes.has(response?.mode)) return response.mode;
   }
   if (cmd === 'game_review') return args.mode;
   if (cmd === 'tea_training') return args.kind==='duel' ? args.mode : args.kind ?? 'agent_solo';
-  if (['web.gallery','web.review','web.training'].includes(cmd)) {
-    if (url.pathname==='/api/solo/watch') return 'agent_solo';
-    if (url.pathname==='/api/replays' || url.pathname==='/api/training') {
-      const kind=url.searchParams.get('kind');
-      if (kind==='solo') return 'human_solo';
-      if (kind==='watch') return 'agent_solo';
-      if (kind==='duel' && ['sync','independent'].includes(url.searchParams.get('mode')))
-        return url.searchParams.get('mode');
-    }
-  }
 }
 
 function attributed(game, who, info, response, changed, rooms) {
-  const {cmd, args, url, ticket} = info;
+  const {cmd, args, ticket} = info;
   if (changed.length === 1) return [changed[0][0],changed[0][1].mode];
   const board = /^game_(start|state|move|wait|chat|mark|review)$/.test(cmd);
-  const web = ['/api/solo','/api/player/v3','/api/solo/watch','/api/round-chat',
-    '/api/replays','/api/review-thread'].includes(url.pathname);
   const social = socialCall(info);
-  if (!board && !web && !social) return;
+  if (!board && !social) return;
   const seat = board && cmd !== 'game_review' && ticket?.user === who.family &&
     ticket.args.profile_id === who.profile ? ticket.args : null;
-  // A replay list with a client-supplied review intent is still a list.
-  // Only the review detail tool and round-specific threads take an address
-  // from the request in the absence of a returned round or validated seat.
-  const thread = ['/api/round-chat','/api/review-thread'].includes(url.pathname);
-  const address = thread ? args?.round ?? url.searchParams.get('round') :
-    cmd === 'game_review' ? args?.round : null;
+  const address = cmd === 'game_review' ? args?.round : null;
   const raw = response?.round ?? seat?.round ?? address;
-  const match = resolveRound(game,rooms,raw,cmd === 'game_review' || web || social);
+  const match = resolveRound(game,rooms,raw,cmd === 'game_review' || social);
   if (!match) return;
   const scope = scopedMode(info,response);
   if (modes.has(scope) && scope !== match[1]) return [null,'unlinked'];
@@ -105,6 +88,9 @@ function initialize(db) {
         advanced INTEGER, days INTEGER, done INTEGER);
       CREATE INDEX IF NOT EXISTS starts ON rounds(started);
       ${usageSchema};
+      CREATE TABLE IF NOT EXISTS web_activity (
+        day INTEGER, actor TEXT, feature TEXT, first_minute INTEGER, last_minute INTEGER,
+        PRIMARY KEY(day,actor,feature)) WITHOUT ROWID;
       CREATE TABLE IF NOT EXISTS feedback (key TEXT PRIMARY KEY, submitted INTEGER, body TEXT);
       CREATE INDEX IF NOT EXISTS submissions ON feedback(submitted);`);
     const column = (table,name) => db.prepare('PRAGMA table_info('+table+')').all().some(c=>c.name===name);
@@ -168,7 +154,8 @@ export function metrics(filename) {
   function record(who, req, info, before, after, response, text, game) {
     const now = Math.floor(Date.now()/1000);
     const {cmd, args, feedback, feature} = info;
-    if (!cmd || (feedback && !response?.saved) || response?.duplicate || response?.moveStatus === 'duplicate') return;
+    const mcp = who.role === 'ai';
+    if ((mcp && !cmd) || (feedback && !response?.saved) || response?.duplicate || response?.moveStatus === 'duplicate') return;
     const changed = [];
     for (const [id, g] of after) {
       const old = before.get(id);
@@ -176,13 +163,17 @@ export function metrics(filename) {
           old.turns !== g.turns || old.mode !== g.mode) changed.push([id,g,old]);
     }
     const moved = changed.some(([,g,old]) => !old || old.progress < g.progress || old.pending < g.pending);
-    if (['game_start','game_move','web.new','web.restart','web.move'].includes(cmd) && !changed.length) return;
-    const [round,scope]=attributed(game,who,info,response,changed,after) ?? [null,scopedMode(info,response)];
-    const mode=modes.has(scope) ? scope : 'unlinked';
-    const roundKey=round && mode!=='unlinked' ? hash([who.family,round]) : '';
-    const key = hash([who.family,who.actor,mode,roundKey,req]);
-    if (!moved && (recent.get(key) ?? 0) > now) return;
-    const use = feature || (args !== undefined && features[cmd]) || '';
+    if (!mcp && !changed.length && !feature && !feedback) return;
+    let mode, roundKey, key;
+    if (mcp) {
+      if (['game_start','game_move'].includes(cmd) && !changed.length) return;
+      const [round,scope]=attributed(game,who,info,response,changed,after) ?? [null,scopedMode(info,response)];
+      mode=modes.has(scope) ? scope : 'unlinked';
+      roundKey=round && mode!=='unlinked' ? hash([who.family,round]) : '';
+      key = hash([who.family,who.actor,mode,roundKey,req]);
+      if (!moved && (recent.get(key) ?? 0) > now) return;
+    }
+    const minute = now-now%60;
     db.exec('BEGIN IMMEDIATE');
     try {
       for (const [id,g,old] of changed) {
@@ -197,11 +188,22 @@ export function metrics(filename) {
           .run(hash([who.actor,args.client_id]),now,args.body.trim(),who.actor,randomBytes(16).toString('hex'));
         if (!inserted.changes) { db.exec('ROLLBACK'); return; }
       }
-      const active = !feedback && !['game_wait','player_profiles','tea_scene','tea_credits','tea_guide','game_notifications'].includes(cmd);
-      db.prepare(`INSERT INTO usage VALUES(?,?,?,?,?,1,?,?,?,?)
-        ON CONFLICT(minute,actor,cmd,feature,mode,round_key) DO UPDATE SET calls=calls+1,bytes=bytes+excluded.bytes`)
-        .run(now-now%60,who.actor,who.role,cmd,use,Buffer.byteLength(text,'utf8'),Number(active),mode,roundKey);
+      if (mcp) {
+        const use = (args !== undefined && features[cmd]) || '';
+        const active = !feedback && !['game_wait','player_profiles','tea_scene','tea_credits','tea_guide','game_notifications'].includes(cmd);
+        db.prepare(`INSERT INTO usage VALUES(?,?,?,?,?,1,?,?,?,?)
+          ON CONFLICT(minute,actor,cmd,feature,mode,round_key) DO UPDATE SET calls=calls+1,bytes=bytes+excluded.bytes`)
+          .run(minute,who.actor,who.role,cmd,use,Buffer.byteLength(text,'utf8'),Number(active),mode,roundKey);
+      } else if (changed.length || feature) {
+        // One signal per Beijing day, account and feature. The two endpoints
+        // distinguish first play from a repeat in a rolling 1h/24h window.
+        db.prepare(`INSERT INTO web_activity VALUES(?,?,?,?,?)
+          ON CONFLICT(day,actor,feature) DO UPDATE SET last_minute=excluded.last_minute
+          WHERE last_minute<excluded.last_minute`)
+          .run(Math.floor((minute+28800)/86400),who.actor,feature || '',minute,minute);
+      }
       db.exec('COMMIT');
+      if (!mcp) return;
       if (recent.size >= 8192) recent.delete(recent.keys().next().value);
       recent.set(key, now+3);
     } catch (e) { db.exec('ROLLBACK'); throw e; }
