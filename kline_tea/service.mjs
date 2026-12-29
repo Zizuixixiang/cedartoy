@@ -187,7 +187,8 @@ const server=createServer(async (req,res)=>{
     }
     const payload=JSON.parse(Buffer.concat(parts));
     if (payload.commit!==meta.commit || Boolean(payload.preview)!==privatePreview) denied();
-    if (privatePreview && (req.url!=='/play' || payload.identity?.solo)) denied();
+    if (privatePreview && (payload.identity?.solo ||
+        (req.url==='/feedback' && payload.preview_feedback_write!==true))) denied();
     res.end(JSON.stringify(req.url==='/feedback' ? moderate(payload.mutation) : await dispatch(payload)));
   } catch (e) {
     res.statusCode=e.status || 500;

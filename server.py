@@ -3809,6 +3809,8 @@ def _stats_guide(game, data, token):
                 view, handle = kline_feedback.grants(sys.modules[__name__], user)
                 if view:
                     data["guide"] += '\n本作意见簿 action="feedback"，params 可传 page。'
+                    if kline_tea.preview.selected():
+                        data["guide"] += "试玩临时授权。" if handle else "当前只读。"
                 if handle:
                     data["guide"] += ('回复 feedback_reply 或结单 feedback_close，params 复制条目的 ref、revision，'
                                       '传本次唯一 client_id，重试不变。回复另传 body（1–600 字），仅 can_reply 为真时可回复。')

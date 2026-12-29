@@ -31,8 +31,8 @@ export function webPage(source,assets,release,mode,privatePreview) {
   if (mode==='review') edit(/<details id="market-sources"[\s\S]*?<\/details>/,
     '<p>隔离试用 · 模拟行情</p>');
   if (privatePreview) {
-    edit('授权作者可回复、结单，平台管理员可查阅。','仅供试玩总管只读查阅。');
-    edit('授权作者可查看匿名汇总并处理主动提交的意见。','试玩总管仅可查阅匿名汇总与主动提交的意见。');
+    edit('授权作者可回复、结单，平台管理员可查阅。','试玩总管可查阅，临时授权时可回复、结单。');
+    edit('授权作者可查看匿名汇总并处理主动提交的意见。','试玩总管可查阅匿名汇总与主动提交的意见，临时授权时可处理意见。');
     edit('请在 4399 绑定小机。','暂无可参与试玩的小机。');
   }
   edit('<head>',`<head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
@@ -46,6 +46,6 @@ export function webPage(source,assets,release,mode,privatePreview) {
       .tea-mine-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
       .tea-mine-actions [hidden]{display:none!important}
     </style>
-    <script>const teaImages=${JSON.stringify(art)};\n${bridge}</script>`);
+    <script>const teaPreview=${Boolean(privatePreview)}, teaImages=${JSON.stringify(art)};\n${bridge}</script>`);
   return source;
 }

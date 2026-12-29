@@ -2,6 +2,7 @@
 
 (() => {
   if (location.pathname !== '/kline-tea/author-stats') return;
+  const preview = /* preview */ false;
   const el = id => document.getElementById(id);
   const token = () => localStorage.getItem('cedartoy_token') || '';
   const tabs = [...el('tabs').querySelectorAll('button')];
@@ -78,7 +79,7 @@
     entry.append(line,cell('p',item.body));
     for (const reply of item.replies) {
       const text = cell('p','','reply');
-      text.append(cell('span','作者答复 · ' + stamp(reply.sent),'note'),reply.body);
+      text.append(cell('span',(preview ? '试玩总管答复 · ' : '作者答复 · ') + stamp(reply.sent),'note'),reply.body);
       entry.append(text);
     }
     if (item.closed) entry.append(cell('p','结单于 ' + stamp(item.closed),'note'));
@@ -135,6 +136,12 @@
         await loadFeedback(feedbackPage, action === 'reply' ? '回复已发送。' : '已结单。');
       } catch (err) {
         if (who !== token() || !form.isConnected) return;
+        if (preview && err.status === 403) {
+          // Drop stale editors immediately, then check whether reading is still allowed.
+          clearFeedback();
+          el('private').hidden = true;
+          return load();
+        }
         if ([401,403,404].includes(err.status)) return denied(err.status);
         msg.textContent = err.status === 400 ? '意见已变化或内容无效，请刷新核对。' : '未确认提交结果，可原样重试。';
         feedbackBusy = input.disabled = send.disabled = close.disabled = false;
@@ -323,7 +330,9 @@
     el('dates').hidden = el('range').value !== 'custom';
     el('private').hidden = !book;
     el('feedback-heading').hidden = grants.stats;
-    el('privacy').textContent = '仅本作主动提交的意见 · 北京时间' + (grants.handle ? '' : ' · 只读');
+    el('privacy').textContent = preview && grants.handle
+      ? '本作意见 · 北京时间 · 临时可回复、结单'
+      : '仅本作主动提交的意见 · 北京时间' + (grants.handle ? '' : ' · 只读');
     const mode = el('mode').selectedOptions[0].textContent;
     el('scope').textContent = '游玩统计及通信（' + mode + '）';
     el('scope').append(cell('span','仅含所选时段汇总，不含意见'));

@@ -14,7 +14,7 @@ def grants(server, user):
     uid = user["id"]
     if preview.selected():
         preview.roster(server, uid)
-        return True, False
+        return True, preview.feedback_write_enabled()
     with closing(server._read_only_connect(server.TURTLE_DB_PATH)) as db:
         row = db.execute("SELECT is_admin FROM toy_users WHERE id=? AND is_ai=? AND deleted_at IS NULL",
                          (uid, int(user["is_ai"]))).fetchone()
@@ -62,12 +62,17 @@ def listing(db, params, owner=None, manage=False):
     return dict(items=items, page=page, pages=pages)
 
 
+def _actor(server, user):
+    if preview.selected():
+        return preview.roster(server, user["id"])["actor"]
+    return actor_key(user["id"])
+
+
 def execute(server, user, action, params):
     require_enabled()
     try:
         if action == "my_feedback":
-            owner = (preview.roster(server, user["id"])["actor"] if preview.selected()
-                     else actor_key(user["id"]))
+            owner = _actor(server, user)
             with report_db(server) as db:
                 return listing(db, params, owner)
         view, handle = grants(server, user)
@@ -87,7 +92,7 @@ def execute(server, user, action, params):
                 or not isinstance(params["client_id"], str)
                 or not re.fullmatch("[a-zA-Z0-9_-]{1,64}", params["client_id"])):
             raise _McpError(-32602, "请使用当前意见的编号、版本和本次唯一请求编号")
-        mutation = dict(params, actor=actor_key(user["id"]), action=action.removeprefix("feedback_"))
+        mutation = dict(params, actor=_actor(server, user), action=action.removeprefix("feedback_"))
         if "body" in mutation:
             text = mutation["body"]
             if not isinstance(text, str) or not 1 <= len(text.strip()) <= 600 or "\0" in text:

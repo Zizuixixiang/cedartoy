@@ -56,6 +56,8 @@ class Integration(unittest.TestCase):
 
     def setUp(self):
         harness.JungleAuthorStats.setUp(self)
+        self.marker = self.db.parent / "feedback-write"
+        self.stack.enter_context(patch.object(tea.preview, "FEEDBACK_WRITE", self.marker))
         self.runtime = self.db.parent / "run"
         self.runtime.mkdir(mode=0o700)
         self.stack.enter_context(patch.dict(os.environ, {
@@ -365,6 +367,7 @@ class Integration(unittest.TestCase):
                 tea.call(server,account,dict(tool="player_profiles",args={}))
 
     def test_empty_author_lists(self):
+        self.marker.touch(mode=0o600)  # No effect outside private preview.
         self.web("/api/tea-social", dict(action="board", board_action="feedback",
                                          body="测试意见", client_id="initial"), 14)
         item = self.http(stats.FEEDBACK)[1]["items"][0]
@@ -372,6 +375,9 @@ class Integration(unittest.TestCase):
             db.execute("UPDATE toy_users SET is_admin=1 WHERE id=13")
         with patch.dict(os.environ, {"KLINE_TEA_AUTHOR_USER_IDS":"",
                                      "KLINE_TEA_FEEDBACK_AUTHOR_USER_IDS":""}):
+            with patch.dict(os.environ, {"KLINE_TEA_MODE":"production"}):
+                for uid in (12, 13):
+                    self.assertEqual(feedback.grants(server, dict(id=uid, is_ai=uid == 13)), (True, False))
             access = self.http(stats.ACCESS,12)[1]
             self.assertEqual(access, dict(allowed=True, stats=True, feedback=True, handle=False))
             for path in (stats.STATS, stats.CSV, stats.FEEDBACK):
@@ -619,3 +625,80 @@ class Integration(unittest.TestCase):
         self.config.unlink()
         for path in (card, tea.PAGE, stats.ACCESS, stats.CSV, stats.FEEDBACK):
             self.assertEqual(self.http(path)[0], 404)
+
+    @unittest.skipUnless(os.geteuid() == 0, "requires a root-owned disposable gate")
+    def test_preview_feedback_write(self):
+        self.private_preview()
+        self.web("/api/tea-social", dict(action="board", board_action="feedback",
+                                         body="人类意见", client_id="human"))
+        self.rpc("tea_scene", dict(op="tea_board", args=dict(action="feedback",
+                                                             body="小机意见", client_id="machine")))
+        self.assertFalse(self.http(stats.ACCESS)[1]["handle"])
+        self.assertNotIn("ref", self.rpc("feedback")["items"][0])
+        self.marker.symlink_to(self.config)
+        self.assertFalse(self.http(stats.ACCESS)[1]["handle"])
+        self.marker.unlink()
+        self.marker.touch(mode=0o600)
+        self.marker.chmod(0o644)
+        self.assertFalse(self.http(stats.ACCESS)[1]["handle"])
+        self.marker.chmod(0o600)
+        self.assertTrue(self.http(stats.ACCESS)[1]["handle"])
+        guide = self.rpc("get_guide", path=True)["guide"]
+        for action in ("feedback_reply", "feedback_close"):
+            self.assertIn(action, guide)
+        rows = {r["body"]:r for r in self.rpc("feedback")["items"]}
+        self.assertEqual(rows, {r["body"]:r for r in self.http(stats.FEEDBACK)[1]["items"]})
+        web = dict(ref=rows["小机意见"]["ref"], revision=0, client_id="reply", body="人类答复")
+        ai = dict(ref=rows["人类意见"]["ref"], revision=0, client_id="reply", body="小机答复")
+        for uid in (None, 12, 13, 14):
+            self.assertIn(self.http(stats.FEEDBACK, uid, dict(web, action="reply"))[0], (401,403))
+        for uid in (11, 15, 16):
+            self.rpc("feedback", who=uid, ok=False)
+            self.rpc("feedback_reply", ai, who=uid, ok=False)
+        self.assertEqual(self.http(stats.FEEDBACK, 11, dict(web, action="reply", actor="a"*64))[0], 400)
+        self.rpc("feedback_reply", dict(ai, preview_feedback_write=True), ok=False)
+        # The private worker must still reject an ordinary moderation envelope.
+        mutation = dict(ai, action="reply", actor=tea.preview.roster(server, 13)["actor"])
+        transport = tea.httpx.HTTPTransport(uds=str(self.runtime / "game.sock"))
+        with tea.httpx.Client(transport=transport, trust_env=False) as client:
+            response = client.post("http://localhost/feedback", json=dict(
+                commit=tea.REVIEW, preview=True, mutation=mutation))
+            self.assertEqual(response.status_code, 403)
+        with patch.object(feedback, "actor_key", side_effect=AssertionError), \
+             patch.object(feedback, "exchange", wraps=tea.exchange) as send:
+            for duplicate in (False, True):
+                self.assertEqual(self.http(stats.FEEDBACK, 11, dict(web, action="reply"))[1]["duplicate"], duplicate)
+                self.assertEqual(self.rpc("feedback_reply", ai, path=duplicate)["duplicate"], duplicate)
+            actors = [call.kwargs["mutation"]["actor"] for call in send.call_args_list]
+            self.assertEqual(actors, [tea.preview.roster(server, uid)["actor"] for uid in (11,13)] * 2)
+
+        web_close = dict(action="close", ref=web["ref"], revision=1, client_id="close")
+        ai_close = dict(ref=ai["ref"], revision=1, client_id="close")
+        self.marker.unlink()
+        self.assertFalse(self.http(stats.ACCESS)[1]["handle"])
+        self.assertNotIn("feedback_reply", self.rpc("get_guide")["guide"])
+        self.assertTrue(all("ref" not in r for r in self.rpc("feedback")["items"]))
+        self.assertEqual(self.http(stats.FEEDBACK, 11, web_close)[0], 403)
+        self.assertEqual(self.http(stats.FEEDBACK, 11, dict(web, action="reply"))[0], 403)
+        self.rpc("feedback_close", ai_close, ok=False)
+        self.rpc("feedback_reply", ai, ok=False)
+        with self.assertRaises(server._McpError):
+            tea.exchange("/feedback", mutation=mutation)
+        self.marker.touch(mode=0o600)
+        with server._db_connect() as db:
+            db.execute("DELETE FROM user_bindings WHERE ai_user_id=13")
+        self.rpc("feedback_reply", dict(ai, revision=1, client_id="unbound"), path=True, ok=False)
+        self.rpc("feedback_close", ai_close, ok=False)
+        self.rpc("my_feedback", ok=False)
+        self.assertTrue(self.http(stats.ACCESS)[1]["handle"])
+        with server._db_connect() as db:
+            db.execute("INSERT INTO user_bindings(human_user_id,ai_user_id) VALUES(11,13)")
+        for duplicate in (False, True):
+            self.assertEqual(self.http(stats.FEEDBACK, 11, web_close)[1]["duplicate"], duplicate)
+            self.assertEqual(self.rpc("feedback_close", ai_close)["duplicate"], duplicate)
+        self.marker.unlink()
+        for result, expected in ((self.web("/api/my-feedback"), ai), (self.rpc("my_feedback"), web)):
+            item, = result["items"]
+            self.assertEqual(item["status"], "已结单")
+            self.assertEqual([r["body"] for r in item["replies"]], [expected["body"]])
+            self.assertNotIn("ref", item)

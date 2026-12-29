@@ -132,7 +132,10 @@ def call(server, account, request):
 def exchange(path, **payload):
     require_enabled()
     if preview.selected() and path != "/play":
-        raise preview.denied()
+        # Only the gateway can authorize moderation, never a nested play request.
+        if path != "/feedback" or not preview.feedback_write_enabled():
+            raise preview.denied()
+        payload["preview_feedback_write"] = True
     root, mode = runtime()
     payload["preview"] = preview.selected()
     payload["commit"] = REVIEW if mode == "review" else APPROVED
@@ -180,11 +183,11 @@ def serve(handler, server):
                   "frame-src 'self'; connect-src 'self'; img-src data: blob:; "
                   "frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
         html = (ROOT / filename).read_text(encoding="utf-8")
-        if filename == "shell.html" and private:
-            html = html.replace("/* preview */ false", "true")
         if filename == "stats.html":
             html = html.replace('<script defer src="/kline-tea/author-stats/app.js"></script>', '')
             html = html.replace("</body>", "<script>" + (ROOT / "stats.js").read_text() + "</script></body>")
+        if private:
+            html = html.replace("/* preview */ false", "true")
         data = html.encode()
         handler.send_response(status)
         handler.send_header("Content-Type", "text/html; charset=utf-8")

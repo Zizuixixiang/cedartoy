@@ -12,11 +12,24 @@ import uuid
 from cedar_backend.errors import _McpError
 
 CONFIG = Path("/etc/cedartoy/kline-preview")
+FEEDBACK_WRITE = Path("/etc/cedartoy/kline-preview-feedback-write")
 RUNTIME = Path("/var/lib/cedartoy-kline-preview")
 
 
 def selected():
     return os.environ.get("KLINE_TEA_MODE") == "preview"
+
+
+def feedback_write_enabled():
+    """An uncached local switch, never a substitute for the current roster."""
+    if not selected():
+        return False
+    try:
+        info = FEEDBACK_WRITE.lstat()
+    except OSError:
+        return False
+    return (stat.S_ISREG(info.st_mode) and info.st_uid == 0 and info.st_nlink == 1
+            and stat.S_IMODE(info.st_mode) == 0o600)
 
 
 def config():
