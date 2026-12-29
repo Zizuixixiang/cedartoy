@@ -21,6 +21,13 @@ export function webPage(source,assets,release,mode,privatePreview) {
   source=source.replaceAll('location.', 'teaLocation.').replaceAll('window.history.replaceState','teaReplace')
     .replaceAll('localStorage','teaStorage').replaceAll('sessionStorage','teaStorage');
   edit('<!-- standalone-gallery-entry -->','<a id="settlement-gallery" href="/?gallery=solo"><svg class="section-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8" cy="9" r="1"/><path d="m4 17 5-4 3 2 4-5 5 6"/></svg>收藏画廊</a>');
+  // Share the gallery row's light/dark surfaces, spacing, focus and chevron.
+  edit(/#settlement-gallery(?=[{:)])/g, ':is(#settlement-gallery,#feedback-open)');
+  edit(/<li><strong>意见簿<\/strong> · <button type="button" id="feedback-open">写意见<\/button><\/li>\s*<\/ul>\s*<\/details>/,
+    `</ul></details>
+    <button type="button" id="feedback-open" aria-haspopup="dialog" aria-controls="feedback-dialog">
+      <svg class="section-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 14a3 3 0 0 1-3 3H9l-6 4V6a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3zM8 8h8M8 12h5"/></svg>意见簿
+    </button>`);
   edit(/src="\/art\/settlement\/site-wordmark[^"]+"/,'src="data:image/webp;base64,'+art['site-wordmark']+'"');
   // No eager warm-up of every collectible on the first render.
   edit('if(!awardWarmupStarted)setTimeout(warmAwardArt,0);','');
@@ -50,7 +57,7 @@ export function webPage(source,assets,release,mode,privatePreview) {
     <style>#open-archive,.profile-add,#profiles-dialog .profile-field,[data-marker-player="yuan"]{display:none!important}
       #feedback-dialog{max-height:86dvh;overflow:auto;overscroll-behavior:contain}
       #feedback-dialog h3{margin:16px 0 4px;font-size:1em}
-      #feedback-dialog button,.tea-mine summary{min-height:44px}
+      button#feedback-open,#feedback-dialog button,.tea-mine summary{min-height:44px}
       .tea-mine summary{cursor:pointer;font-size:14px;line-height:1.5;padding:10px 0;box-sizing:border-box}
       .tea-mine details{border-top:1px solid var(--control-border)}
       .tea-mine p{white-space:pre-wrap;overflow-wrap:anywhere;margin:4px 0 12px}

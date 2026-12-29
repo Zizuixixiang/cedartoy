@@ -143,7 +143,6 @@ window.addEventListener('online',()=>{
 document.addEventListener('DOMContentLoaded',()=>{
   const dialog=document.getElementById('feedback-dialog');
   const form=document.getElementById('feedback-form');
-  document.getElementById('feedback-open').textContent='意见簿';
   const node=(tag,text)=>{
     const el=document.createElement(tag);
     el.textContent=text;
