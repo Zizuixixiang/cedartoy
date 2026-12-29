@@ -1,0 +1,619 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>年度报告 · CEDAR TOY</title>
+<style>
+* { box-sizing:border-box }
+[hidden] { display:none!important }
+:root { --purple:#beb1d1; --shadow:#e6dff0; --edge:#8678a0; --pink:#e6a8b1; --ink:#50465c; --muted:#70647b; --berry:#974461 }
+body { margin:0; background-color:#fdf6f7; background-image:linear-gradient(#beb1d128 1px,transparent 1px),linear-gradient(90deg,#beb1d128 1px,transparent 1px); background-size:20px 20px; color:var(--ink); font:16px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif }
+main { width:min(100%,494px); margin:auto; padding:max(env(safe-area-inset-top),10px) 16px calc(18px + env(safe-area-inset-bottom)); overflow-wrap:anywhere }
+header,nav,.row,.profile,.buttons,.game,.metric { display:flex; align-items:center; gap:10px }
+header,nav,.row,.game { justify-content:space-between }
+header { min-height:52px; margin-bottom:10px }
+.brand,.code,.digits { font:900 16px/1.25 ui-monospace,"Courier New",monospace; letter-spacing:1px }
+.brand { display:flex; align-items:center; gap:8px }
+.brand svg { width:24px; height:24px; flex:none }
+a,button,input,select,textarea { color:inherit; font-family:inherit; touch-action:manipulation }
+a,button,select { cursor:pointer; font-size:14px; font-weight:700 }
+a,button { min-height:44px; padding:8px 13px; border:0; display:inline-flex; align-items:center; justify-content:center; text-decoration:none; text-align:center; background:var(--pink); box-shadow:inset -4px -4px #c28b93; color:#432f46 }
+.secondary,header a { border:3px solid var(--purple); box-shadow:3px 3px 0 #beb1d166; background:white; color:var(--ink) }
+header a { padding:6px 10px }
+button:enabled:active,a:active { transform:translate(2px,2px); box-shadow:none }
+button:disabled { opacity:.58; cursor:default }
+:focus-visible { outline:3px solid #6d477e; outline-offset:3px }
+select,textarea { min-height:44px; min-width:0; max-width:100%; background:white; border:2px solid var(--edge); border-radius:0; padding:8px; font-size:16px }
+select { text-overflow:ellipsis }
+#year { max-width:100px; margin-left:auto }
+.frame,dialog { background:white; border:4px solid var(--purple); box-shadow:6px 6px 0 var(--shadow); color:var(--ink) }
+#sky { display:block; width:100%; height:auto; image-rendering:pixelated }
+#steps { display:flex; padding:0; margin:0; background:var(--shadow); border-bottom:3px solid var(--purple); list-style:none }
+#steps li { flex:1; font-size:13px; padding:7px 0; text-align:center; font-weight:bold; color:#696072 }
+#steps [aria-current] { background:#76638e; color:white }
+article { padding:clamp(16px,5vw,26px); min-height:288px }
+h1,h2,p { margin:0 }
+h1 { font-size:clamp(23px,6vw,28px); line-height:1.32; margin-bottom:16px }
+h1:focus { outline:none }
+h2 { font-size:18px; margin-bottom:8px }
+p+p,.field,.buttons,.notice { margin-top:12px }
+small,.hint,summary,.code { font-size:13px; line-height:1.55; color:var(--muted) }
+summary { cursor:pointer; padding:10px 0 }
+details p { font-size:13px; margin:0 0 8px }
+.profile { gap:14px; margin-bottom:18px }
+.profile strong { display:block; font-size:18px }
+.avatar { flex:none; width:56px; height:56px; border:3px solid var(--purple); background:#f4effb; display:grid; place-items:center; font:32px/1 system-ui; border-radius:50% }
+.digits { font-size:clamp(34px,10vw,48px); color:var(--berry); letter-spacing:-1px }
+.metric { padding:10px 0; gap:6px; align-items:baseline; flex-wrap:wrap }
+.metric b { margin-left:auto }
+.ranks,.title,.letter { padding:14px; background:#faf6ff; border-left:4px solid var(--purple); margin:12px 0 }
+.ranks strong { color:#694c87; font-size:20px }
+.title { font-size:22px; font-weight:800; color:#774465; background:#fff2f5; border-color:var(--pink) }
+.title small { display:block; margin-bottom:3px }
+.game { padding:12px 0; border-top:2px dashed var(--shadow) }
+.game .code { color:var(--berry); flex:none }
+.game div { flex:1 }
+.game small { display:block; margin-top:2px }
+.game b { white-space:nowrap; font-size:15px }
+.field { display:grid; gap:6px; font-size:14px; font-weight:700; grid-template-columns:minmax(0,1fr) }
+#partnerRow { padding:12px 16px; border-bottom:2px dashed var(--shadow); font-size:14px }
+#partner { flex:1; max-width:75% }
+textarea { display:block; width:100%; min-height:116px; font-weight:400; line-height:1.65; resize:vertical }
+.letter p { white-space:pre-wrap }
+.letter.peer { background:#fff4f6; border-color:var(--pink) }
+.buttons { flex-wrap:wrap }
+.buttons button { flex:auto }
+#feedback { color:#902947; font-size:14px; margin:0 16px }
+#feedback:not(:empty) { padding:12px 0 }
+#feedback button { margin-left:8px }
+nav { border-top:2px dashed var(--shadow); padding:14px 16px }
+#next { margin-left:auto }
+#share { margin-top:18px; text-align:center }
+#export { width:100% }
+#consent { display:flex; align-items:center; gap:8px; justify-content:center; min-height:44px; font-size:14px }
+input { width:20px; height:20px; accent-color:var(--berry) }
+dialog { width:min(440px,94vw); max-height:94dvh; padding:14px; box-shadow:none }
+dialog::backdrop { background:#382d48aa }
+dialog img { width:100%; max-height:67dvh; object-fit:contain; display:block; margin:auto }
+dialog p { text-align:center; margin:8px 0 }
+dialog .buttons>* { flex:1 }
+@media (min-height:820px) { main { padding-top:4vh } article { min-height:342px } }
+@media(max-width:370px) { main { padding-inline:13px } header { gap:6px } .brand { font-size:14px; gap:5px } header a { font-size:13px; padding-inline:7px } }
+@media(prefers-reduced-motion:reduce) { button:enabled:active,a:active { transform:none } }
+</style>
+</head>
+<body>
+<main>
+<header>
+  <span class="brand"><svg viewBox="0 0 12 12" aria-hidden="true"><path fill="#866f9c" d="M2 1h1v2H2zm7 0h1v2H9zM3 3h6v1h2v2h1v4h-2V8H9v2H3V8H2v2H0V6h1V4h2zm0 7v1H1v-1zm6 0h2v1H9z"/><path fill="#fff" d="M3 5h2v2H3zm4 0h2v2H7z"/></svg>CEDAR TOY</span>
+  <select id="year" aria-label="选择报告年份" hidden></select>
+  <a href="/">回首页</a>
+</header>
+<section class="frame">
+  <canvas id="sky" width="168" height="49" aria-hidden="true"></canvas>
+  <ol id="steps" aria-label="报告进度" hidden></ol>
+  <div class="row" id="partnerRow" hidden><label for="partner">搭档</label><select id="partner"></select></div>
+  <article><h1 id="heading" tabindex="-1">年度报告</h1><div id="page">正在翻开这一年…</div></article>
+  <div id="feedback" role="status"></div>
+  <nav aria-label="报告翻页" hidden><button id="prev" class="secondary">← 上一页</button><button id="next">下一页 →</button></nav>
+</section>
+<div id="share" hidden>
+  <label id="consent" hidden><input id="include" type="checkbox">海报带上已揭晓的两封寄语</label>
+  <button class="secondary" id="export">一键导出海报</button>
+</div>
+</main>
+<dialog id="poster" aria-label="海报预览">
+  <img id="picture" alt="个人年报海报">
+  <p class="hint">可长按图片保存，也可以下载 PNG。</p>
+  <div class="buttons"><button class="secondary" id="close">关闭</button><a id="download">下载 PNG</a></div>
+</dialog>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const nav = document.querySelector('nav');
+const token = localStorage.getItem('cedartoy_token');
+let report, pair, state, pages=[], page=0, generation=0, busy=false, draft=null, poll, posterURL;
+const node = (tag, value, cls='') => {
+  const n=document.createElement(tag);
+  n.className=cls;
+  if(value!=null) n.textContent=value;
+  return n;
+};
+const hint = s => node('p',s,'hint');
+const button = (id,label,click,cls='') => {
+  const b=node('button',label,cls);
+  b.id=id;
+  b.onclick=click;
+  return b;
+};
+function options(select, list, key, label) {
+  select.replaceChildren(...list.map(o=>new Option(o[label],o[key])));
+}
+// A tiny cartridge landscape, drawn on an integer grid for both screen and print.
+function landscape(c,year) {
+  c.save();c.beginPath();c.rect(0,0,168,49);c.clip();
+  const rect=(x,y,w,h,color)=>{ c.fillStyle=color; c.fillRect(x,y,w,h); };
+  const line=(x,y,w,color)=>rect(x,y,w,1,color);
+  const sprite=(x,y,rows,palette,scale=1)=>rows.forEach((row,j)=>[...row].forEach((v,i)=>{
+    if(palette[v]) rect(x+i*scale,y+j*scale,scale,scale,palette[v]);
+  }));
+  const ink='#594774', light='#fff8eb';
+  ['#9286c6','#afa0d9','#c4afe0','#dfbbde','#f6c8d5','#ffd3bf','#ffe3bb'].forEach((col,i)=>rect(0,i*7,168,7,col));
+  for(const [x,y] of [[6,8],[21,4],[75,8],[104,4],[98,21],[157,5],[144,15],[84,31],[13,25]]){
+    line(x-1,y,3,light);rect(x,y-1,1,3,light);
+  }
+  for(const [x,y] of [[87,13],[143,24],[29,32],[-7,18]]){
+    rect(x,y,24,2,'#ffeedf');rect(x+4,y-2,15,2,'#ffeedf');rect(x+7,y-4,7,2,'#ffeedf');
+  }
+  for(let x=0;x<168;x+=2){
+    const h=Math.round(5+Math.sin(x/10)*3+Math.cos(x/6)*2);
+    rect(x,42-h,2,h,'#ae94c8');
+    rect(x,42-h,2,1,'#f8dae1');
+    const k=Math.round(3+Math.sin(x/7)*2);
+    rect(x,43-k,2,k,'#8373aa');
+  }
+  for(const [x,y] of [[3,27],[9,32],[152,30],[160,24],[91,29]]){
+    for(let j=0;j<3;j++) for(let i=0;i<4;i++) rect(x-i-j,y+i+j*3,1+2*(i+j),1,'#685b8c');
+    rect(x-1,y+10,3,6,'#685b8c');
+  }
+  rect(0,41,168,8,ink);rect(0,41,168,2,'#fff4de');rect(0,43,168,2,'#d5bbe3');
+  for(let x=0;x<168;x+=7) rect(x,45,3,2,'#957fb6');
+  // A small comet-tailed visitor and its scarf.
+  line(107,40,33,'#8b719f');
+  sprite(106,16,[
+    '....###........###....','....#pp#......#pp#....','....#plp######plp#....','....#pllllllllllp#....',
+    '...#pllllllllllllp#...','...#lll##llll##lll#...','...#lll##llll##lll#...','...#lppllllllllppl#...',
+    '...#llllll##llllll#...','....#pllllllllllp#....','.....############..##.','..####rrrrrrrrrr####r#',
+    '.#pp#rrrrrddddddrrr##.','.####pplllllllllp##...','....#pp##pppp##pp#....','....####.####.####....'
+  ],{'#':ink,p:'#efb2c5',l:light,r:'#df6687',d:'#ae507a'},1);
+  rect(109,32,17,1,ink);rect(110,33,15,1,'#eac6df');rect(113,34,9,1,'#9473a4');
+  sprite(129,8,['.rr.rr.','rwwrrrr','rwrrrrr','.rrrrr.','..rrr..','...r...'],{r:'#d9537f',w:light},2);
+  const digits=['111101101101111','010110010010111','111001111100111','111001111001111','101101111001001','111100111001111','111100111101111','111001001001001','111101111101111','111101111001111'];
+  for(const [i,n] of [...String(year)].entries()) {
+    const glyph=digits[n].match(/.../g);
+    sprite(21+i*16,13,glyph,{1:ink},4);
+    sprite(20+i*16,11,glyph,{1:light},4);
+  }
+  c.restore();
+}
+function drawYear(year) { landscape($('sky').getContext('2d'),year); }
+function dismiss() {
+  if($('poster').open) $('poster').close();
+  if(posterURL) URL.revokeObjectURL(posterURL);
+  posterURL=null;
+  $('picture').removeAttribute('src');
+  $('download').removeAttribute('href');
+  $('include').checked=false;
+}
+function reset() {
+  generation++;
+  clearTimeout(poll);
+  dismiss();
+  draft=state=pair=null;
+  $('partnerRow').hidden=$('consent').hidden=true;
+  $('feedback').replaceChildren();
+}
+function clearAll(message) {
+  reset();
+  report=null;
+  pages=[];
+  $('year').hidden=$('steps').hidden=nav.hidden=$('share').hidden=true;
+  $('heading').textContent='年度报告';
+  $('page').textContent=message;
+  $('partner').replaceChildren();
+}
+function signedIn() { return token && localStorage.getItem('cedartoy_token')===token; }
+async function api(action,params={}) {
+  if(!signedIn()) throw Object.assign(Error('请回首页登录人类账号。'),{status:401});
+  const res=await fetch('/api/annual',{method:'POST',cache:'no-store',credentials:'omit',
+    headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
+    body:JSON.stringify({action,...params})});
+  const data=await res.json();
+  if(!res.ok) throw Object.assign(Error(data.error),{status:res.status});
+  if(!signedIn()) throw Object.assign(Error('账号已切换，请重新进入。'),{status:401});
+  return data;
+}
+function failed(e,retry) {
+  if([401,403,425].includes(e.status)) { clearAll(e.message); return; }
+  $('feedback').textContent=e.status?e.message:'连接暂时中断。';
+  if(retry) $('feedback').append(button('retry','重试',retry,'secondary'));
+}
+async function load(year) {
+  clearAll('正在翻开这一年…');
+  const g=generation;
+  try {
+    const {years,pending}=await api('years');
+    if(g!==generation) return;
+    if(!years.length&&pending) {
+      try {
+        const partial=await api('report',{year:pending});
+        if(g!==generation) return;
+        if(!partial.pending) return load();
+        report=partial;
+        drawYear(pending);
+        $('heading').textContent='嗨，又见面了！';
+        $('page').replaceChildren();
+        intro($('page'));
+      } catch(e) {
+        if(g!==generation) return;
+        if(e.status!==404) throw e;
+        $('page').replaceChildren();
+      }
+      $('page').append(hint(pending+' 年的最后几分钟正在归档，完成后会自动刷新。'));
+      poll=setTimeout(()=>load(),30000);
+      return;
+    }
+    if(!years.length) {
+      $('page').textContent='你加入后的第一份年报，会在下个元旦送到。';
+      return;
+    }
+    const data=await api('report',{year:year??years[0]});
+    if(g!==generation) return;
+    report=data;
+    $('year').replaceChildren(...years.map(y=>new Option(y+' 年',y)));
+    $('year').value=data.year;
+    $('year').hidden=years.length===1;
+    options($('partner'),data.partners,'pair','name');
+    pair=data.partners[0]?.pair;
+    pages=['初遇'];
+    if(data.games.length||data.talk_days||data.profile.tests) pages.push('足迹');
+    if(data.title) pages.push('默契');
+    if(pair) pages.push('寄语');
+    drawYear(data.year);
+    $('steps').hidden=nav.hidden=pages.length===1;
+    $('share').hidden=false;
+    show(0);
+    if(pending) $('feedback').textContent=pending+' 年正在归档，先看看往年吧。';
+  } catch(e) { if(g===generation) failed(e,()=>load(year)); }
+}
+function intro(box) {
+  const {profile:p,active_days:days,year}=report;
+  const who=node('div',null,'profile'), info=node('div');
+  info.append(node('strong',p.name),hint(p.joined+' 初次见面'));
+  who.append(node('span',p.avatar,'avatar'),info);
+  const metric=node('div',null,'metric');
+  metric.append('到年末，已相识',node('strong',p.days_here,'digits'),'天');
+  const ranks=node('div',null,'ranks');
+  const row=node('p');
+  row.append('全站第 ',node('strong',p.rank.toLocaleString()),' 位 · '+(p.is_ai?'小机':'人类')+'第 ',node('strong',p.category_rank.toLocaleString()),' 位');
+  ranks.append(row,hint('按 '+year+' 年末在册账号的注册顺序'));
+  box.append(who,metric,ranks);
+  if(report.pending) return;
+  if(days) {
+    const line=node('p');
+    line.append('这一年，记下了你 ',node('b',days+' 天'),' 的活跃足迹。');
+    box.append(line);
+  } else box.append(node('p','这段时间没记下游玩足迹。下次见，还是熟悉的头像。'));
+  box.append(coverage());
+}
+function coverage() {
+  const d=node('details');
+  const since=report.coverage[0][0].slice(5,10).replace('-','.');
+  d.append(node('summary','活跃记录从 '+since+' 起 · 北京时间'+(report.coverage.length>1?'，中间有缺段':'')));
+  d.append(node('p','仅统计已接入的有效操作，部分入口更晚开始。按自然日去重，以下时段不含终点。'));
+  for(const [a,b] of report.coverage) d.append(node('p',a+' 至 '+b));
+  return d;
+}
+function tracks(box) {
+  const {games,profile,talk_days}=report;
+  if(games.length) {
+    for(const [i,g] of games.slice(0,3).entries()) {
+      const row=node('div',null,'game'), info=node('div');
+      info.append(node('strong',g.name));
+      if(g.record) info.append(node('small',g.record));
+      row.append(node('span','0'+(i+1),'code'),info,node('b',g.days+' 天'));
+      box.append(row);
+    }
+    box.append(hint('按游玩天数排序，同天数看最近游玩日。'));
+  }
+  const extra=[];
+  if(profile.tests) extra.push('完成 '+profile.tests+' 种测试');
+  if(talk_days) extra.push('参与深聊 '+talk_days+' 天');
+  if(extra.length) box.append(node('p',extra.join(' · '),'notice'));
+  box.append(coverage());
+}
+function chemistry(box) {
+  if(report.title) {
+    const badge=node('div',null,'title');
+    badge.append(node('small','最常玩 · '+report.games[0].name),report.title);
+    box.append(badge);
+  }
+  if(!pair) { box.append(hint('还没有同年在册的绑定搭档。你的称号，先自己收好。')); return; }
+  if(!state) return;
+  const c=state.choice;
+  if(!c.available) {
+    box.append(node('p','今年无法互选最爱，仍可互相寄信。','notice'));
+    return;
+  }
+  box.append(node('h2',c.unlocked?'我们的年度最爱':'猜猜，最爱会一样吗？'));
+  if(c.unlocked) {
+    box.append(node('p',c.same?'选到一起了！都是「'+c.favorite+'」。':'你选了「'+c.favorite+'」，搭档选了「'+c.peer_favorite+'」。'));
+  } else if(c.submitted) box.append(node('p','你的答案是「'+c.favorite+'」。等搭档选好，再一起拆开。'));
+  else {
+    const select=node('select');
+    select.id='favorite';
+    options(select,report.games,'id','name');
+    const field=node('label','我的年度最爱','field');
+    field.append(select);
+    box.append(field,hint((c.peer_submitted?'搭档已选。':'')+'选定后不能改，双方选好即揭晓。'));
+    const actions=node('div',null,'buttons');
+    actions.append(button('choose','选定最爱',()=>send('choose',{favorite:select.value})));
+    box.append(actions);
+  }
+}
+function letterHint(l) {
+  if(l.submitted) return '已寄出。对方寄出前，还可以改寄。';
+  return (l.peer_submitted?'搭档的信到了。':'')+'两封都寄出才揭晓，之后不能改。';
+}
+function letters(box) {
+  if(!state) return;
+  const l=state.letter;
+  if(!report.title && !state.choice.available) box.append(hint('今年无法互选最爱，仍可互相寄信。'));
+  if(l.unlocked) {
+    for(const [name,text,cls] of [['我',l.text,''],[$('partner').selectedOptions[0].text,l.peer_text,'peer']]) {
+      const paper=node('div',null,'letter '+cls);
+      paper.append(node('strong',name),node('p',text));
+      box.append(paper);
+    }
+    return;
+  }
+  const waiting=hint(letterHint(l));
+  waiting.id='waiting';
+  box.append(waiting);
+  const field=node('label','写给搭档','field'), input=node('textarea'), count=node('small');
+  input.id='text';
+  input.placeholder='今年，有一句话想告诉你…';
+  input.value=draft?.text??l.text;
+  const revision=draft?.revision??l.revision;
+  input.autocomplete='off';
+  field.append(input);
+  const actions=node('div',null,'buttons');
+  const submit=button('submit',l.submitted?'重新寄出':'正式寄出',()=>send('submit',{text:input.value,revision,confirm:true}));
+  const save=button('save','存草稿',()=>send('save',{text:input.value,revision}),'secondary');
+  if(!l.submitted) actions.append(save);
+  actions.append(submit);
+  function validate(){
+    const size=Array.from(input.value).length;
+    count.textContent=size+' / 200'+(size>200?' · 请缩短一点':'');
+    submit.disabled=save.disabled=!input.value.trim()||size>200;
+    if(input.value.trim()===l.text) (l.submitted?submit:save).disabled=true;
+  }
+  input.oninput=()=>{draft={text:input.value,revision};validate();};
+  validate();
+  box.append(field,count,actions);
+}
+function renderPage(){
+  const name=pages[page], box=$('page');
+  const titles={'初遇':'嗨，又见面了！','足迹':report.games.length?'玩过 '+report.games.length+' 款游戏':'我的足迹','默契':'我的年度称号','寄语':state?.letter.unlocked?'两封信，都到了':'写给彼此'};
+  $('heading').textContent=titles[name];
+  box.replaceChildren();
+  ({'初遇':intro,'足迹':tracks,'默契':chemistry,'寄语':letters})[name](box);
+  if(['默契','寄语'].includes(name)&&pair&&!state) box.append(hint('正在取回这份默契…'));
+  $('consent').hidden=!state?.letter.unlocked;
+}
+function show(n){
+  if(!report||busy||n<0||n>=pages.length) return;
+  if(!signedIn()) { clearAll('账号已切换，请重新进入。'); return; }
+  clearTimeout(poll);
+  generation++;
+  page=n;
+  $('feedback').replaceChildren();
+  $('steps').replaceChildren(...pages.map((name,i)=>{
+    const li=node('li',name==='默契'&&!pair?'称号':name);
+    if(i===page) li.setAttribute('aria-current','step');
+    return li;
+  }));
+  const interactive=pair&&['默契','寄语'].includes(pages[page]);
+  // Never paint a previous response while a new binding check is in flight.
+  state=null;
+  $('include').checked=false;
+  $('partnerRow').hidden=!interactive;
+  $('partner').disabled=report.partners.length===1;
+  $('prev').hidden=!page;
+  $('next').hidden=page===pages.length-1;
+  renderPage();
+  window.scrollTo(0,0);
+  $('heading').focus({preventScroll:true});
+  if(interactive) refresh();
+}
+function current() { return {pair,year:report.year}; }
+function schedule() {
+  clearTimeout(poll);
+  if(!document.hidden&&pair&&['寄语','默契'].includes(pages[page])) poll=setTimeout(refresh,6000);
+}
+async function refresh(){
+  const g=++generation;
+  try {
+    const next=await api('status',current());
+    if(g!==generation) return;
+    const old=state;
+    state=next;
+    if(!old || (pages[page]==='寄语'?next.letter.unlocked!==old.letter.unlocked ||
+        (draft===null && next.letter.revision!==old.letter.revision):
+        JSON.stringify(old.choice)!==JSON.stringify(next.choice))) {
+      const selection=$('favorite')?.value;
+      renderPage();
+      if(selection&&$('favorite')) $('favorite').value=selection;
+    }
+    if($('waiting')) $('waiting').textContent=letterHint(next.letter);
+    $('consent').hidden=!state.letter.unlocked;
+    if(!old||$('retry')) $('feedback').replaceChildren();
+    schedule();
+  } catch(e) { if(g===generation) failed(e,refresh); }
+}
+async function send(action,data){
+  if(busy) return;
+  const g=++generation;
+  clearTimeout(poll);
+  busy=true;
+  $('feedback').replaceChildren();
+  const controls=[...document.querySelectorAll('main button,main select,textarea')].filter(el=>!el.disabled);
+  controls.forEach(el=>el.disabled=true);
+  try {
+    const update=await api(action,{...current(),...data});
+    if(g!==generation) return;
+    Object.assign(state,update);
+    if(action!=='choose') draft=null;
+    renderPage();
+    if(action==='save') $('feedback').textContent='草稿已保存，只有你能看见。';
+    schedule();
+  } catch(e) {
+    if(g===generation) failed(e,e.status===409?()=>load(report.year):null);
+  } finally {
+    busy=false;
+    controls.forEach(el=>el.disabled=false);
+  }
+}
+$('year').onchange=()=>load(Number($('year').value));
+$('partner').onchange=()=>{
+  reset();
+  pair=$('partner').value;
+  show(page);
+};
+$('prev').onclick=()=>show(page-1);
+$('next').onclick=()=>show(page+1);
+document.addEventListener('keydown',e=>{
+  if($('poster').open||e.target.closest('select,textarea,input')||e.altKey||e.ctrlKey) return;
+  if(e.key==='ArrowRight') show(page+1);
+  if(e.key==='ArrowLeft') show(page-1);
+});
+let touch;
+document.querySelector('.frame').addEventListener('touchstart',e=>{
+  touch=e.touches.length===1&&!e.target.closest('button,input,textarea,select')?e.touches[0]:null;
+},{passive:true});
+document.querySelector('.frame').addEventListener('touchend',e=>{
+  if(!touch) return;
+  const t=e.changedTouches[0],dx=t.clientX-touch.clientX;
+  if(Math.abs(dx)>55&&Math.abs(dx)>2*Math.abs(t.clientY-touch.clientY)) show(page+(dx<0?1:-1));
+  touch=null;
+},{passive:true});
+document.addEventListener('visibilitychange',()=>{
+  if(!pair) return;
+  clearTimeout(poll);
+  if(!document.hidden&&!busy&&pair&&['寄语','默契'].includes(pages[page])) refresh();
+});
+window.addEventListener('storage',()=>{ if(!signedIn()) clearAll('账号已切换，请重新进入。'); });
+window.addEventListener('pagehide',()=>clearAll('正在重新确认账号…'));
+window.addEventListener('pageshow',e=>{ if(e.persisted) location.reload(); });
+// A separate print layout. Measure grapheme clusters before allocating the final canvas.
+function printPoster(data,letters) {
+  const canvas=document.createElement('canvas'),c=canvas.getContext('2d');
+  const ink='#514561', muted='#70607f', accent='#a04468';
+  const font=(size,weight=600)=>{c.font=weight+' '+size+'px -apple-system,"PingFang SC","Microsoft YaHei",sans-serif';};
+  const parts=typeof Intl.Segmenter==='function'?new Intl.Segmenter('zh',{granularity:'grapheme'}):null;
+  function wrap(value,size,width,weight=600){
+    font(size,weight);
+    const lines=[];
+    const compact=value.trim().replace(/[^\S\n]+/gu,' ').replace(/\n+/g,'\n');
+    const paragraphs=compact.split('\n');
+    for(const paragraph of paragraphs.length>4?[paragraphs.join(' ')]:paragraphs){
+      let line='';
+      const chars=parts?Array.from(parts.segment(paragraph),x=>x.segment):Array.from(paragraph);
+      for(const char of chars) {
+        if(line&&c.measureText(line+char).width>width) { lines.push(line); line=''; }
+        line+=char;
+      }
+      if(line) lines.push(line);
+    }
+    return lines;
+  }
+  const p=data.profile, names=wrap(p.name,19,266,800);
+  const facts=[['来到本站',p.days_here+' 天']];
+  if(data.active_days) facts.push(['活跃',data.active_days+' 天']);
+  if(data.games.length) facts.push(['玩过',data.games.length+' 款']);
+  const games=data.games.slice(0,3).map(g=>({...g,lines:wrap(g.name,16,212,700),detail:wrap(g.record||'',13,294,500)}));
+  const mail=letters?[[p.name,letters.text],[$('partner').selectedOptions[0].text,letters.peer_text]].map(([n,t])=>({
+    names:wrap(n,14,312,700),lines:wrap(t,14,312,400)
+  })):[];
+  const rows=games.reduce((h,g)=>h+g.lines.length*23+g.detail.length*22+17,0);
+  const top=213+Math.max(2,names.length)*25;
+  const body=top+150+(data.title?60:0)+rows;
+  const height=Math.max(566,body+(!games.length&&!mail.length?40:0)+mail.reduce((h,m)=>h+48+21*m.names.length+23*m.lines.length,0)+104);
+  const scale=Math.min(3,4050/height);
+  canvas.width=Math.ceil(420*scale);
+  canvas.height=Math.ceil(height*scale);
+  c.scale(scale,scale);
+  const rect=(x,y,w,h,col)=>{c.fillStyle=col;c.fillRect(x,y,w,h);};
+  function text(str,x,y,size=15,col=ink,weight=600,align='left',max=350) {
+    font(size,weight);c.fillStyle=col;c.textAlign=align;c.textBaseline='middle';c.fillText(str,x,y,max);
+  }
+  rect(0,0,421,height+1,'#fdf6f7');
+  for(let x=0;x<420;x+=14) for(let y=0;y<height;y+=14) rect(x,y,2,2,'#eddfe9');
+  rect(23,23,382,height-38,'#e4d6e8');rect(17,17,384,height-34,'#a390bb');rect(21,21,376,height-42,'white');
+  text('CEDAR TOY',38,46,16,ink,900);
+  text(data.year+'   /   个人年报',382,46,14,muted,700,'right');
+  c.save();c.translate(21,68);c.scale(376/168,376/168);landscape(c,data.year);c.restore();
+  rect(40,199,55,55,'#e6dff0');
+  text(p.avatar,68,228,35,ink,400,'center',52);
+  names.forEach((s,i)=>text(s,108,211+25*i,19,ink,800));
+  text(p.joined+'  ·  初次见面',108,215+25*names.length,13,muted,500);
+  rect(38,top+16,344,78,'#f7f1fc');
+  facts.forEach(([label,n],i)=>{
+    const x=38+344*(i+.5)/facts.length;
+    text(n,x,top+45,24,accent,800,'center',332/facts.length);
+    text(label,x,top+75,13,muted,500,'center');
+  });
+  text('年末在册注册顺序    全站第 '+p.rank+' 位  /  '+(p.is_ai?'小机':'人类')+'第 '+p.category_rank+' 位',210,top+118,13,muted,600,'center',344);
+  let y=top+150;
+  if(data.title){
+    rect(38,y,344,43,'#fff0f3');
+    text('★  '+data.title+'  ★',210,y+22,18,accent,800,'center',322);y+=60;
+  }
+  for(const [i,g] of games.entries()){
+    text('0'+(i+1),42,y+11,14,accent,800);
+    text(g.days+' 天',378,y+11,16,ink,800,'right');
+    g.lines.forEach(s=>{text(s,82,y+11,16,ink,700);y+=23;});
+    g.detail.forEach(s=>{text(s,82,y+10,13,muted,500,'left',294);y+=22;});
+    rect(40,y+7,340,1,'#e6dff0');y+=17;
+  }
+  for(const [i,m] of mail.entries()){
+    const h=32+m.names.length*21+m.lines.length*23;
+    rect(38,y,344,h,i?'#fff3f5':'#f6f2fa');y+=14;
+    m.names.forEach(n=>{text(n,54,y+10,14,accent,700);y+=21;});
+    m.lines.forEach(s=>{text(s,54,y+13,14,ink,400);y+=23;});
+    y+=34;
+  }
+  if(!games.length&&!mail.length){
+    const note=[];
+    if(p.tests) note.push('完成 '+p.tests+' 种测试');
+    if(data.talk_days) note.push('深聊 '+data.talk_days+' 天');
+    text(note.join('  ·  ')||'下一次冒险，从这里开始。',210,y+15,16,accent,700,'center');
+  }
+  const foot=height-74;
+  text('谢谢你，来这里玩。',210,foot,16,ink,700,'center');
+  text('北京时间 '+data.coverage[0][0].slice(0,10)+' 起有记录 · 部分入口更晚'+(data.coverage.length>1?'，有缺段':''),210,foot+27,12,muted,500,'center');
+  return new Promise((resolve,reject)=>canvas.toBlob(blob=>blob?resolve(blob):reject(Error()),'image/png'));
+}
+async function exportImage() {
+  if(!report||busy) return;
+  const g=++generation;
+  clearTimeout(poll);
+  $('export').disabled=true;
+  $('feedback').replaceChildren();
+  try {
+    const letters=$('include').checked && state?.letter.unlocked;
+    const verified=letters?(await api('status',current())).letter:null;
+    if(g!==generation) return;
+    if(letters&&!verified.unlocked) throw Object.assign(Error('请重新查看揭晓状态。'),{status:403});
+    const image=await printPoster(report,verified);
+    if(g!==generation||!signedIn()) return;
+    posterURL=URL.createObjectURL(image);
+    $('picture').src=$('download').href=posterURL;
+    $('download').download='CedarToy-'+report.year+'.png';
+    $('poster').showModal();
+  } catch(e) {
+    if(g===generation) failed(e,exportImage);
+  } finally {
+    $('export').disabled=false;
+    if(g===generation) schedule();
+  }
+}
+$('export').onclick=exportImage;
+$('close').onclick=dismiss;
+$('poster').oncancel=dismiss;
+drawYear(2026);
+load();
+</script>
+</body>
+</html>

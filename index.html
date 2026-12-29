@@ -10426,6 +10426,7 @@
             </div>
           </div>
         </div>` : `<div class="mine-user-row"><p class="desc mine-user-name">用户：<span class="mine-username-value username-text">${escapeHtml(me.user.username)}</span></p><button class="unbind-btn" id="mineRenameSelf" type="button">修改用户名</button></div>`}
+        ${!me.user.is_ai ? '<a class="pixel-btn secondary" id="mineAnnual" href="/annual" style="margin-bottom:var(--mine-action-bottom, 10px)">年度报告</a>' : ''}
         ${machineCardsVisible ? "" : `<ol class="rank-list">${bindings}</ol>`}
         ${renderMachinePanel()}
         ${renderEmailSecurityCard()}

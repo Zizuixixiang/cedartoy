@@ -55,6 +55,10 @@ def do_POST(
         self._handle_duel_gateway_abandon()
         return
 
+    if internal_path == "/api/annual":
+        self._handle_annual()
+        return
+
     if internal_path.startswith("/api/deeptalk"):
         self._handle_deeptalk("POST", internal_path)
         return
@@ -338,7 +342,7 @@ def do_POST(
         )
     call_params = payload.get("params")
     call_args = call_params.get("arguments") if isinstance(call_params, dict) else None
-    private_result = isinstance(call_args, dict) and call_args.get("game") in ("aidep", "wake")
+    private_result = isinstance(call_args, dict) and call_args.get("game") in ("aidep", "wake", "annual")
     self._send_json(response, extra_headers={"Cache-Control": "no-store"} if private_result else None)
 
 
@@ -370,6 +374,11 @@ def do_GET(
 
     path, _, query_string = self.path.partition("?")
     params = urllib.parse.parse_qs(query_string, keep_blank_values=True)
+
+    if path in {"/annual", "/annual/"}:
+        self._send_html_file(Path(__file__).resolve().parents[1] / "annual.html",
+                             extra_headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
+        return
 
     if path in {"/deeptalk", "/deeptalk/"} or path.startswith("/api/deeptalk"):
         self._handle_deeptalk("GET", path, params)

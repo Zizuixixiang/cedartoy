@@ -1,0 +1,559 @@
+"""Synthetic accounts, secrets, vendor snapshots, trusted day buckets and real transports."""
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
+import io
+import json
+import os
+from pathlib import Path
+import sqlite3
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from tests_toy.tarot_server_test_bootstrap import install_missing_optional_game_stubs
+install_missing_optional_game_stubs()
+import account_deletion
+import game_activity
+import server
+from cedar_backend import annual, operations_statistics as stats
+from scripts import annual_reports as job, annual_records
+from scripts.operations_statistics import from_bj
+
+END = from_bj("2027-01-01")
+START = from_bj("2026-09-27 05:01:43")
+LONG_NAME = "一只在雪地里慢慢散步的小熊🐻‍❄️" * 2
+
+
+class AnnualTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = self.root = Path(temp.name)
+        self.accounts, self.sessions, self.stats, self.key = [root/p for p in ("accounts.db", "sessions.db", "stats.db", "key")]
+        self.key.write_bytes(os.urandom(32))
+        self.key.chmod(0o600)
+        letter_key = root/"letter-key"
+        letter_key.write_bytes(os.urandom(32))
+        letter_key.chmod(0o600)
+        for p in (patch.dict(os.environ, DEEPTALK_SAVE_KEY_FILE=str(letter_key)),
+                  patch.object(server, "TURTLE_DB_PATH", self.accounts),
+                  patch.object(server, "SESSIONS_DB_PATH", self.sessions),
+                  patch.object(server, "TOY_SECRET", "temporary-annual-tests"),
+                  patch.object(server, "_mcp_forced_announcement", lambda *_: ""),
+                  patch.object(server, "_feedback_unread_reminder", lambda *_: ""),
+                  patch.object(annual, "datetime", wraps=datetime)):
+            p.start()
+            self.addCleanup(p.stop)
+        annual.datetime.now.return_value = datetime.fromtimestamp(END, stats.BJ)
+        self.duel, self.tarot = root/"duel.db", root/"tarot.db"
+        p = patch.object(annual_records.nowhere, "ROOT", root/"saves/nowhere")
+        p.start()
+        self.addCleanup(p.stop)
+        for module in {m for m, _, _ in annual_records.RECORDS.values()}:
+            p = patch.object(module, "SAVE_ROOT", root/"saves")
+            p.start()
+            self.addCleanup(p.stop)
+        with sqlite3.connect(self.accounts) as db:
+            db.executescript("""
+                CREATE TABLE toy_users(id INTEGER PRIMARY KEY, username, is_ai INTEGER, created_at, deleted_at,
+                    avatar_value, avatar_type DEFAULT 'emoji', last_active_at, ai_token_version DEFAULT 0,
+                    deletion_requested_at_epoch, scheduled_delete_at_epoch);
+                CREATE TABLE user_bindings(id INTEGER PRIMARY KEY,human_user_id,ai_user_id);
+                INSERT INTO user_bindings VALUES(1,21,30),(2,21,40);
+                CREATE TABLE account_deletion_jobs(job_id,user_id,status,completed_at_epoch,stats_json,
+                    phase,lease_token,lease_expires_at_epoch);
+            """)
+            db.executemany("INSERT INTO toy_users(id,username,is_ai,created_at,deleted_at,avatar_value) VALUES(?,?,?,?,?,?)", [
+                (2,"离开",0,"2025-12-31 23:59:00","2026-12-31 23:59:59","🦊"),
+                (9,"先到的小机",1,"2025-12-31 23:59:59",None,"🐧"),
+                (16,"空空",0,"2026-09-27 02:00:00",None,"🍎"),
+                (21,LONG_NAME,0,"2026-09-27 02:00:00",None,"🐻‍❄️"),
+                (30,"月亮🌙",1,"2026-09-27 02:00:00",None,"🌙"),
+                (40,"星星✨",1,"2026-10-01 00:00:00",None,"⭐"),
+                (60,"明年",0,"2027-01-01 00:00:00",None,"🍀")])
+            self.tokens = {i:server._create_account_jwt(dict(id=i,username=n,is_ai=bool(ai)))
+                           for i,n,ai in db.execute("SELECT id,username,is_ai FROM toy_users WHERE deleted_at IS NULL")}
+        with sqlite3.connect(self.sessions) as src:
+            game_activity.init_db(src)
+            src.executescript("""CREATE TABLE test_results(player_id TEXT,game TEXT,completed_at REAL);
+                CREATE TABLE eco_sessions(player_id TEXT PRIMARY KEY, user_id INTEGER, save_data TEXT, last_active TEXT);
+                CREATE TABLE deeptalk_rounds(human_id,ai_id,sharing_mode);
+                INSERT INTO deeptalk_rounds VALUES(21,0,'bound_shared');""")
+            src.executemany("INSERT INTO test_results VALUES(?,?,?)", [
+                ("21","mbti",START),("21:2","mbti",END-1),("21","love",END),("30","dnd",END-2)])
+            events = [(START,"fishing"),(START+20,"fishing"),(START+100,"dt_couple50"),
+                      (END-3*86400,"burger"),(END-86401,"fishing"),(END-86400,"burger"),
+                      (END-4300,"duel"),(END-4800,"eco"),(END-1,"mbti"),(END,"leek")]
+            src.executemany("INSERT INTO game_activity_events VALUES(?,?,?,?,?)",
+                [(t,g,"21","human","play") for t,g in events]+[
+                    (END-2,"garden_cat","30","ai","play"),(END-1,"eco","30","ai","play"),
+                    (END-1,"travel","40","ai","play"),(END-1,"travel","21","ai","play")])
+        for path, data, stamp in [
+            ("fishing/21:2/fishing_save.json", {"encyclopedia":{"a":1,"b":2}}, END-1),
+            ("fishing/30/fishing_save.json", {"stats":{"total_casts":450}}, END-1),
+            ("burger/21/save.json", {"reputation":98}, END-1),
+            ("burger/21:2/save.json", {"reputation":999}, END)]:
+            p = root/"saves"/path
+            p.parent.mkdir(parents=True)
+            p.write_text(json.dumps(data))
+            os.utime(p,(stamp,stamp))
+        with sqlite3.connect(self.stats) as db:
+            stats.initialize(db, self.key.read_bytes())
+        self.collect(START, END-60)
+
+    def collect(self, start, stop):
+        with sqlite3.connect(self.stats) as db, sqlite3.connect(self.sessions) as src:
+            stats.append_activity(db, src, start, stop, "fixture", self.key.read_bytes(), minute_since=stop)
+
+    def generate(self, year=2026, now=END):
+        return job.generate(self.accounts,self.sessions,self.stats,self.key,year,now=now,duel=self.duel,tarot=self.tarot)
+
+    def publish(self):
+        self.collect(END-60,END+60)
+        self.generate(now=END+360)
+
+    def web(self, uid, action, status=200, **params):
+        handler = object.__new__(server.CedarToyHandler)
+        payload = json.dumps(dict(action=action, **params)).encode()
+        handler.headers = {"Content-Length":str(len(payload))}
+        if uid:
+            handler.headers["Authorization"] = "Bearer "+self.tokens[uid]
+        handler.rfile = io.BytesIO(payload)
+        handler.wfile = io.BytesIO()
+        handler.send_response = lambda code,*_: setattr(handler,"code",code)
+        headers = {}
+        handler.send_header = lambda k,v: headers.update({k:v})
+        handler.end_headers = lambda: None
+        handler._handle_annual()
+        self.assertEqual(handler.code,status,handler.wfile.getvalue())
+        self.assertEqual(headers["Cache-Control"],"no-store")
+        return json.loads(handler.wfile.getvalue())
+
+    def mcp(self, uid, action, *, path=False, error=False, **params):
+        token = self.tokens.get(uid)
+        reply = server._handle_root_mcp({"jsonrpc":"2.0","id":1,"method":"tools/call",
+            "params":{"name":"play","arguments":{"game":"annual","action":action,"player_id":"21","params":params}}},
+            **({"path_token":token} if path else {"bearer_token":token}))["result"]
+        self.assertEqual(reply["isError"],error,reply)
+        text = reply["content"][0]["text"]
+        return text if error else json.loads(text)
+
+    def test_boundary_frozen_snapshot_and_delayed_collector(self):
+        with self.assertRaises(ValueError):
+            self.generate(now=END-1)
+        self.assertIn("等待",self.generate())
+        self.assertEqual(self.web(21,"years"),{"years":[],"pending":2026})
+        first = self.web(21, "report")
+        self.assertTrue(first["pending"])
+        self.assertNotIn("games", first)
+        self.assertEqual(first["profile"]["rank"], 3)
+        self.web(21, "status", 409, year=2026)
+        self.assertTrue(self.mcp(30, "report")["pending"])
+        with sqlite3.connect(self.sessions) as db:
+            db.execute("DELETE FROM test_results")
+        self.publish()
+        annual.datetime.now.return_value = datetime.fromtimestamp(END-1, stats.BJ)
+        self.web(21,"report",425)
+        self.mcp(30,"years",error=True)
+        annual.datetime.now.return_value = datetime.fromtimestamp(END, stats.BJ)
+        self.assertEqual(self.web(21,"years")["years"],[2026])
+        self.assertEqual(self.web(60,"years")["years"],[])
+        report = self.web(21,"report",user_id=30)
+        p = report["profile"]
+        self.assertEqual((p["rank"],p["category_rank"],p["tests"],p["days_here"]),(3,2,1,96))
+        self.assertEqual(report["coverage"],[["2026-09-27 05:01:43","2027-01-01 00:00:00"]])
+        self.assertEqual((report["active_days"],report["talk_days"]),(4,1))
+        self.assertEqual(report["game_count"],4)
+        self.assertEqual([g["id"] for g in report["games"]],["burger","fishing","duel","eco"])
+        self.assertIn("98",report["games"][0]["record"])
+        self.assertIn("图鉴 2",report["games"][1]["record"])
+        self.assertEqual(report["games"][1]["days"],2)
+        self.assertEqual(report["title"],job.TITLES["burger"])
+        with sqlite3.connect(self.accounts) as db:
+            db.execute("UPDATE toy_users SET username='new' WHERE id=21")
+        self.assertEqual(job.generate(self.accounts, None, None, None, 2026, now=END+86400), "已归档")
+        self.assertEqual(self.web(21,"report"),report)
+        self.assertEqual(self.web(16,"report")["games"],[])
+
+    def test_real_tokens_isolation_discovery_and_choice(self):
+        self.publish()
+        self.assertIn("annual·",server._tool_list_games())
+        self.assertIn("favorite",server._tool_get_guide({"game":"annual"}))
+        self.web(None,"report",401)
+        self.web(30,"report",403)
+        self.mcp(21,"report",error=True)
+        self.mcp(None,"report",error=True)
+        report = self.mcp(30,"report",path=True,user_id=21)
+        self.assertEqual(report["profile"]["name"],"月亮🌙")
+        self.assertEqual(report["talk_days"],0)
+        self.assertEqual(self.mcp(30,"years")["years"],[2026])
+        args = dict(pair=report["partners"][0]["pair"],year=2026)
+        self.web(16,"status",403,**args)
+        self.mcp(40,"status",error=True,**args)
+        self.mcp(30,"choose",favorite="burger",error=True,**args)
+        self.web(21,"choose",favorite="eco",**args)
+        self.assertNotIn("eco",json.dumps(self.mcp(30,"status",**args)))
+        self.assertTrue(self.mcp(30,"choose",favorite="eco",**args)["choice"]["same"])
+        self.web(21,"choose",409,favorite="burger",**args)
+        self.assertFalse(self.web(21,"status",**args)["letter"]["unlocked"])
+        self.assertNotIn("peer_favorite",self.mcp(40,"report")["partners"][0])
+
+    def test_letters_revisions_retry_and_rebinding(self):
+        self.publish()
+        report = self.web(21,"report")
+        a,b = [dict(pair=p["pair"],year=2026) for p in report["partners"]]
+        for bad in ("  \n","\u200b","字"*201, None, 1):
+            self.web(21,"save",400,revision=0,text=bad,**a)
+        self.web(21,"save",revision=0,text="私稿",**a)
+        self.assertNotIn("私稿",str(self.mcp(30,"status",**a)))
+        self.web(21,"submit",409,revision=0,text="旧稿",confirm=True,**a)
+        self.web(21,"submit",revision=1,text="先写",confirm=True,**a)
+        self.web(21,"submit",revision=2,text="改好啦",confirm=True,**a)
+        self.assertNotIn("改好啦",str(self.mcp(30,"status",**a)))
+        self.assertNotIn("改好啦",str(self.web(21,"status",**b)))
+        self.assertEqual(self.mcp(30,"submit",revision=0,text="🌟"*200,confirm=True,**a)["letter"]["peer_text"],"改好啦")
+        self.assertEqual(self.web(21,"submit",revision=2,text="改好啦",confirm=True,**a)["letter"]["peer_text"],"🌟"*200)
+        self.web(21,"submit",409,revision=3,text="不能再改",confirm=True,**a)
+        self.assertFalse(self.web(21,"status",**a)["choice"]["unlocked"])
+        with sqlite3.connect(self.accounts) as db:
+            for value, in db.execute("SELECT content FROM annual_entries"):
+                self.assertTrue(value.startswith("dtenc:v1:"))
+            db.execute("DELETE FROM user_bindings WHERE id=1")
+            db.execute("INSERT INTO user_bindings VALUES(1,21,30)")
+        self.mcp(30,"status",error=True,**a)
+        self.web(21,"status",403,**a)
+        again = self.web(21,"report")
+        self.assertNotEqual(again["partners"][0]["pair"], a["pair"])
+        self.assertEqual(again["games"],report["games"])
+
+    def test_concurrent_submissions_and_key_failure(self):
+        self.publish()
+        args = dict(year=2026,pair=self.mcp(30,"report")["partners"][0]["pair"],revision=0,confirm=True)
+        with ThreadPoolExecutor(4) as pool:
+            futures = [pool.submit(self.mcp,30,"submit",text="机器先写",**args) for _ in range(4)]
+            for f in futures:
+                self.assertEqual(f.result()["letter"]["revision"],1)
+        self.assertNotIn("机器先写",str(self.web(21,"status",**args)))
+        with patch.dict(os.environ, DEEPTALK_SAVE_KEY_FILE="missing"):
+            self.web(21,"submit",503,text="失效",**args)
+        self.assertEqual(self.web(21,"submit",text="人类后写",**args)["letter"]["peer_text"],"机器先写")
+        with sqlite3.connect(self.accounts) as db:
+            db.execute("UPDATE annual_entries SET content='broken' WHERE role='human'")
+        self.web(21,"status",503,**args)
+        self.mcp(30,"status",error=True,**args)
+
+    def test_years_and_deletion(self):
+        self.publish()
+        args = dict(year=2026,pair=self.mcp(30,"report")["partners"][0]["pair"])
+        self.mcp(30,"submit",text="密封",confirm=True,revision=0,**args)
+        next_end = from_bj("2028-01-01")
+        self.collect(next_end-60,next_end)
+        self.generate(2027,next_end)
+        self.web(21,"report",404,year=2027)
+        annual.datetime.now.return_value = datetime.fromtimestamp(next_end,stats.BJ)
+        self.assertEqual(self.web(21,"years")["years"],[2027,2026])
+        self.web(21,"status",403,pair=args["pair"],year=2027)
+        self.assertNotIn("密封",str(self.mcp(30,"report",year=2027)))
+        with sqlite3.connect(self.accounts) as db:
+            db.execute("UPDATE toy_users SET deletion_requested_at_epoch=1,scheduled_delete_at_epoch=2 WHERE id=30")
+            db.execute("INSERT INTO account_deletion_jobs(job_id,user_id,lease_token) VALUES('job',30,'lease')")
+        self.web(21,"status",403,**args)
+        self.mcp(30,"report",error=True)
+        account_deletion._purge_main_private(self.accounts,"job",30,["30"],next_end,"lease")
+        with sqlite3.connect(self.accounts) as db:
+            for table, pred in (("annual_reports","user_id=30"),("annual_pairs","ai_id=30"),("annual_entries","1")):
+                self.assertEqual(db.execute(f"SELECT COUNT(*) FROM {table} WHERE {pred}").fetchone()[0],0)
+
+    def test_mcp_http_path_precedence_and_private_headers(self):
+        self.publish()
+        for url, bearer in (("/mcp",30),("/"+self.tokens[30],40)):
+            handler = object.__new__(server.CedarToyHandler)
+            handler.path, handler.client_address = url, ("127.0.0.1", 12345)
+            payload = json.dumps({"jsonrpc":"2.0","method":"tools/call","id":3,"params":{
+                "name":"play","arguments":{"game":"annual","action":"report","player_id":"21",
+                                            "params":{"year":2026,"user_id":21}}}}).encode()
+            handler.headers = {"Content-Length":str(len(payload)), "Authorization":"Bearer "+self.tokens[bearer]}
+            handler.rfile, handler.wfile = io.BytesIO(payload), io.BytesIO()
+            headers = {}
+            handler.send_response = lambda code,*_: self.assertEqual(code,200)
+            handler.send_header = lambda k,v: headers.update({k:v})
+            handler.end_headers = lambda: None
+            handler.do_POST()
+            self.assertEqual(headers["Cache-Control"],"no-store")
+            data = json.loads(handler.wfile.getvalue())["result"]
+            self.assertEqual(json.loads(data["content"][0]["text"])["profile"]["name"],"月亮🌙")
+
+    def test_mismatched_key_gap_and_repeated_freeze(self):
+        key = self.key.read_bytes()
+        self.key.write_bytes(os.urandom(32))
+        with self.assertRaises(ValueError):
+            self.generate()
+        self.key.write_bytes(key)
+        self.collect(END-30, END)
+        self.generate()
+        report = self.web(21,"report")
+        self.assertEqual(len(report["coverage"]),2)
+        self.assertNotIn("key_tag",str(report))
+        self.assertNotIn("identity",str(report))
+        self.assertNotIn("ai_set",str(report))
+        self.collect(END-60,END-30)
+        self.generate()
+        self.assertEqual(report,self.web(21,"report"))
+        with sqlite3.connect(self.accounts) as db:
+            self.assertEqual(db.execute("PRAGMA integrity_check").fetchone()[0],"ok")
+
+    def test_competing_edits_second_sender_and_actual_rebind(self):
+        self.publish()
+        args = dict(year=2026,pair=self.mcp(30,"report")["partners"][0]["pair"])
+        self.mcp(30,"choose",favorite="garden_cat",**args)
+        self.assertNotIn("花园",str(self.web(21,"status",**args)))
+        choice = self.web(21,"choose",favorite="burger",**args)["choice"]
+        self.assertFalse(choice["same"])
+        self.assertEqual(choice["peer_favorite"],"花园与猫咪")
+        self.mcp(30,"submit",revision=0,text="原文",confirm=True,**args)
+        def revise(t):
+            try:
+                return annual.execute(dict(id=30,is_ai=True), "submit",
+                    dict(args,revision=1,text=t,confirm=True),web=False,db_connect=server._db_connect)
+            except annual.Error as exc:
+                return exc.status
+        with ThreadPoolExecutor(3) as pool:
+            futures = [pool.submit(revise,t) for t in ("甲稿","乙稿")]
+            answer = pool.submit(self.web,21,"submit",revision=0,text="人类",confirm=True,**args)
+            results = [f.result() for f in futures]
+            self.assertIn(409,results)
+            revealed = answer.result()["letter"]["peer_text"]
+        self.assertIn(revealed,("原文","甲稿","乙稿"))
+        self.assertEqual(self.mcp(30,"status",**args)["letter"]["text"],revealed)
+        with sqlite3.connect(self.accounts) as db:
+            db.execute("UPDATE user_bindings SET human_user_id=16 WHERE id=1")
+        self.web(21,"status",403,**args)
+        self.mcp(30,"status",error=True,**args)
+        new = self.web(16,"report")["partners"][0]
+        fresh = self.mcp(30,"status",year=2026,pair=new["pair"])
+        self.assertFalse(fresh["choice"]["submitted"])
+        self.assertEqual(fresh["letter"]["text"],"")
+
+    def save_file(self, name, state, stamp=END-1):
+        path = self.root/"saves"/name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(state))
+        os.utime(path, (stamp, stamp))
+        return path
+
+    def main_games(self):
+        # Real daily collector with duplicate actions, a legacy alias, and a gap.
+        self.stats = self.root/"main-games.db"
+        with sqlite3.connect(self.stats) as db:
+            stats.initialize(db, self.key.read_bytes())
+        with sqlite3.connect(self.accounts) as db:
+            db.execute("INSERT INTO user_bindings VALUES(3,21,9)")
+        with sqlite3.connect(self.sessions) as db:
+            db.executemany("INSERT INTO game_activity_events VALUES(?,?,'21','human','play')", [
+                (END-i*86400+100, g) for g, days in [
+                    ("garden_cat", [1,2,3,4,6,6]), ("eco", [1,2,3,4]), ("duel", [1,2,3]),
+                    ("soup", [1]), ("turtle_soup", [1]), ("internal_unused_game", [1])]
+                for i in days])
+            db.executemany("INSERT INTO eco_sessions VALUES(?,?,?,?)", [
+                ("30:2", 30, '{"turn":81,"populations":{"a":1,"b":2,"c":0}}', "2026-12-31 23:59:59"),
+                ("30:3", 30, '{"turn":999,"populations":{"a":2,"b":2,"c":2}}', "2027-01-01 00:00:00"),
+                ("30:4", 40, '{"turn":999}', "2026-12-31 23:59:59"),
+                ("30", None, 'bad', "2026-12-31 23:59:59"),
+                ("21", 21, '{"turn":999}', "2026-12-31 23:59:59")])
+        self.save_file("garden_cat/30/state.json", {"encyclopedia": ["a","b","c"],"money":999})
+        self.save_file("garden_cat/21/state.json", {"encyclopedia": ["x"]*77})
+        with sqlite3.connect(self.duel) as db:
+            db.executescript("""
+                CREATE TABLE rooms(room_id TEXT PRIMARY KEY,status,terminal_reason,terminal_at,
+                    winner_player_id TEXT,result_json TEXT);
+                CREATE TABLE room_participants(room_id,player_id TEXT,role,participant_kind,join_status,
+                    PRIMARY KEY(room_id,player_id));
+                CREATE TABLE achievement_matches(room_id TEXT PRIMARY KEY,normal_outcome,terminal_reason,terminal_at);
+                CREATE TABLE achievement_match_participants(room_id,player_id TEXT,subject_type,subject_id TEXT,
+                    participant_kind,outcome);
+                INSERT INTO rooms VALUES
+                 ('A','finished','game_result','2026-12-31T15:59:59+00:00',NULL,'{"winning_player_ids":["21","30"]}'),
+                 ('B','finished','game_result','2026-12-31T16:00:00Z','21',NULL),
+                 ('C','finished','game_result','2025-12-31T16:00:00Z','30',NULL),
+                 ('D','finished','game_result','2025-12-31T15:59:59Z','21',NULL),
+                 ('E','archived','game_result','2026-12-30T06:00:00Z','21',NULL),
+                 ('F','finished','resignation','2026-12-30T06:00:00Z','21',NULL),
+                 ('G','finished','game_result','2026-12-30T06:00:00Z','21',NULL),
+                 ('D29MJ001','finished','game_result','2026-12-30T06:00:00Z','21',NULL);
+                INSERT INTO room_participants SELECT room_id,'21','human','human',
+                    CASE WHEN room_id='G' THEN 'invited' ELSE 'joined' END FROM rooms;
+                INSERT INTO room_participants VALUES('A','30','ai','bound_machine','joined'),
+                    ('B','40','ai','bound_machine','joined'),('G','30','ai','system_npc','joined');
+                INSERT INTO achievement_matches VALUES
+                    ('A',1,'game_result','2026-12-30T06:00:00Z'),('H',1,'game_result','2026-12-30T06:00:00Z');
+                INSERT INTO achievement_match_participants VALUES
+                    ('A','21','human','21','human','win'),('H','21','human','21','human','win');
+            """)
+        self.collect(END-7*86400, END-60)
+
+    def test_top_three_personal_evidence(self):
+        self.main_games()
+        with patch.object(annual_records, "_file", wraps=annual_records._file) as read:
+            self.publish()
+        self.assertNotIn(("burger",21), [c.args[:2] for c in read.call_args_list])
+        human = self.web(21,"report")
+        games = human["games"]
+        self.assertEqual([(g["name"],g["days"]) for g in games[:3]],
+                         [("花园与猫咪",5),("瓶中生态",4),("双弈",3)])
+        self.assertEqual([g.get("record") for g in games[:3]],
+                         ["最长连续 4 天来花园","最长连续 4 天到访池塘","年内完赛 3 局 · 胜 2 局"])
+        self.assertTrue(all("record" not in g for g in games[3:]))
+        self.assertEqual([g["days"] for g in games if g["name"]=="海龟汤"],[1])
+        self.assertNotIn("internal_unused_game",str(human))
+        ai = self.mcp(30,"report",path=True)
+        details = {g["id"]:g["record"] for g in ai["games"]}
+        self.assertEqual(details["eco"], "存档快照 · 槽2 · 存活 2 种生物")
+        self.assertEqual(details["garden_cat"], "存档快照 · 槽1 · 图鉴 3 种")
+        with sqlite3.connect(self.duel) as db:
+            self.assertEqual(annual_records._duel(db, {30:1,40:1}, from_bj("2026-01-01"), END),
+                             {30:"年内完赛 1 局 · 胜 1 局"})
+
+    def test_unavailable_choice_still_allows_letters_both_directions(self):
+        with sqlite3.connect(self.accounts) as db:
+            db.execute("INSERT INTO user_bindings VALUES(3,21,9)")
+        self.publish()
+        args = dict(year=2026,pair=self.mcp(9,"report")["partners"][0]["pair"])
+        for status in (self.mcp(9,"status",**args),self.web(21,"status",**args)):
+            self.assertEqual(status["choice"],dict(available=False,submitted=False,peer_submitted=False,unlocked=False))
+            self.assertNotIn("games",str(status))
+        self.web(21,"choose",409,**args,favorite="eco")
+        self.mcp(9,"choose",error=True,**args,favorite="eco")
+        self.mcp(9,"submit",revision=0,text="先寄信",confirm=True,**args)
+        self.assertNotIn("先寄信",str(self.web(21,"status",**args)))
+        self.web(21,"submit",revision=0,text="收到",confirm=True,**args)
+        status = self.mcp(9,"status",**args)
+        self.assertFalse(status["choice"]["available"])
+        self.assertEqual(status["letter"]["peer_text"],"收到")
+        other = self.mcp(30,"report")["partners"][0]["pair"]
+        self.assertTrue(self.web(21,"status",year=2026,pair=other)["choice"]["available"])
+        with sqlite3.connect(self.accounts) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM annual_entries WHERE kind='choice'").fetchone()[0],0)
+            db.execute("UPDATE user_bindings SET human_user_id=16 WHERE id=1")
+        new = self.web(16,"report")["partners"][0]["pair"]
+        self.assertFalse(self.mcp(30,"status",year=2026,pair=new)["choice"]["available"])
+        self.mcp(30,"choose",error=True,year=2026,pair=new,favorite="eco")
+
+    def test_business_tables_roles_dates_and_no_content_columns(self):
+        with sqlite3.connect(self.accounts) as db:
+            db.executescript("""
+                CREATE TABLE players(id INTEGER PRIMARY KEY,user_id,is_guest,is_ai);
+                CREATE TABLE rooms(winner_id,status,finished_at);
+                CREATE TABLE game_logs(player_id,type,created_at);
+                INSERT INTO players VALUES(7,21,0,0),(8,30,0,1),(9,30,0,1),(21,21,1,0),(30,30,0,0);
+                INSERT INTO rooms VALUES(7,'finished','2026-01-01 00:00:00'),
+                    (7,'finished','2027-01-01 00:00:00'),(8,'waiting','2026-12-23 00:00:00'),
+                    (21,'finished','2026-12-31 23:59:59'),(30,'finished','2026-12-20 00:00:00');
+                INSERT INTO game_logs VALUES(8,'ask','2026-12-31 23:59:59'),(9,'ask','2026-12-29 00:00:00'),
+                    (8,'guess','2026-10-01 00:00:00'),(8,'ask','2027-01-01 00:00:00');
+            """)
+        with sqlite3.connect(self.sessions) as db:
+            db.executescript("""
+                CREATE TABLE puzzle_box_progress(ai_user_id,puzzle_id,status,solved_at);
+                INSERT INTO puzzle_box_progress VALUES(30,'a','solved','2025-12-31 16:00:00'),
+                  (30,'b','opened',NULL),(30,'c','solved','2026-12-31 16:00:00'),
+                  (21,'d','solved','2026-12-31 15:59:59');
+                CREATE TABLE ciyuwu_sessions(player_id TEXT PRIMARY KEY,user_id,meta_data,last_active);
+                INSERT INTO ciyuwu_sessions VALUES('30',30,'{"runs":8}','2026-12-31 22:00:00');
+            """)
+        with sqlite3.connect(self.tarot) as db:
+            db.executescript("""
+                CREATE TABLE tarot_sessions(id,human_user_id,created_at,updated_at);
+                CREATE TABLE tarot_receipts(session_id,kind);
+                INSERT INTO tarot_receipts VALUES('a','draw'),('a','reveal'),('b','draw');
+            """)
+            db.executemany("INSERT INTO tarot_sessions VALUES(?,?,?,?)",
+                           [('a',21,START,END-1),('b',21,START,END),('c',21,START,END-1)])
+        result = annual_records.collect({g:{21:0,30:1} for g in ("turtle_soup","puzzle_box","ciyuwu","tarot")},
+            from_bj("2026-01-01"),END,accounts=self.accounts,sessions=self.sessions,duel=None,tarot=self.tarot)
+        self.assertEqual(result["turtle_soup"],{21:"年内记录 · 破案 1 次",30:"年内记录 · 提问 2 次"})
+        self.assertEqual(result["puzzle_box"],{30:"年内解开 1 道谜题"})
+        self.assertEqual(result["ciyuwu"],{30:"存档快照 · 槽1 · 记录 8 局"})
+        self.assertEqual(result["tarot"],{21:"年内留存 · 抽牌 1 次"})
+
+    def test_local_only_snapshots_and_bad_saves(self):
+        self.save_file("forest/30/forest_save.json",{"souvenirs":["a","b"],"total_lines_started":99})
+        self.save_file("workkk/30:5/game_state.json",{"day_count":8})
+        self.save_file("workkk/30/game_state.json",{"day_count":88},END)
+        self.save_file("delve/30/"+annual_records.delve.LEGACY_SAVE_NAMES[0],{"max_depth_m":59.5})
+        self.save_file("nowhere/30/save.json",{"format":"cedartoy.nowhere.v1","upstream":annual_records.nowhere.VERSION,
+            "generation":"id","files":{"journey.json":{"save_version":1,"walk_step_counter":310}},"runtime":{}})
+        self.save_file("nowhere/40/save.json",{"bad":"never expose this"})
+        self.save_file("workkk/40/game_state.json",{"day_count":True})
+        (self.root/"saves/workkk/40:2").symlink_to(self.root/"saves/workkk/30:5",target_is_directory=True)
+        detroit = annual_records.detroit_adapter
+        with patch.dict(os.environ, DETROIT_MAPPING_SECRET="test-only"), patch.object(
+                detroit,"_mcp_call_unlocked",side_effect=AssertionError("no remote requests")):
+            state = self.root/"saves/detroit/30:12"/detroit.STATE_NAME
+            state.parent.mkdir(parents=True)
+            state.write_bytes(detroit._fernet().encrypt(json.dumps(dict(version=1,save_id="private",
+                summary={"ending_progress":{"discovered":7},"name":"secret"},updated_at=END-1)).encode()))
+            os.utime(state,(END-1,END-1))
+            results = annual_records.collect({g:{30:1,40:1} for g in ("forest","workkk","delve","nowhere","detroit")},
+                START,END,accounts=None,sessions=None,duel=None,tarot=None)
+        for game, expected in {"forest":"纪念品 2 件","workkk":"槽5 · 打工第 8 天","delve":"最深 59.5 米",
+                               "nowhere":"走过 310 步","detroit":"槽12 · 发现 7 个结局"}.items():
+            self.assertIn(expected,results[game][30])
+            self.assertNotIn(40,results[game])
+        self.assertNotIn("secret", str(results))
+        self.assertEqual(len(list((self.root/"saves/nowhere/40").iterdir())),1)
+
+    def test_catalog_and_additional_snapshot_fields(self):
+        names = {g["game"]: g["name"] for g in job.public_stats._activity_catalog(
+            index_path=job.ROOT/"index.html", ritual_display_name="星轨塔罗", identity_games=frozenset())}
+        report = job._report({game: 1 for game in job.TITLES}, [], names, END-86400)
+        self.assertEqual(len(report["games"]),31)
+        self.assertTrue(all(g["name"] and g["name"] != g["id"] for g in report["games"]))
+        self.assertEqual([g["id"] for g in report["games"]],sorted(job.TITLES))
+        life = annual_records.ai_life
+        fixtures = {
+            "bar": ("bar_save.json", {"reputation":71}, "酒吧口碑 71"),
+            "memoria": ("progress.json", {"current_level":"2"}, "在第 2 关"),
+            "candle": ("candle_save.json", {"format":1,"run_id":"x","pending":[],
+                        "state":{"act":3,"recalls":[],"comment":"不要公开"}}, "看到第 3 幕"),
+            "ai_life": ("save.json", {"format":life.SAVE_FORMAT,"version":life.SAVE_VERSION,
+                        "upstream_commit":life.UPSTREAM_COMMIT,"summary":{"action_count":9}}, "行动 9 次"),
+            "arcade": ("arcade_save.json", {"chips":28}, "持有 28 筹码"),
+            "white_room": ("_ewr_save.json", {"total_inputs":16}, "输入 16 次"),
+            "crucible_echoes": ("state.json", {"spin":21}, "旋转 21 次"),
+            "imitator_td": ("random_imitator_td_save.json", {"turn":22}, "第 22 回合"),
+            "jungle": ("save.json", dict(seed=1,turn=8,x=0,y=0,time=52,dirt=0,parasites=0,fever=0,
+                       stats=dict(health=1,carb=1,fat=1,protein=1,water=1,energy=1,sanity=1),
+                       bag={},camps={},used={},seen=[],wounds=[],dead=False,weather="",enemy=None),"生存第 3 天"),
+        }
+        self.save_file("memoria/30/level2/detective_save_l2.json",{})
+        for game,(filename,data,label) in fixtures.items():
+            with self.subTest(game=game):
+                self.save_file(f"{game}/30/{filename}",data)
+                self.assertEqual(annual_records._file(game,30,END),"存档快照 · 槽1 · "+label)
+        self.save_file("bar/30/bar_lite_save.json",{"turn":8})
+        self.assertIsNone(annual_records._file("bar",30,END))
+        with sqlite3.connect(self.sessions) as db:
+            db.execute("CREATE TABLE wake_runs(owner TEXT, active, updated, turn)")
+            db.executemany("INSERT INTO wake_runs VALUES(?,?,?,?)",
+                           [("30",1,END-1,15),("30",0,END-1,55),("30",1,END,93),("40",1,END-1,99)])
+            self.assertEqual(annual_records._sessions(db,{30:1},START,END,"wake"),
+                             {30:"存档快照 · 单局唤醒 15 次"})
+
+    def test_duel_work_does_not_multiply_rooms_by_roster(self):
+        # Give SQLite a composite (room_id,player_id) index as in Duel. An IN
+        # lookup on both columns per room exhausts this VM step budget many times over.
+        with sqlite3.connect(self.duel) as db:
+            db.executescript("""
+                CREATE TABLE rooms(room_id TEXT PRIMARY KEY,status,terminal_reason,terminal_at,
+                    winner_player_id TEXT,result_json TEXT);
+                CREATE TABLE room_participants(room_id,player_id TEXT,role,participant_kind,join_status,
+                    PRIMARY KEY(room_id,player_id));
+            """)
+            for i in range(1,501):
+                room = "R"+str(i).replace("0","A")
+                db.execute("INSERT INTO rooms VALUES(?,'finished','game_result','2026-12-31T12:00:00Z',?,'{}')",
+                           (room,str(i)))
+                db.execute("INSERT INTO room_participants VALUES(?,?,'human','human','joined')",(room,str(i)))
+            db.set_progress_handler(lambda: 1, 500_000)
+            results = annual_records._duel(db,{i:0 for i in range(1,1001)},START,END)
+            self.assertEqual(len(results),500)

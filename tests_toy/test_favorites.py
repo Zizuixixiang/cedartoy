@@ -122,7 +122,11 @@ class FavoritesTests(unittest.TestCase):
             conn.execute('DELETE FROM toy_users WHERE id = ?', (self.fixture.other_machine_id,))
             self.assertEqual(conn.execute('SELECT count(*) FROM account_game_favorites').fetchone()[0], 0)
         ids = list(test_list_games.ListGamesTests.homepage_names())
-        ids += [game for game, _, _ in test_list_games.ListGamesTests.entries(server._tool_list_games())]
+        # The annual service is a personal account action, not a favorite game.
+        ids += [game for game, _, _ in test_list_games.ListGamesTests.entries(server._tool_list_games())
+                if game != "annual"]
+        with self.assertRaises(server._McpError):
+            self.call('favorite_add', 'annual')
         for game in ids:
             self.assertIn({'soup': 'turtle_soup', 'attribute': 'bdsmtest'}.get(game, game), favorites.GAME_NAMES)
 

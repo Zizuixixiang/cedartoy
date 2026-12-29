@@ -41,39 +41,48 @@ class ListGamesTests(unittest.TestCase):
 
     def test_catalog_preserves_categories_ids_and_order(self):
         expected = {
+            "个人": ["annual"],
             "深聊问答": list(server.deeptalk_catalog.ALIASES),
             "测试": "mbti enneagram dnd love ecr humanity sins_virtues bdsmtest".split()
                     + list(server.personality_tests.TITLES) + sorted(server.research_scales.MCP_GAMES),
             "游戏": (
                 "turtle_soup duel tarot ai_life detroit fishing bar forest moonlit eco "
                 "ciyuwu leek delve nowhere travel arcade burger crucible_echoes jungle imitator_td "
-                "puzzle_box memoria white_room candle shared_craft market workkk garden_cat camping_plaza autochess"
+                "puzzle_box memoria white_room candle wake shared_craft market workkk garden_cat camping_plaza autochess"
             ).split(),
         }
         with patch.dict(server.GAME_MAINTENANCE, {}, clear=True), patch.object(
                 server.autochess_adapter, "enabled", return_value=True):
             catalog = server._tool_list_games()
-        sections = re.split(r"\n(深聊问答|测试|游戏):\s*", catalog)
+        sections = re.split(r"\n(个人|深聊问答|测试|游戏):\s*", catalog)
         categories = {sections[i]: [entry[0] for entry in self.entries(sections[i + 1])]
                       for i in range(1, len(sections), 2)}
         self.assertEqual(list(categories), list(expected))
         self.assertEqual(categories, expected)
-        self.assertEqual(sum(map(len, categories.values())), 70)
+        self.assertEqual(sum(map(len, categories.values())), 72)
         with patch.object(server.autochess_adapter, "enabled", return_value=False):
             self.assertNotIn("autochess·", server._tool_list_games())
 
     def test_all_names_match_homepage_favorites_and_delivered_guides(self):
         names = self.homepage_names()
-        self.assertEqual(len(names), 71)
+        self.assertEqual(len(names), 72)
         with patch.object(server.autochess_adapter, "enabled", return_value=True):
             entries = self.entries(server._tool_list_games())
         ids = {game for game, _, _ in entries}
         self.assertEqual(set(names) - ids, {"aidep"})
-        self.assertEqual(ids - set(names), set())
+        self.assertEqual(ids - set(names), {"annual"})
         for game, name, _ in entries:
             with self.subTest(game=game):
-                self.assertEqual(name, names[game])
-                self.assertEqual(name, server.favorites.GAME_NAMES[game])
+                if game == "annual":
+                    self.assertEqual(name, "年度报告")
+                    self.assertNotIn(game, server.favorites.GAME_NAMES)
+                else:
+                    # Wake uses its Chinese discovery label and English card title.
+                    if game == "wake":
+                        self.assertEqual(name, "唤醒叙事")
+                        name = "Wake"
+                    self.assertEqual(name, names[game])
+                    self.assertEqual(name, server.favorites.GAME_NAMES[game])
                 response = json.loads(server._tool_get_guide({"game": game}))
                 self.assertEqual(response["game"], game)
                 if game == "turtle_soup":
@@ -101,7 +110,7 @@ class ListGamesTests(unittest.TestCase):
         authors_before = copy.deepcopy(server.AUTHORS)
         catalog = server._tool_list_games()
         self.assertEqual(server.AUTHORS, authors_before)
-        self.assertLess(len(catalog), 1900)  # 70 entries; exact homepage titles take priority.
+        self.assertLess(len(catalog), 1900)  # 72 entries; exact homepage titles take priority.
         self.assertNotRegex(catalog, r"小红书|\d{8,}|racy1501|_Sssonnet0220|同作者")
         self.assertNotRegex(catalog, r"同档|围观|原版|3D UI|完整版|轻量版|\d+题|逐题|批量")
         for author in server.AUTHORS.values():
@@ -110,7 +119,7 @@ class ListGamesTests(unittest.TestCase):
         self.assertNotIn(server.sins_virtues_questions.DISCLAIMER, catalog)
         self.assertNotRegex(catalog, r"作者|格式|play\(|\brest\b|防沉迷|重置|\d+款|\d+型")
         self.assertEqual(catalog.splitlines()[0], "玩法见 get_guide(game)")
-        self.assertEqual(len(catalog.splitlines()), 14)
+        self.assertEqual(len(catalog.splitlines()), 15)
 
     def test_catalog_keeps_maintenance_label(self):
         for enabled in (True, False):

@@ -41,6 +41,7 @@ from cedar_backend import feedback_tickets, favorites
 import avatar_appearances
 import detroit_adapter
 import puzzle_box
+from cedar_backend import annual
 from cedar_backend import deeptalk as deeptalk_service
 from deeptalk import catalog as deeptalk_catalog
 from deeptalk.catalog import DeeptalkError, GUIDE as DEEPTALK_GUIDE
@@ -3703,7 +3704,7 @@ def _tool_list_games(path_token=None, *, arguments=None):
     if autochess_adapter.enabled():
         games += " | autochess·弈间·江川雪"
     extra = " | ".join(f"{game}·{research_scales.RESEARCH_TITLES[game]}·{research_scales.SCALES[game].spec.get('author_short', research_scales.SCALES[game].spec['author'].split(',')[0])}" for game in sorted(research_scales.MCP_GAMES))
-    return ("玩法见 get_guide(game)\n" + deeptalk_catalog.discovery()
+    return ("玩法见 get_guide(game)\n个人: annual·年度报告·CedarToy\n" + deeptalk_catalog.discovery()
             + "\n测试: " + tests + (" | " + extra if extra else "")
             + "\n游戏: " + games)
 
@@ -3789,6 +3790,8 @@ def _tool_get_guide(arguments, *, path_token=None):
     if arguments.get("game") == "乌有乡":
         arguments = {**arguments, "game": "nowhere"}
     game = arguments.get("game")
+    if game == "annual":
+        return json.dumps({"game": game, "guide": annual.GUIDE}, ensure_ascii=False)
     if game == "list_games":
         return json.dumps({"game": game, "guide": (GUIDE_DIR / "list_games.md").read_text(encoding="utf-8")}, ensure_ascii=False)
     if game == "feedback":
@@ -4159,6 +4162,14 @@ def _tool_play(
 ):
     if arguments.get("game") == "乌有乡":
         arguments = {**arguments, "game": "nowhere"}
+    if arguments.get("game") == "annual":
+        user = authenticated_account or _current_account(path_token)
+        params = _deserialize_object_param(arguments.get("params", {}), "params")
+        try:
+            result = annual.execute(user, arguments.get("action"), params, web=False, db_connect=_db_connect)
+        except annual.Error as exc:
+            raise _McpError(-32003 if exc.status == 403 else -32602, str(exc)) from None
+        return json.dumps(result, ensure_ascii=False, separators=(",", ":"))
     if arguments.get("game") == "shared_craft":
         maintenance = _game_maintenance("shared_craft")
         if maintenance:
@@ -6696,6 +6707,26 @@ a{{color:#c9afff}}
             self._send_json({"error": str(exc)}, status=401)
         except Exception as exc:
             self._send_json({"error": "server error", "detail": str(exc)}, status=500)
+
+    def _handle_annual(self):
+        headers = {"Cache-Control": "no-store", "Vary": "Authorization"}
+        try:
+            if self.headers.get("Transfer-Encoding") or not 0 < int(self.headers.get("Content-Length", 0)) <= 16384:
+                raise annual.Error("请求过大或为空", 413)
+            body = self._read_json_body()
+            user = _current_account(_extract_bearer(self.headers))
+            result = annual.execute(user, body.pop("action", None), body, web=True, db_connect=_db_connect)
+        except annual.Error as exc:
+            self._send_json({"error": str(exc)}, status=exc.status, extra_headers=headers)
+        except _McpError as exc:
+            self._send_json({"error": "请回首页登录可用的人类账号。"},
+                            status=401 if exc.code == -32001 else 403, extra_headers=headers)
+        except (ValueError, TypeError, RecursionError):
+            self._send_json({"error": "参数格式有误。"}, status=400, extra_headers=headers)
+        except sqlite3.Error:
+            self._send_json({"error": "暂时无法读取，请稍后重试。"}, status=503, extra_headers=headers)
+        else:
+            self._send_json(result, extra_headers=headers)
 
     def _handle_deeptalk(self, method, path, params=None):
         private_headers = {"Cache-Control": "no-store", "Vary": "Authorization"}

@@ -518,6 +518,8 @@ def _purge_main_private(
             ("ai_access_tokens", "user_id = ?", (user_id,)),
             ("legacy_ai_token_hashes", "user_id = ?", (user_id,)),
             ("binding_tokens", "ai_user_id = ?", (user_id,)),
+            ("annual_reports", "user_id = ?", (user_id,)),
+            ("annual_pairs", "human_id = ? OR ai_id = ?", (user_id, user_id)),
             ("user_bindings", "human_user_id = ? OR ai_user_id = ?", (user_id, user_id)),
             ("anti_addiction_settings", "ai_user_id = ?", (user_id,)),
             ("anti_addiction_states", f"player_id IN ({_placeholders(player_ids)})", player_ids),
@@ -705,6 +707,7 @@ def dry_run_summary(
         summary["deletion"] = status
         counts = {}
         for table, column in (
+            ("annual_reports", "user_id"),
             ("players", "user_id"),
             ("password_reset_tokens", "user_id"),
             ("operit_ai_sessions", "user_id"),
@@ -721,6 +724,10 @@ def dry_run_summary(
                 counts[table] = int(
                     conn.execute(f"SELECT COUNT(*) FROM {table} WHERE {column}=?", (user_id,)).fetchone()[0]
                 )
+        if _table_exists(conn, "annual_pairs"):
+            counts["annual_pairs"] = conn.execute(
+                "SELECT COUNT(*) FROM annual_pairs WHERE human_id=? OR ai_id=?", (user_id, user_id)
+            ).fetchone()[0]
         summary["account_db"] = counts
     session_counts = {}
     if Path(sessions_db).is_file():

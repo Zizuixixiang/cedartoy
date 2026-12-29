@@ -1,0 +1,4 @@
+SHELL=/bin/sh
+PATH=/usr/local/bin:/usr/bin:/bin
+# Host clock Asia/Shanghai. Pin roster at midnight, retry after statistics catches up.
+0-10,15,30,45 0 1 1 * root cd /opt/cedartoy && /usr/bin/flock -n /run/lock/cedartoy-annual.lock /usr/bin/python3 -m scripts.annual_reports >> /var/log/cedartoy-annual.log 2>&1
