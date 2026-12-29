@@ -429,8 +429,8 @@ def check_private(fixture, browser, origin):
         card.wait_for()
         page.reload()
         card.wait_for()
-        assert card.count() == 1 and "内部试玩·模拟行情" in card.inner_text()
-        assert not card.locator("[data-favorite]").count()
+        assert card.count() == 1 and "历史盲 K · 模拟交易" in card.inner_text()
+        assert card.locator("[data-favorite]").count() == 1
         switch(12)  # another human administrator
         card.wait_for(state="detached")
         page.wait_for_function("localStorage.cedartoy_user_id==='12'")

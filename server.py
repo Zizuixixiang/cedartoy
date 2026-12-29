@@ -3698,6 +3698,13 @@ def _epoch_to_local_str(epoch):
         return None
 
 
+def _catalog_names(token=None, *, ai=False):
+    if kline_tea.production() or (kline_tea.preview.selected() and
+                                  kline_tea.preview.listed(sys.modules[__name__], token, ai=ai)):
+        return {**favorites.GAME_NAMES, kline_tea.GAME: kline_tea.TITLE}
+    return favorites.GAME_NAMES
+
+
 def _account_favorites(raw_token, arguments, *, human_only=False):
     if not isinstance(arguments, dict):
         raise _McpError(-32602, "收藏参数须为对象")
@@ -3708,6 +3715,7 @@ def _account_favorites(raw_token, arguments, *, human_only=False):
         return favorites.operate(
             conn, user, arguments.get("action"), arguments.get("game"),
             include_bound=not human_only, error=_McpError,
+            names=_catalog_names(raw_token, ai=bool(user["is_ai"])),
         )
 
 
@@ -3786,7 +3794,7 @@ def _guide_with_slot_note(text):
 
 def _annual_games():
     # Canonical site catalog, excluding the external attribute link and unavailable games.
-    return [{"id": key, "name": name} for key, name in favorites.GAME_NAMES.items()
+    return [{"id": key, "name": name} for key, name in _catalog_names().items()
             if key != "bdsmtest" and not _game_maintenance(key)
             and (key != "autochess" or autochess_adapter.enabled())]
 
@@ -3912,8 +3920,8 @@ def _tool_get_guide(arguments, *, path_token=None):
             kline_tea.preview.authenticate(sys.modules[__name__], path_token, ai=True)
         guide = (kline_tea.ROOT / "guide.txt").read_text(encoding="utf-8")
         if kline_tea.preview.selected():
-            guide = guide.replace("无绑定时使用独立个人空间，仅开 agent_solo。", "仅当前绑定的授权总管可用。")
-            guide += "内部试玩·模拟行情。"
+            guide = guide.replace("无绑定时使用独立个人空间，仅开 agent_solo。", "仅当前绑定的受邀小机可用。")
+            guide += "当前为模拟行情。"
         if os.getenv("KLINE_TEA_MODE") == "review":
             guide += "隔离试用仅含模拟行情。"
         return _stats_guide(game, {"game": game, "guide": guide}, path_token)

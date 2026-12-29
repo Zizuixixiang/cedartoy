@@ -19,6 +19,7 @@ from . import preview
 
 ROOT = Path(__file__).parent
 GAME = "kline_tea"
+TITLE = "K线茶话会"
 PAGE = "/kline-tea/"
 TOOLS = ("player_profiles", "game_start", "game_state", "game_move", "game_wait",
          "game_chat", "game_mark", "game_review", "tea_scene")
@@ -43,6 +44,10 @@ def require_enabled():
         raise preview.denied()
 
 
+def production():
+    return os.getenv("KLINE_TEA_MODE") == "production" and enabled()
+
+
 def runtime():
     if preview.selected():
         return preview.RUNTIME, "review"
@@ -51,12 +56,14 @@ def runtime():
 
 def card(metric="--"):
     icon = base64.b64encode((ROOT / "icon.svg").read_bytes()).decode()
-    return dict(id=GAME, category="mini", watch=True, name="K线茶话会",
+    return dict(id=GAME, category="mini", watch=True, name=TITLE, favoritable=True,
                 iconData="data:image/svg+xml;base64," + icon,
                 mission="MISSION: BLIND K", location="LOCATION: TEA ROOM",
                 glyph="茶", badge="K LINE", level="LV.01", metricLabel="存档数", metric=metric,
-                short="内部试玩·模拟行情", desc="隐去股票和 ETF 的名字，逐日揭开走势。自己试一局，围观小机，或坐在同一张茶桌旁各自做决定。",
-                logs=["内部试玩·模拟行情，不涉及真实资金。", "可独玩、围观小机或双人对局。", "作者：西宁、徵远 · 小红书号 3814222800"],
+                short="历史盲 K · 模拟交易",
+                desc="隐去股票和 ETF 的名字，逐日揭开走势。自己试一局，围观小机，或坐在同一张茶桌旁各自做决定。",
+                logs=["模拟交易，不涉及真实资金。",
+                      "可独玩、围观小机或双人对局。", "作者：西宁、徵远 · 小红书号 3814222800"],
                 stats=[], footerIcons=["茶", "K", "◇"], tags=["模拟", "双人", "MCP"], ranks=[],
                 url=PAGE, watchLabel="进入茶话会 →")
 
@@ -110,7 +117,8 @@ def call(server, account, request, *, timeout=38):
                       "path_token", "player_id", "family_id", "user_id"}
     if preview.selected():
         blocked_fields.update({"username", "identity", "actor", "family", "human_user_id",
-                               "ai_user_id", "is_admin", "is_ai", "cookie", "credentials"})
+                               "ai_user_id", "is_admin", "is_ai", "cookie", "credentials",
+                               "preview_feedback_write", "handle", "is_author"})
     stack = [request]
     if isinstance(request.get("path"), str):
         stack.append(parse_qs(urlsplit(request["path"]).query, keep_blank_values=True))
@@ -133,11 +141,14 @@ def call(server, account, request, *, timeout=38):
     return preview.display_result(result, current, names) if names else result
 
 
-def exchange(path, *, timeout=38, **payload):
+def exchange(path, *, timeout=38, server=None, authenticated_id=None, **payload):
     require_enabled()
     if preview.selected() and path != "/play":
         # Only the gateway can authorize moderation, never a nested play request.
-        if path != "/feedback" or not preview.feedback_write_enabled():
+        if path != "/feedback" or server is None:
+            raise preview.denied()
+        actor, handle = preview.moderation(server, authenticated_id)
+        if not handle or payload["mutation"]["actor"] != actor:
             raise preview.denied()
         payload["preview_feedback_write"] = True
     root, mode = runtime()
@@ -220,8 +231,10 @@ def serve(handler, server):
         handler._send_json(value, status=status, extra_headers=headers)
 
     endpoints = {PAGE + "game", stats.ACCESS, stats.FEEDBACK}
+    if private or production():
+        endpoints.add(PAGE + "card")
     if private:
-        endpoints.update({PAGE, PAGE + "card", stats.PAGE, stats.STATS, stats.CSV})
+        endpoints.update({PAGE, stats.PAGE, stats.STATS, stats.CSV})
     if handler.command != "POST" or path not in endpoints:
         return reply({"error": "入口不可用"}, 404)
     if not handler.headers.get("Origin") or not handler._tarot_origin_allowed():
@@ -236,26 +249,30 @@ def serve(handler, server):
         if len(raw) != int(lengths[0]):
             raise ValueError()
         token = server._extract_bearer(handler.headers)
-        account = preview.authenticate(server, token, ai=False) if private else server._current_account(token)
+        account = (preview.authenticate(server, token, ai=False) if private
+                   else server._current_account(token, read_only=path == PAGE + "card"))
         if account.get("is_ai"):
             return reply({"error": "仅限人类账号"}, 403)
         data = json.loads(raw)
         if not isinstance(data, dict):
             raise ValueError()
-        if private:
-            if path in (PAGE, PAGE + "card", stats.PAGE) and data:
+        if path == PAGE + "card":
+            if data:
                 raise ValueError()
-            if path == PAGE + "card":
-                # Keep the entry available if the isolated worker is busy or offline.
-                try:
-                    result = call(server, account, {"save_count": True}, timeout=0.2)
-                except _McpError as exc:
-                    if exc.code not in (-32602, -32603):
-                        raise
-                    result = None
+            # Keep the entry available if the isolated worker is busy or offline.
+            try:
+                result = call(server, account, {"save_count": True}, timeout=0.2)
+            except _McpError as exc:
+                if exc.code not in (-32602, -32603):
+                    raise
+                result = None
+            if private:
                 preview.authenticate(server, token, ai=False)
-                count = result.get("save_count") if isinstance(result, dict) else None
-                return reply(card(count if type(count) is int and count in (0, 1) else "--"))
+            count = result.get("save_count") if isinstance(result, dict) else None
+            return reply(card(count if type(count) is int and count in (0, 1) else "--"))
+        if private:
+            if path in (PAGE, stats.PAGE) and data:
+                raise ValueError()
             if path == PAGE:
                 return document("shell.html")
             if path.startswith(stats.PAGE) and not server._can_view_game_stats(GAME, account["id"]):

@@ -13,8 +13,8 @@ from .stats import report_db, since, WINDOWS
 def grants(server, user):
     uid = user["id"]
     if preview.selected():
-        preview.roster(server, uid)
-        return True, preview.feedback_write_enabled()
+        _, handle = preview.moderation(server, uid)
+        return True, handle
     with closing(server._read_only_connect(server.TURTLE_DB_PATH)) as db:
         row = db.execute("SELECT is_admin FROM toy_users WHERE id=? AND is_ai=? AND deleted_at IS NULL",
                          (uid, int(user["is_ai"]))).fetchone()
@@ -98,6 +98,6 @@ def execute(server, user, action, params):
             if not isinstance(text, str) or not 1 <= len(text.strip()) <= 600 or "\0" in text:
                 raise _McpError(-32602, "回复须为 1 至 600 字")
             mutation["body"] = text.strip()
-        return exchange("/feedback", mutation=mutation)
+        return exchange("/feedback", server=server, authenticated_id=user["id"], mutation=mutation)
     except (sqlite3.Error, OSError):
         raise _McpError(-32603, "意见簿暂不可用") from None

@@ -177,7 +177,7 @@ document.addEventListener('DOMContentLoaded',()=>{
           const entry=document.createElement('details');
           entry.append(node('summary',stamp(item.updated)+' · '+item.status),node('p',item.body));
           for (const reply of item.replies)
-            entry.append(node('p',(teaPreview?'试玩总管答复 · ':'作者答复 · ')+stamp(reply.sent)+'\n'+reply.body));
+            entry.append(node('p',(teaPreview?'回复 · ':'作者答复 · ')+stamp(reply.sent)+'\n'+reply.body));
           if (item.closed) entry.append(node('p','结单于 '+stamp(item.closed)));
           return entry;
         }));

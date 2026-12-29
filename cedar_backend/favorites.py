@@ -62,10 +62,10 @@ def init_schema(conn):
     """)
 
 
-def operate(conn, user, action, game, *, include_bound, error):
+def operate(conn, user, action, game, *, include_bound, error, names=GAME_NAMES):
     if action not in ("favorites", "favorite_add", "favorite_remove"):
         raise error(-32602, "未知收藏操作；见 get_guide(game=\"list_games\")")
-    if action != "favorites" and (not isinstance(game, str) or game not in GAME_NAMES):
+    if action != "favorites" and (not isinstance(game, str) or game not in names):
         raise error(-32602, "未知游戏 ID；使用 list_games 或首页的游戏 ID")
     if action == "favorite_add":
         conn.execute("INSERT OR IGNORE INTO account_game_favorites (user_id, game_id) VALUES (?, ?)",
@@ -78,8 +78,8 @@ def operate(conn, user, action, game, *, include_bound, error):
         rows = conn.execute("SELECT game_id FROM account_game_favorites WHERE user_id = ? ORDER BY game_id",
                             (owner["id"],)).fetchall()
         return {"username": owner["username"], "games": [
-            {"id": row["game_id"], "name": GAME_NAMES[row["game_id"]]}
-            for row in rows if row["game_id"] in GAME_NAMES
+            {"id": row["game_id"], "name": names[row["game_id"]]}
+            for row in rows if row["game_id"] in names
         ]}
 
     result = {"self": collection(user)}

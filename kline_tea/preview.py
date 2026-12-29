@@ -15,6 +15,7 @@ import uuid
 from cedar_backend.errors import _McpError
 
 CONFIG = Path("/etc/cedartoy/kline-preview")
+AUTHORS = Path("/etc/cedartoy/kline-preview-authors")
 FEEDBACK_WRITE = Path("/etc/cedartoy/kline-preview-feedback-write")
 RUNTIME = Path("/var/lib/cedartoy-kline-preview")
 
@@ -59,21 +60,47 @@ def denied():
     return _McpError(-32003, "入口不可用")
 
 
-def roster(server, uid):
+def _authors():
+    """Optional invitation. Never substitute it for the main gate or its key."""
+    try:
+        fd = os.open(AUTHORS, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as f:
+            info = os.fstat(fd)
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_nlink != 1
+                    or stat.S_IMODE(info.st_mode) != 0o600 or info.st_size > 40):
+                return None
+            match = re.fullmatch(rb"([1-9][0-9]{0,18}) ([1-9][0-9]{0,18})\n", f.read(41))
+            if match:
+                human, ai = map(int, match.groups())
+                if human != ai and max(human, ai) < 2**63:
+                    return human, ai
+    except OSError:
+        pass
+    return None
+
+
+def roster(server, uid, *, allow_authors=True):
     """Only the anonymous identity may cross the worker boundary."""
-    return _snapshot(server, uid, display=False)[0]
+    return _snapshot(server, uid, display=False, allow_authors=allow_authors)[0]
+
+
+def moderation(server, uid):
+    who, _, author = _snapshot(server, uid, display=False)
+    return who["actor"], author or feedback_write_enabled()
 
 
 def _member_alias(pid):
     return "小机·" + pid[:6]
 
 
-def _snapshot(server, uid, *, display):
+def _snapshot(server, uid, *, display, allow_authors=True):
     """Derive identity and local display names from the same binding snapshot."""
     settings = config()
-    if not settings:
+    if not settings or type(uid) is not int:
         raise denied()
     owner, key = settings
+    namespace = f"preview/{owner}"
+    author = False
     try:
         with closing(server._read_only_connect(server.TURTLE_DB_PATH)) as db:
             rows = db.execute("""
@@ -85,13 +112,33 @@ def _snapshot(server, uid, *, display):
                 WHERE h.id=? AND h.is_ai=0 AND h.is_admin=1
                   AND h.deleted_at IS NULL AND h.deletion_requested_at_epoch IS NULL
                 ORDER BY b.rowid""", (display, owner)).fetchall()
+            if uid != owner and not any(row[0] == uid for row in rows):
+                pair = _authors() if allow_authors else None
+                if not pair or uid not in pair or owner in pair:
+                    raise denied()
+                owner, invited = pair
+                rows = db.execute("""
+                    SELECT a.id, b.rowid, b.created_at, CASE WHEN ? THEN a.username END
+                    FROM user_bindings b
+                    JOIN toy_users h ON h.id=b.human_user_id
+                    JOIN toy_users a ON a.id=b.ai_user_id
+                    WHERE h.id=? AND h.is_ai=0 AND a.id=? AND a.is_ai=1
+                      AND h.deleted_at IS NULL AND h.deletion_requested_at_epoch IS NULL
+                      AND a.deleted_at IS NULL AND a.deletion_requested_at_epoch IS NULL
+                      AND (SELECT count(*) FROM user_bindings x WHERE x.ai_user_id=a.id)=1
+                    """, (display, owner, invited)).fetchall()
+                if len(rows) != 1:
+                    raise denied()
+                # Replacing either invitee must not expose the previous pair's save.
+                namespace = f"preview/authors/{owner}/{invited}"
+                author = True
     except (sqlite3.Error, OSError):
         raise denied() from None
-    if not rows or type(uid) is not int:
+    if not rows:
         raise denied()
 
     def alias(label):
-        return hmac.new(key, f"preview/{owner}/{label}".encode(), hashlib.sha256).hexdigest()
+        return hmac.new(key, f"{namespace}/{label}".encode(), hashlib.sha256).hexdigest()
 
     members, names, active = [], {}, None
     for ai, binding, created, username in rows:
@@ -107,7 +154,7 @@ def _snapshot(server, uid, *, display):
         raise denied()
     who = dict(family=alias("home"), actor=alias(f"actor/{uid}"), human="玩家",
                role="human" if uid == owner else "ai", members=members, profile=active, solo=False)
-    return who, names
+    return who, names, author
 
 
 def response_snapshot(server, uid, request):
@@ -122,7 +169,7 @@ def response_snapshot(server, uid, request):
         if path == "/api/tea-social":
             body = request.get("body") or {}
             display = bool(body.get("action")) and body.get("board_action") != "feedback"
-    return _snapshot(server, uid, display=display)
+    return _snapshot(server, uid, display=display)[:2]
 
 
 # A name belongs to a specific role in the response, not necessarily to the
@@ -276,11 +323,11 @@ def authenticate(server, token, *, ai):
     return user
 
 
-def listed(server, token):
+def listed(server, token, *, ai=True):
     if not token:
         return False
     try:
-        authenticate(server, token, ai=True)
+        authenticate(server, token, ai=ai)
         return True
     except _McpError:
         return False

@@ -7597,7 +7597,7 @@
             </span>
             <span class="card-tools">
               <span class="level" aria-hidden="true">${game.level}</span>
-              ${game.adminOnly || game.id === "kline_tea" ? "" : `<button class="favorite-button" data-favorite="${game.id}" type="button"
+              ${game.adminOnly || game.favoritable === false ? "" : `<button class="favorite-button" data-favorite="${game.id}" type="button"
                 aria-label="${isFavorite(game) ? "取消收藏" : "收藏"}${game.name}" aria-pressed="${isFavorite(game)}"
                 title="${isFavorite(game) ? "取消收藏" : "收藏"}" ${favoritesBusy ? "disabled" : ""}>${isFavorite(game) ? "★" : "☆"}</button>`}
             </span>
@@ -9128,7 +9128,7 @@
       if (game.id === "arcade") loadArcadeBankStatus();
       $("gameDrawer").classList.add("show");
       syncBottomNav("gameDrawer");
-      if (game !== privateCard && game.metric === "--") void loadGameStats();
+      if (game.id !== "kline_tea" && game.metric === "--") void loadGameStats();
     }
 
     // Bottom actions describe the current overlay, not the homepage's selected tab.
@@ -10309,7 +10309,7 @@
     });
     window.addEventListener("storage", event => {
       if (event.key === TOKEN_KEY || event.key === null) {
-        if (privatePreview) { clearPrivateCard(); void loadMe(); }
+        if (privatePreview || publicTeaCard) { clearPrivateCard(); void loadMe(); }
         if ($("bankPicker").hasAttribute("data-travel")) closeBankPicker();
         if ($("travelCards").open) $("travelCards").close();
         resetFavorites();
@@ -10330,7 +10330,7 @@
       if (document.hidden) clearGameStats();
       else void refreshGameStatsAccess();
       if (!document.hidden && !favoritesBusy) loadFavorites();
-      if (!document.hidden) void refreshPrivateCard();
+      if (!document.hidden && (privateCard || publicTeaCard)) void refreshPrivateCard();
       if (!document.hidden) refreshFeedbackUnread();
       if (!document.hidden) updateAnnualEntry();
     });
@@ -10394,10 +10394,15 @@
     }
 
     const privatePreview = /* private preview */ false;
+    const publicTeaCard = games.find(game => game.id === "kline_tea" && game.favoritable);
     let privateCard = null, privateIdentity = "", privateRequest;
     function clearPrivateCard() {
       privateRequest?.abort();
       privateIdentity = "";
+      if (publicTeaCard) {
+        publicTeaCard.metric = "--";
+        if (currentGame() === publicTeaCard) renderGameMetric(publicTeaCard);
+      }
       if (!privateCard) return;
       games.splice(games.indexOf(privateCard), 1);
       homepageGames.splice(homepageGames.indexOf(privateCard), 1);
@@ -10415,10 +10420,10 @@
     }
 
     async function refreshPrivateCard() {
-      if (!privatePreview) return;
+      if (!privatePreview && !publicTeaCard) return;
       const identity = candleIdentity();
       if (identity !== privateIdentity) clearPrivateCard();
-      if (!identity || !me?.user?.is_admin || me.user.is_ai || me.pending_deletion || me.user.deletion) {
+      if (!identity || me.user.is_ai || me.pending_deletion || me.user.deletion) {
         clearPrivateCard();
         return;
       }
@@ -10433,24 +10438,27 @@
         if (!response.ok) throw Error();
         const game = await response.json();
         if (request.signal.aborted || identity !== candleIdentity()) return;
-        if (game.id !== "kline_tea") throw Error();
-        if (!privateCard) {
+        if (game.id !== "kline_tea" || game.favoritable !== true) throw Error();
+        const existing = publicTeaCard || privateCard;
+        if (!existing) {
           privateCard = game;
           games.push(game);
           homepageGames.push(game);
           homepageGames.sort(compareHomepageGames);
           renderGames();
         } else {
-          privateCard.metric = game.metric;
-          if (currentGame() === privateCard) renderGameMetric(privateCard);
+          existing.metric = game.metric;
+          if (currentGame() === existing) renderGameMetric(existing);
         }
       } catch {
         if (!request.signal.aborted && identity === candleIdentity()) clearPrivateCard();
       }
     }
-    if (privatePreview) {
+    if (privatePreview || publicTeaCard) {
       window.addEventListener("pagehide", clearPrivateCard);
       window.addEventListener("pageshow", event => { if (event.persisted) loadMe(); });
+    }
+    if (privatePreview) {
       setInterval(() => { if (!document.hidden && privateCard) refreshPrivateCard(); }, 30000);
     }
 
@@ -11408,7 +11416,7 @@
         if (!res.ok) throw new Error("stats unavailable");
         const stats = await res.json();
         games.forEach((game) => {
-          if (game === privateCard) return;
+          if (game.id === "kline_tea") return;
           const stat = stats[game.id];
           if (!stat) return;
           if (stat.metric_label) game.metricLabel = stat.metric_label;

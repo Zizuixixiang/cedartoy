@@ -81,6 +81,8 @@ class Integration(unittest.TestCase):
         self.stop_worker()
         self.runtime = self.db.parent / "preview"
         self.runtime.mkdir(mode=0o700)
+        self.authors = self.db.parent / "authors"
+        self.stack.enter_context(patch.object(tea.preview, "AUTHORS", self.authors))
         self.config = self.db.parent / "gate"
         self.config.write_text(f"11 {os.urandom(32).hex()}\n")
         self.config.chmod(0o600)
@@ -642,6 +644,37 @@ class Integration(unittest.TestCase):
             self.stop_worker()
 
     @unittest.skipUnless(os.geteuid() == 0, "requires a root-owned disposable gate")
+    def test_two_preview_families(self):
+        self.private_preview()
+        with server._db_connect() as db:
+            db.execute("UPDATE toy_users SET is_admin=0 WHERE id=16")
+        self.authors.write_bytes(b"14 16\n")
+        self.authors.chmod(0o600)
+        admin = self.rpc("player_profiles")["profile"]["id"]
+        author = self.rpc("player_profiles", who=16, path=True)["profile"]["id"]
+        self.assertNotEqual(admin, author)
+        self.assertEqual(self.web("/api/profiles", who=14)["profiles"][0]["id"], author)
+        game = self.rpc("game_start", {"mode":"agent_solo", "trading_days":15}, who=16)
+        self.assertEqual(self.web("/api/solo/watch?profile_id="+author, who=14)["round"], game["round"])
+        self.web("/api/solo/watch?profile_id="+admin, who=14, code=400)
+        self.web("/api/solo/watch?profile_id="+author, code=400)
+        self.rpc("game_move", {**game["nextMove"]["arguments"], "action":"skip"}, ok=False)
+        self.assertEqual(self.http(tea.PAGE+"card", 14)[1]["metric"], 1)
+        self.assertEqual(self.http(tea.PAGE+"card", 11)[1]["metric"], 0)
+        self.web("/api/tea-social", dict(action="board", board_action="feedback",
+                                         body="测试来信", client_id="mine"))
+        row, = self.rpc("feedback", who=16)["items"]
+        self.assertEqual(self.web("/api/my-feedback", who=14)["items"], [])
+        reply = dict(ref=row["ref"], revision=0, client_id="reply", body="测试答复")
+        self.assertEqual(self.http(stats.FEEDBACK, 14, dict(reply, action="reply"))[0], 200)
+        self.rpc("feedback_close", dict(ref=row["ref"], revision=1, client_id="close"), who=16)
+        self.assertEqual(self.web("/api/my-feedback")["items"][0]["status"], "已结单")
+        self.authors.unlink()
+        self.rpc("game_state", who=16, ok=False)
+        self.assertEqual(self.http(stats.ACCESS, 14)[0], 403)
+        self.assertEqual(self.rpc("player_profiles")["profile"]["id"], admin)
+
+    @unittest.skipUnless(os.geteuid() == 0, "requires a root-owned disposable gate")
     def test_private_save_count(self):
         self.private_preview()
         saves = self.runtime / "review" / "saves"
@@ -688,7 +721,7 @@ class Integration(unittest.TestCase):
             self.assertEqual(self.http(path)[0], 200)
         self.assertEqual(self.http(stats.PAGE+"/app.js", method="GET")[0], 404)
         card = tea.PAGE + "card"
-        self.assertEqual(self.http(card)[1]["short"], "内部试玩·模拟行情")
+        self.assertEqual(self.http(card)[1]["short"], "历史盲 K · 模拟交易")
         for uid in (None, 12, 13, 14, 15, 16):
             for path in (card, tea.PAGE, tea.PAGE+"game", stats.PAGE, stats.ACCESS,
                          stats.STATS, stats.FEEDBACK, stats.CSV):

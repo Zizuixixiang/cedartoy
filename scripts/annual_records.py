@@ -295,7 +295,7 @@ def tea_days(accounts, owners, start, end, mark, *, runtime, review):
         actors = {}
         for uid, ai in owners.items():
             try:
-                who = gate.roster(server, uid)
+                who = gate.roster(server, uid, allow_authors=False)
             except _McpError:
                 continue
             if who["role"] == ("ai" if ai else "human"):

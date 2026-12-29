@@ -115,9 +115,9 @@ function operation(who,req) {
   return {play,args,feature,feedback,url,body:args};
 }
 
-// One preview household shares one save. Opening the game adapter would create
+// One household shares one save. Opening the game adapter would create
 // and migrate a database even for a homepage visit. Probe only actual rounds.
-function previewSaveCount(family) {
+function householdSaveCount(family) {
   const file=join(saves,family+'.sqlite');
   const info=lstatSync(file,{throwIfNoEntry:false});
   if (!info) return 0;
@@ -187,8 +187,8 @@ async function play(who,req) {
 // Serialize mutations for each household. A wait must never hold up its partner.
 async function dispatch({commit,identity:who,request:req}) {
   if (commit !== meta.commit || !/^[0-9a-f]{64}$/.test(who.family) || !object(req)) denied();
-  if (privatePreview && who.role === 'human' && req.save_count === true)
-    return {save_count:previewSaveCount(who.family)};
+  if ((privatePreview || mode === 'production') && who.role === 'human' && req.save_count === true)
+    return {save_count:householdSaveCount(who.family)};
   if (req.tool === 'game_wait' && who.role === 'ai') return play(who,req);
   const prev=queues.get(who.family) || Promise.resolve();
   const current=prev.catch(()=>{}).then(()=>play(who,req));
