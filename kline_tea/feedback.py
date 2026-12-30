@@ -36,7 +36,11 @@ def access(server, user):
 
 def listing(db, params, owner=None, manage=False):
     page, period = params.get("page", 1), params.get("range", "all")
-    if (params.keys() - {"page", "range"} or type(page) is not int or page < 1
+    status = params.get("status", "all")
+    allowed = {"page", "range"} if owner is not None else {"page", "range", "status"}
+    if status not in ("all", "pending", "replied", "closed"):
+        raise _McpError(-32602, "意见状态无效")
+    if (params.keys() - allowed or type(page) is not int or page < 1
             or not isinstance(period, str) or period not in WINDOWS):
         raise _McpError(-32602, "意见簿分页或时段无效")
     now = int(time.time())
@@ -45,6 +49,12 @@ def listing(db, params, owner=None, manage=False):
     if owner is not None:
         where += " AND owner=?"
         args.append(owner)
+    if status == "closed":
+        where += " AND closed IS NOT NULL"
+    elif status in ("pending", "replied"):
+        exists = "EXISTS" if status == "replied" else "NOT EXISTS"
+        where += f""" AND closed IS NULL AND {exists} (
+            SELECT 1 FROM feedback_actions a WHERE a.ref=feedback.ref AND a.body IS NOT NULL)"""
     total = db.execute("SELECT count(*) FROM feedback WHERE " + where, args).fetchone()[0]
     pages = max(1, (total+9)//10)
     page = min(page, pages)
@@ -55,8 +65,8 @@ def listing(db, params, owner=None, manage=False):
         replies = [dict(sent=t, body=text) for t, text in db.execute("""
             SELECT sent,body FROM feedback_actions WHERE ref=? AND body IS NOT NULL ORDER BY revision""", (ref,))]
         item = dict(updated=submitted, body=body, replies=replies, closed=closed,
-                    status="已结单" if closed else "已回复" if replies else "待回复")
-        if manage and not closed:
+                    status="已结单" if closed is not None else "已回复" if replies else "待回复")
+        if manage and closed is None:
             item.update(ref=ref, revision=rev, can_reply=bool(known))
         items.append(item)
     return dict(items=items, page=page, pages=pages)

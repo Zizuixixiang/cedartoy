@@ -8,6 +8,8 @@
   const token = () => localStorage.getItem('cedartoy_token') || '';
   const tabs = [...el('tabs').querySelectorAll('button')];
   const feedbackList = el('feedback-list');
+  const feedbackFilters = [...el('feedback-filters').querySelectorAll('button')];
+  let feedbackFilter = 'all';
   const drafts = new Map(); // Memory only. Discard on logout, revocation or submission.
   let view = 'play', controller, displayedToken = '', grants;
   let feedbackRequest, feedbackPage = 1, feedbackBusy = false;
@@ -36,11 +38,21 @@
     el('retry').hidden = !retry;
   }
 
+  function setFeedbackFilter(value) {
+    feedbackFilter = value;
+    for (const button of feedbackFilters) {
+      button.setAttribute('aria-pressed',String(button.dataset.status === value));
+      button.disabled = feedbackBusy;
+    }
+  }
+
   function clearFeedback() {
     feedbackRequest?.abort();
     feedbackRequest = null;
+    feedbackList.inert = false;
     feedbackPage = 1;
     feedbackBusy = false;
+    setFeedbackFilter('all');
     drafts.clear();
     feedbackList.replaceChildren();
     el('feedback-status').textContent = el('feedback-page').textContent = '';
@@ -49,9 +61,11 @@
 
   function clear() {
     controller?.abort();
+    controller = null;
     displayedToken = '';
     grants = null;
     view = 'play';
+    resetTrend();
     closeDefinition();
     el('export').hidden = el('tabs').hidden = el('toolbar').hidden = el('report').hidden = true;
     el('private').hidden = true;
@@ -76,7 +90,7 @@
     const line = document.createElement('summary');
     const time = cell('time',stamp(item.updated),'note');
     time.dateTime = new Date(item.updated*1000).toISOString();
-    const state = item.closed ? 'closed' : item.replies.length ? 'answered' : 'waiting';
+    const state = item.closed != null ? 'closed' : item.replies.length ? 'answered' : 'waiting';
     line.append(time,cell('span',item.status,state),cell('strong',item.body));
     line.setAttribute('aria-label',time.textContent + ' ' + item.status + ' ' + item.body.slice(0,60));
     entry.append(line,cell('p',item.body));
@@ -85,7 +99,7 @@
       text.append(cell('span','回复 · ' + stamp(reply.sent),'note'),reply.body);
       entry.append(text);
     }
-    if (item.closed) entry.append(cell('p','结单于 ' + stamp(item.closed),'note'));
+    if (item.closed != null) entry.append(cell('p','结单于 ' + stamp(item.closed),'note'));
     if (item.ref && grants.handle) {
       entry.append(editor(item));
       entry.open = drafts.has(item.ref);
@@ -120,7 +134,7 @@
     let pending;
     async function save(action) {
       const who = token(), body = input.value.trim();
-      if (feedbackBusy || close.disabled || !who || who !== displayedToken || !grants?.handle) return;
+      if (feedbackBusy || feedbackRequest || close.disabled || !who || who !== displayedToken || !grants?.handle) return;
       if (action === 'reply' && !body) {
         msg.textContent = '请先写下回复。';
         return input.focus();
@@ -137,12 +151,14 @@
         }
       }
       feedbackBusy = input.disabled = send.disabled = close.disabled = true;
+      setFeedbackFilter(feedbackFilter);
       msg.textContent = '正在提交…';
       try {
         await post('feedback',pending,who,AbortSignal.timeout(15000));
         if (who !== token() || !form.isConnected) return;
         drafts.delete(item.ref);
         feedbackBusy = false;
+        setFeedbackFilter(feedbackFilter);
         await loadFeedback(feedbackPage, action === 'reply' ? '回复已发送。' : '已结单。');
       } catch (err) {
         if (who !== token() || !form.isConnected) return;
@@ -155,6 +171,7 @@
         if ([401,403,404].includes(err.status)) return denied(err.status);
         msg.textContent = err.status === 400 ? '意见已变化或内容无效，请刷新核对。' : '未确认提交结果，可原样重试。';
         feedbackBusy = input.disabled = send.disabled = close.disabled = false;
+        setFeedbackFilter(feedbackFilter);
         el('feedback-retry').hidden = false;
       }
     }
@@ -175,11 +192,19 @@
     el('feedback-prev').disabled = el('feedback-next').disabled = true;
     el('feedback-retry').hidden = true;
     el('feedback-status').textContent = '正在读取意见…';
+    // A periodic refresh keeps the same list in place. Discard obsolete
+    // editors immediately after a mutation or filter change, retaining drafts.
+    feedbackPage = number;
+    if (message || feedbackList.dataset.status !== feedbackFilter) {
+      feedbackList.replaceChildren();
+      el('feedback-pages').hidden = true;
+    }
     feedbackList.inert = true;
     try {
-      const res = await post('feedback', {page:number}, who, request.signal);
+      const res = await post('feedback', {page:number,status:feedbackFilter}, who, request.signal);
       const {items, page, pages} = await res.json();
       if (!active()) return;
+      feedbackList.dataset.status = feedbackFilter;
       feedbackList.replaceChildren(...items.map(feedbackRow));
       feedbackPage = page;
       el('feedback-page').textContent = '第 ' + page + ' / ' + pages + ' 页';
@@ -191,6 +216,8 @@
     } catch (err) {
       if (!active()) return;
       if ([401,403,404].includes(err.status)) return denied(err.status);
+      feedbackList.replaceChildren();
+      el('feedback-pages').hidden = true;
       el('feedback-status').textContent = message + '意见暂时无法读取，请重试。';
       el('feedback-retry').hidden = false;
     } finally {
@@ -266,6 +293,7 @@
   });
   document.addEventListener('keydown',event => {
     if (opened && (event.key === 'Escape' || event.key === 'Tab')) closeDefinition();
+    if (event.key === 'Escape') dismissPoint?.();
   });
   window.addEventListener('resize',closeDefinition);
 
@@ -334,11 +362,208 @@
     return [panel(data.title,['工具','调用次数','涉及局数','每局调用次数','每次返回字节','累计返回字节'],rows,'calls',0)];
   }
 
+  const trend = el('trend');
+  const metrics = {
+    play:{active:'每日活跃人数',first:'新增人数',started:'开局数',done:'完局数',completion:'对局完成率'},
+    calls:{calls:'MCP 调用次数',bytes:'累计返回字节',bytes_per_call:'每次平均返回字节'}
+  };
+  const trendState = {play:{metric:'active', open:false}, calls:{metric:'calls', open:false}};
+  let trendRequest, resizeChart, dismissPoint;
+
+  function stopTrend() {
+    trendRequest?.abort();
+    trendRequest = null;
+    window.removeEventListener('resize',resizeChart);
+    resizeChart = dismissPoint = null;
+    el('legend').replaceChildren();
+    el('chart').replaceChildren();
+  }
+
+  function hideTrend() {
+    stopTrend();
+    trend.hidden = true;
+  }
+
+  function resetTrend() {
+    hideTrend();
+    trend.open = false;
+    delete el('metric').dataset.view;
+    el('metric').replaceChildren();
+    for (const key of Object.keys(metrics)) {
+      trendState[key] = {metric:Object.keys(metrics[key])[0], open:false};
+    }
+  }
+
+  function showTrend() {
+    trend.hidden = false;
+    const state = trendState[view];
+    if (trend.open !== state.open) trend.open = state.open;
+    else if (trend.open) loadTrend();
+  }
+
+  trend.ontoggle = () => {
+    if (trend.hidden) return;
+    trendState[view].open = trend.open;
+    if (trend.open) loadTrend();
+    else stopTrend();
+  };
+
+  async function loadTrend() {
+    stopTrend();
+    const who = token(), query = filters(), state = trendState[view];
+    if (!state || !query || !grants?.stats || who !== displayedToken || trend.hidden || !trend.open) return;
+    if (el('metric').dataset.view !== view) {
+      const select = cell('select','');
+      select.setAttribute('aria-label','趋势指标');
+      for (const [key,label] of Object.entries(metrics[view])) select.add(new Option(label,key));
+      select.onchange = () => {
+        state.metric = select.value;
+        loadTrend();
+      };
+      el('metric').dataset.view = view;
+      el('metric').replaceChildren(select);
+    }
+    el('metric').firstChild.value = state.metric;
+    const chart = el('chart');
+    const message = cell('p','正在读取趋势…','note');
+    message.setAttribute('role','status');
+    chart.append(message);
+    const request = new AbortController();
+    trendRequest = request;
+    const active = () => trendRequest === request && who === token() && who === displayedToken;
+    const timer = setTimeout(() => request.abort(),15000);
+    try {
+      const res = await post('stats',{...query,trend:state.metric},who,request.signal);
+      const data = await res.json();
+      if (active()) drawTrend(data,metrics[view][state.metric]);
+    } catch (err) {
+      if (!active()) return;
+      if ([401,403,404].includes(err.status)) return denied(err.status);
+      if (err.status === 400) {
+        message.textContent = '按日趋势最多 366 天，请缩短日期范围。';
+      } else {
+        message.textContent = '趋势暂时无法读取。';
+        const retry = cell('button','重试');
+        retry.onclick = loadTrend;
+        chart.append(retry);
+      }
+    } finally {
+      clearTimeout(timer);
+      if (trendRequest === request) trendRequest = null;
+    }
+  }
+
+  function drawTrend({trend:metric,start_date,series}, label) {
+    const lines = Object.entries(series).map(([key,values],i) => ({
+      name:({human:'人类',ai:'小机'})[key] || label, values, color:i ? '#985115' : '#205a50'
+    }));
+    const count = lines[0].values.length;
+    const dateAt = i => new Date(Date.parse(start_date) + i*86400000).toISOString().slice(0,10);
+    const percent = metric === 'completion';
+    const amounts = lines.flatMap(line => line.values).filter(v => v != null).map(parseFloat);
+    const max = percent ? 100 : Math.max(1,Math.ceil(Math.max(...amounts)));
+    const chart = el('chart');
+    const plot = cell('div','');
+    plot.setAttribute('role','slider');
+    plot.setAttribute('aria-label',label + '，按左右键逐日查看');
+    plot.setAttribute('aria-valuemin','1');
+    plot.setAttribute('aria-valuemax',count);
+    plot.tabIndex = 0;
+    const tip = cell('div','','tip');
+    tip.hidden = true;
+    tip.setAttribute('aria-hidden','true');
+    chart.replaceChildren(plot,tip);
+    if (lines.length > 1 || count === 1) {
+      el('legend').replaceChildren(...lines.map(line =>
+        cell('span',line.name + (count === 1 ? ' ' + (line.values[0] ?? '—') : ''))));
+    }
+
+    const svg = document.createElementNS('http://www.w3.org/2000/svg','svg');
+    svg.setAttribute('aria-hidden','true');
+    plot.append(svg);
+    function shape(tag, attrs, text) {
+      const node = document.createElementNS(svg.namespaceURI,tag);
+      for (const [key,value] of Object.entries(attrs)) node.setAttribute(key,value);
+      if (text != null) node.textContent = text;
+      svg.append(node);
+      return node;
+    }
+    let index = 0, left, width, cursor;
+    const x = i => left + width * (count > 1 ? i/(count-1) : 0.5);
+    const y = value => 152 - 136 * parseFloat(value)/max;
+    function point(i, show = true) {
+      index = Math.max(0,Math.min(count-1,i));
+      const detail = lines.map(line => line.name + ' ' + (line.values[index] ?? '—')).join(' · ');
+      tip.textContent = dateAt(index) + '\n' + detail;
+      plot.setAttribute('aria-valuenow',index+1);
+      plot.setAttribute('aria-valuetext',tip.textContent);
+      cursor.setAttribute('x1',x(index));
+      cursor.setAttribute('x2',x(index));
+      cursor.style.visibility = show ? 'visible' : 'hidden';
+      tip.hidden = !show;
+      const pos = x(index) + 10 + tip.offsetWidth <= chart.clientWidth ? x(index)+10 : x(index)-10-tip.offsetWidth;
+      tip.style.left = Math.max(0,pos) + 'px';
+    }
+    function draw() {
+      svg.replaceChildren();
+      const format = n => percent ? n+'%' : n.toLocaleString('en',{notation:'compact',maximumFractionDigits:1});
+      left = 14 + Math.max(2,format(max).length)*8;
+      width = Math.max(1,chart.clientWidth-left-20);
+      for (const value of max > 1 ? [0,Math.round(max/2),max] : [0,max]) {
+        shape('line',{x1:left,x2:left+width,y1:y(value),y2:y(value),stroke:'#ddd4ca'});
+        shape('text',{x:left-8,y:y(value)+4,'text-anchor':'end'},format(value));
+      }
+      const ticks = Math.min(count,Math.max(2,Math.floor(width/58)+1));
+      for (let t=0; t<ticks; t++) {
+        const i = ticks === 1 ? 0 : Math.round(t*(count-1)/(ticks-1));
+        shape('text',{x:x(i),y:176,'text-anchor':'middle'},count === 1 ? dateAt(i) : dateAt(i).slice(5));
+      }
+      cursor = shape('line',{y1:8,y2:156,stroke:'#706960','stroke-dasharray':'3 3'});
+      for (const [j,line] of lines.entries()) {
+        let path = '';
+        line.values.forEach((v,i) => {
+          if (v == null) return;
+          const isolated = line.values[i-1] == null && line.values[i+1] == null;
+          path += (line.values[i-1] == null ? 'M' : 'L') + x(i) + ' ' + y(v);
+          if (count <= 14 || isolated) {
+            shape('circle',{cx:x(i),cy:y(v),r:j ? 2.5 : 4,fill:line.color});
+          }
+        });
+        shape('path',{d:path,stroke:line.color,'stroke-width':2,'stroke-dasharray':j ? '6 4' : 'none',fill:'none'});
+      }
+      if (!amounts.length) shape('text',{x:left+width/2,y:74,'text-anchor':'middle'},'暂无可计算数据');
+      point(index,!tip.hidden);
+    }
+    draw();
+    resizeChart = draw;
+    window.addEventListener('resize',draw);
+    function inspect(event) {
+      const fraction = (event.clientX - plot.getBoundingClientRect().left - left)/width;
+      point(Math.round(fraction*(count-1)));
+    }
+    plot.onpointerdown = event => {
+      plot.focus({preventScroll:true});
+      inspect(event);
+    };
+    plot.onpointermove = inspect;
+    plot.onpointerleave = event => { if (event.pointerType === 'mouse') point(index,false); };
+    plot.onfocus = () => point(index);
+    plot.onblur = dismissPoint = () => point(index,false);
+    plot.onkeydown = event => {
+      const keys = {ArrowLeft:index-1,ArrowDown:index-1,ArrowRight:index+1,ArrowUp:index+1,Home:0,End:count-1};
+      if (Object.hasOwn(keys,event.key)) {
+        event.preventDefault();
+        point(keys[event.key]);
+      }
+    };
+  }
+
   function render(data) {
     closeDefinition();
     const panels = view === 'calls' ? callPanels(data) : playPanels(data);
     const note = (view === 'calls' ? '返回文本按 UTF-8 计。' : '') + data.missing;
     el('tables').replaceChildren(...panels,cell('p',note,'note'));
+    showTrend();
   }
 
   function filters() {
@@ -357,6 +582,7 @@
     el('report').hidden = false;
     el('export').hidden = el('toolbar').hidden = el('tables').hidden = book;
     el('mode-label').hidden = view !== 'calls';
+    if (book) hideTrend();
     el('private').hidden = !book;
     el('feedback-heading').hidden = grants.stats;
     el('privacy').textContent = preview && grants.handle
@@ -399,6 +625,7 @@
       }
       const query = filters();
       if (!query) {
+        hideTrend();
         el('tables').replaceChildren();
         return status(invalidDates);
       }
@@ -411,7 +638,7 @@
         link.download = 'K线茶话会-' + query.start_date + '-' + query.end_date + '-' + query.mode + '.csv';
         link.click();
         setTimeout(() => URL.revokeObjectURL(url),1000);
-      } else if (!refresh || !(opened || el('tables').contains(document.activeElement))) {
+      } else if (!refresh || !(opened || el('report').contains(document.activeElement) || trendRequest || trend.matches(':hover'))) {
         const data = await (await post('stats',query,who,request.signal)).json();
         if (!active()) return;
         render(data);
@@ -422,6 +649,7 @@
       if (!active()) return;
       if ([401,403,404].includes(err.status)) return denied(err.status);
       if (!download) {
+        hideTrend();
         closeDefinition();
         el('tables').replaceChildren();
       }
@@ -434,6 +662,7 @@
   }
 
   function update() {
+    hideTrend();
     closeDefinition();
     el('tables').replaceChildren();
     el('private').hidden = true;
@@ -455,6 +684,7 @@
     const valid = filters();
     if (valid && event.type === 'change') return update();
     closeDefinition();
+    hideTrend();
     // Clear stale results while typing, including when a date is incomplete.
     controller?.abort();
     controller = null;
@@ -466,6 +696,11 @@
     input.oninput = input.onchange = dateChanged;
   }
   el('mode').onchange = update;
+  for (const button of feedbackFilters) button.onclick = () => {
+    if (feedbackBusy || button.dataset.status === feedbackFilter) return;
+    setFeedbackFilter(button.dataset.status);
+    loadFeedback(1);
+  };
   el('feedback-prev').onclick = () => loadFeedback(feedbackPage - 1);
   el('feedback-next').onclick = () => loadFeedback(feedbackPage + 1);
   el('feedback-retry').onclick = () => loadFeedback(feedbackPage);
@@ -479,6 +714,7 @@
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
       controller?.abort();
+      hideTrend();
       closeDefinition();
       el('export').hidden = el('report').hidden = el('toolbar').hidden = el('tabs').hidden = true;
     } else load();

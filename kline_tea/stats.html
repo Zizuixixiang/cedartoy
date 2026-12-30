@@ -84,6 +84,21 @@
     .calls .note { display:block }
     .calls td:nth-child(2) { color:#215155; font-weight:700 }
     .mobile-label { display:none }
+    #trend { display:block; padding-block:0 }
+    #trend summary { cursor:pointer; color:#215155; font-weight:700; padding-block:11px; min-height:44px }
+    #trend .actions { margin:2px 0 8px }
+    #trend select { max-width:100% }
+    #legend { display:flex; flex-wrap:wrap; gap:12px; font-size:13px }
+    #legend span::before { content:""; display:inline-block; width:20px; border-top:2px solid #205a50; margin-right:5px; vertical-align:middle }
+    #legend span + span::before { border-top:2px dashed #985115 }
+    #chart { position:relative; margin-bottom:10px; touch-action:pan-y; font-variant-numeric:tabular-nums }
+    #chart [role=slider]:focus-visible { outline:2px solid #2f6f73; outline-offset:2px }
+    #chart:has([role=status]:only-child) { min-height:184px }
+    #chart svg { display:block; width:100%; height:184px; font-size:12px; fill:#685f56; cursor:crosshair }
+    #chart .tip { top:4px; width:max-content; max-width:95%; color:#37342f; pointer-events:none; white-space:pre-line; overflow-wrap:anywhere }
+    #feedback-filters { display:flex; flex-wrap:wrap; gap:4px }
+    #feedback-filters button { font-size:13px; padding-inline:8px; min-width:44px }
+    #feedback-filters [aria-pressed=true] { background:#edf3ef; color:#205a50; border-color:#94b5ae; font-weight:700 }
     #feedback-heading { font-size:17px }
     #feedback-list:empty, #feedback-status:empty { display:none }
     #feedback-list details { border-top:1px solid #ddd4ca }
@@ -189,9 +204,24 @@
   <button id="retry" type="button" hidden>重试</button>
   <div id="report" hidden>
     <div id="tables"></div>
+    <details class="panel" id="trend" hidden>
+      <summary>按日趋势</summary>
+      <div class="actions"><div id="metric"></div><div id="legend"></div></div>
+      <div id="chart"></div>
+    </details>
     <section class="panel" id="private" aria-labelledby="feedback-heading" hidden>
-      <h2 id="feedback-heading" tabindex="-1">意见簿</h2>
-      <p class="note" id="privacy" tabindex="-1"></p>
+      <div class="actions">
+        <div>
+          <h2 id="feedback-heading" tabindex="-1">意见簿</h2>
+          <p class="note" id="privacy" tabindex="-1"></p>
+        </div>
+        <div id="feedback-filters" role="group" aria-label="意见状态">
+          <button data-status="all" aria-pressed="true">全部</button>
+          <button data-status="pending" aria-pressed="false">未处理</button>
+          <button data-status="replied" aria-pressed="false">已回复</button>
+          <button data-status="closed" aria-pressed="false">已结单</button>
+        </div>
+      </div>
       <p class="note" id="feedback-status" role="status"></p>
       <button type="button" id="feedback-retry" hidden>重试</button>
       <div id="feedback-list"></div>

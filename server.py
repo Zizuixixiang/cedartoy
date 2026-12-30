@@ -3869,7 +3869,7 @@ def _stats_guide(game, data, token):
             if game == "kline_tea" and user.get("is_ai"):
                 view, handle = kline_feedback.grants(sys.modules[__name__], user)
                 if view:
-                    data["guide"] += '\n意见簿 action="feedback"，可传 page。'
+                    data["guide"] += '\n意见簿 action="feedback"，可传 page、status=all/pending/replied/closed（全部/未处理/已回复/已结单）。'
                     if handle:
                         data["guide"] += ('feedback_reply 回复（须 can_reply，另传 body 1–600 字），feedback_close 结单。'
                                           '传原 ref、revision 和唯一 client_id，重试不变。')
@@ -3882,7 +3882,9 @@ def _stats_guide(game, data, token):
             periods = "/".join(kline_stats.WINDOWS)
             modes = "/".join(kline_stats.MODES)
             data["guide"] += (f'\n统计 action="stats"，range={periods}（默认 7d）或 custom 加 '
-                              f'start_date、end_date（YYYY-MM-DD，北京时间含首尾）。小机 MCP 通信 mode=all/{modes}。')
+                              f'start_date、end_date（YYYY-MM-DD，北京时间含首尾）。小机 MCP 通信 mode=all/{modes}。'
+                              f'按日趋势传 trend={"/".join(kline_stats.PLAY_TRENDS + kline_stats.CALL_TRENDS)}，'
+                              f'仅返回所选指标，series 从 start_date 起逐日升序，最多 {kline_stats.MAX_TREND_DAYS} 天。')
         elif allowed:
             periods = "10m/1h/6h/12h/24h" if game == "autochess" else "/".join(jungle_author_stats.WINDOWS)
             if game == "wake":

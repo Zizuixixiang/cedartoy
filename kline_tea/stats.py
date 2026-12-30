@@ -19,6 +19,9 @@ WINDOWS = {"1h": 3600, "24h": 86400, "7d": 604800, "14d": 1209600, "30d": 259200
 BJ = timezone(timedelta(hours=8))
 MODES = {"human_solo": "自己玩", "agent_solo": "小机玩", "sync": "一起翻", "independent": "结算见"}
 FEATURES = {"review": "复盘", "training": "成绩单", "notes": "个人笔记", "gallery": "图鉴"}
+PLAY_TRENDS = ("active", "first", "started", "done", "completion")
+CALL_TRENDS = ("calls", "bytes", "bytes_per_call")
+MAX_TREND_DAYS = 366
 SMALL = "—"
 MISSING = "— 表示无数据或样本不足。"
 
@@ -60,19 +63,11 @@ def activity_source(db):
     return source
 
 
-def aggregate(db, period, now, mode="all", start=None, *, web=False, observed_at=None):
-    if start is None:
-        start = report_start(period, now)
-    begin = start - start % 60
-    # "now" caps the report. Only return visits can look past that boundary.
-    if observed_at is None:
-        observed_at = now
-    observation_day = datetime.fromtimestamp(observed_at, BJ).date()
+def player_activity(db, source, begin, now, *, need_first=True):
     active = defaultdict(set)
     # A returning player may have started long before the selected window.
-    source = activity_source(db)
     first = dict(db.execute(f"""
-        SELECT actor,min(first_minute) FROM ({source}) WHERE first_minute<=? GROUP BY actor""", (now,)))
+        SELECT actor,min(first_minute) FROM ({source}) WHERE first_minute<=? GROUP BY actor""", (now,))) if need_first else {}
     features = defaultdict(set)
     by_role = defaultdict(set)
     for stamp, actor, role, feature in db.execute(f"""
@@ -84,6 +79,27 @@ def aggregate(db, period, now, mode="all", start=None, *, web=False, observed_at
         by_role[role].add(actor)
         if feature:
             features[feature].add(actor)
+    return active, first, features, by_role
+
+
+def round_counts(db, start, now, *, daily=False):
+    # One row per round key, including shared games. Attribute completion to
+    # the opening day, with the same end-of-report cutoff as the summary.
+    dimensions = "(started+28800)/86400" if daily else "mode,turns"
+    return db.execute(f"""SELECT {dimensions},count(*),sum(done=1 AND advanced<=?) FROM rounds
+                          WHERE started BETWEEN ? AND ? GROUP BY {dimensions}""", (now, start, now))
+
+
+def aggregate(db, period, now, mode="all", start=None, *, web=False, observed_at=None):
+    if start is None:
+        start = report_start(period, now)
+    begin = start - start % 60
+    # "now" caps the report. Only return visits can look past that boundary.
+    if observed_at is None:
+        observed_at = now
+    observation_day = datetime.fromtimestamp(observed_at, BJ).date()
+    source = activity_source(db)
+    active, first, features, by_role = player_activity(db, source, begin, now)
     # Only completed Beijing days after the selection can add return visits.
     # Keep those visits separate from the selected players and features.
     observation_end = int(datetime.combine(observation_day, datetime.min.time(), BJ).timestamp()) - 1
@@ -131,8 +147,7 @@ def aggregate(db, period, now, mode="all", start=None, *, web=False, observed_at
     tables = [group("每日游玩", "日期 人类 首玩 次日 7日 小机 首玩 次日 7日", daily,
                     "按日去重，回访显示人数和比例。")]
     # On completed rounds the last advance is the finishing move.
-    rounds = db.execute("""SELECT mode,turns,count(*),sum(done=1 AND advanced<=?) FROM rounds
-                           WHERE started BETWEEN ? AND ? GROUP BY mode,turns""", (now, start, now)).fetchall()
+    rounds = round_counts(db, start, now).fetchall()
     total = sum(x[2] for x in rounds)
     done_total = sum(x[3] for x in rounds)
     summary = dict(active=len(users), first=len(newcomers), started=total, done=done_total,
@@ -204,13 +219,13 @@ def filters(body):
     return period, mode, None
 
 
-def communication(db, begin, now, mode, *, web=False):
+def communication_source(begin, now, mode):
     # The denominator is the union of addressed rounds across commands, not
     # starts, caller count, or a sum of per-command round counts.
     placeholders = ",".join("?" for _ in MODES)
     source = f"""
         WITH tools AS (
-          SELECT cmd,actor,calls,bytes,
+          SELECT minute,cmd,actor,calls,bytes,
                  CASE WHEN mode IN ({placeholders}) THEN nullif(round_key,'') END AS game
           FROM usage WHERE role='ai' AND cmd NOT GLOB 'web.*' AND minute BETWEEN ? AND ?
           {"AND mode=?" if mode != "all" else ""}
@@ -218,6 +233,17 @@ def communication(db, begin, now, mode, *, web=False):
     args = [*MODES, begin, now]
     if mode != "all":
         args.append(mode)
+    return source, args
+
+
+def byte_stats(count, size):
+    if not count:
+        return None, None
+    return round(size / count, 1), size
+
+
+def communication(db, begin, now, mode, *, web=False):
+    source, args = communication_source(begin, now, mode)
     calls, addressed, players, rounds, size = db.execute(source + """
         SELECT coalesce(sum(calls),0),sum(CASE WHEN game IS NOT NULL THEN calls ELSE 0 END),
                count(DISTINCT CASE WHEN game IS NOT NULL THEN actor END),count(DISTINCT game),
@@ -228,11 +254,6 @@ def communication(db, begin, now, mode, *, web=False):
         if not count or not rounds:
             return None
         return round(count / rounds, 2) if people >= 2 and rounds >= 2 else SMALL
-
-    def byte_stats(count, size):
-        if not count:
-            return None, None
-        return round(size / count, 1), size
 
     average, cumulative = byte_stats(calls, size)
     totals = dict(calls=calls, addressed=addressed or 0, rounds=rounds, per_round=per_round(addressed, players),
@@ -255,7 +276,51 @@ def communication(db, begin, now, mode, *, web=False):
     return totals, [table]
 
 
+def daily_trend(db, metric, period, mode, start, now, end):
+    # A start date and contiguous arrays avoid repeating dates/keys per point.
+    oldest = datetime.fromtimestamp(start, BJ).date()
+    last = datetime.fromtimestamp(end, BJ).date()
+    begin = start - start % 60
+    people = metric in ("active", "first")
+    values = {key: {} for key in (("human", "ai") if people else (metric,))}
+    limit_error = f"按日趋势最多 {MAX_TREND_DAYS} 天，请缩短日期范围"
+    if period != "all" and (last - oldest).days >= MAX_TREND_DAYS:
+        raise ValueError(limit_error)
+    epoch = date(1970, 1, 1)
+    if people:
+        active, first, _, _ = player_activity(db, activity_source(db), begin, now, need_first=metric == "first")
+        for (day, role), actors in active.items():
+            values[role][day] = (len(actors) if metric == "active" else
+                                 sum(first[a] >= begin and datetime.fromtimestamp(first[a], BJ).date() == day
+                                     for a in actors))
+    elif metric in CALL_TRENDS:
+        source, args = communication_source(begin, now, mode)
+        for day, calls, size in db.execute(source + """
+                SELECT (minute+28800)/86400,sum(calls),sum(bytes) FROM tools GROUP BY 1""", args):
+            values[metric][epoch + timedelta(days=day)] = {
+                "calls": calls, "bytes": size, "bytes_per_call": byte_stats(calls, size)[0]}[metric]
+    else:
+        for day, started, done in round_counts(db, start, now, daily=True):
+            values[metric][epoch + timedelta(days=day)] = {
+                "started": started, "done": done, "completion": ratio(done, started)}[metric]
+    if period == "all":
+        oldest = min((day for series in values.values() for day in series), default=last)
+    length = (last - oldest).days + 1
+    if length > MAX_TREND_DAYS:
+        raise ValueError(limit_error)
+    empty = None if metric in ("completion", "bytes_per_call") else 0
+    days = [oldest + timedelta(days=i) for i in range(length)]
+    return dict(trend=metric, mode=mode, start_date=oldest.isoformat(), end_date=last.isoformat(),
+                series={key: [series.get(d, empty) for d in days] for key, series in values.items()})
+
+
 def read(server, params, *, web=False, authenticated_id=None):
+    metric = None
+    if isinstance(params, dict) and "trend" in params:
+        params = params.copy()
+        metric = params.pop("trend")
+        if metric not in PLAY_TRENDS + CALL_TRENDS:
+            raise ValueError("请选择有效趋势指标")
     period, mode, bounds = filters(params)
     with report_db(server) as db:
         observed_at = now = int(time.time())
@@ -265,9 +330,12 @@ def read(server, params, *, web=False, authenticated_id=None):
             now = min(now, end-1)
         else:
             start = report_start(period, now)
-        data = aggregate(db, period, now, mode, start, web=web, observed_at=observed_at)
-        if bounds:
-            data.update(start_date=params["start_date"], end_date=params["end_date"])
+        if metric:
+            data = daily_trend(db, metric, period, mode, start, now, end-1 if bounds else now)
+        else:
+            data = aggregate(db, period, now, mode, start, web=web, observed_at=observed_at)
+            if bounds:
+                data.update(start_date=params["start_date"], end_date=params["end_date"])
     # A large report can outlive an invitation. Check before returning any rows or CSV.
     if preview.selected() and not server._can_view_game_stats(GAME, authenticated_id):
         raise preview.denied()
@@ -327,6 +395,8 @@ def _visible_rows(rows):
 
 
 def mcp_report(data):
+    if "trend" in data:
+        return data
     period = [data["start_date"], data["end_date"]] if "start_date" in data else data["range"]
     report = {"北京时间": period, "通信玩法": MODES.get(data["mode"], "全部玩法"), SMALL: "无数据或样本不足"}
     for title, columns, rows, _ in _summary_tables(data, compact=True):
@@ -348,6 +418,8 @@ def csv_bytes(data):
 
 def _api(handler, server, user, path, body, reply):
     try:
+        if path == CSV and "trend" in body:
+            raise ValueError("CSV 仅支持汇总")
         data = read(server, body, web=path == STATS, authenticated_id=user["id"])
         if path == STATS:
             return reply(data)
