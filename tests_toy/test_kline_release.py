@@ -142,6 +142,13 @@ class Production(fixture.WorkerCase):
             self.assertNotIn("2026-12-27-light-r2", str(messages))
             self.assertNotIn("茶话会瘦身了", str(messages))
 
+    def test_inline_gallery_help(self):
+        usage = self.rpc("tea_scene", dict(op="tea_gallery"))["usage"]
+        guide = self.rpc("tea_scene", dict(op="tea_guide", args={"topic": "training"}))["guide"]
+        for text in (usage, guide):
+            self.assertIn("直接看图", text)
+            self.assertNotIn("备用链接", text)
+
     def test_unlocked_images_and_family_saves(self):
         def gallery(uid, *, ok=False, image=True):
             args = dict(kind="watch", card_id="idle", image=image)

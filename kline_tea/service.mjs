@@ -174,6 +174,13 @@ async function play(who,req) {
     if (mode === 'review' && info.cmd === 'tea_credits' && !result.isError)
       result.content = [{type:'text', text:JSON.stringify({credits:'西宁、徵远 · 小红书号 3814222800 · 隔离试用仅含模拟行情'})}];
     if (!result.isError && ai) {
+      // CEDAR delivers unlocked cards inline, without the standalone server's signed URL.
+      if (info.cmd === 'tea_guide' || (info.cmd === 'tea_scene' && req.args.op === 'tea_gallery')) {
+        const text = result.content[0];
+        if (text?.type === 'text') text.text = text.text
+          .replace('直接看图，附5分钟备用链接，', '直接看图，')
+          .replace('直接看图并获取短时备用链接，不转发', '直接看图，请勿转发');
+      }
       const body=result.content.filter(x=>x.type==='text').map(x=>x.text).join('');
       let parsed;
       try { parsed=JSON.parse(body); } catch { parsed={}; }
