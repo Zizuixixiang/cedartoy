@@ -11,7 +11,7 @@ import subprocess
 import tarfile
 
 REVIEW = "494ec02b701d977e3d10319dbd843dbbebb347f0"
-APPROVED = "4f29b3336ee5f74c56021ffd7d9b584760c4eb57"
+APPROVED = "889bfb0009de94b5179d75806ca3ad9558a4f67d"
 # market.sha256 from APPROVED, for candle-duel 2aca14c9862754c67303674bad40b7e8ef8fcc31.
 MARKET_MANIFEST = "f6b680bc289079ab1653ac0da91663ca617df7802ef178dc7cca1b9dba473386"
 

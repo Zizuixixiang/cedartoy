@@ -1,4 +1,4 @@
-"""Offline input checks and optional real 4f29b333 worker regression."""
+"""Offline input checks and optional real 889bfb00 worker regression."""
 import base64
 import hashlib
 import json
@@ -40,7 +40,7 @@ class ReleaseInputs(unittest.TestCase):
                                  dict(allowed=True, stats=False, feedback=True, handle=True))
 
     def test_modes(self):
-        self.assertEqual(APPROVED, "4f29b3336ee5f74c56021ffd7d9b584760c4eb57")
+        self.assertEqual(APPROVED, "889bfb0009de94b5179d75806ca3ad9558a4f67d")
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             for mode, market in (("review", root), ("production", None), ("unknown", None)):
@@ -134,6 +134,13 @@ class Production(fixture.WorkerCase):
             self.web(path + "phone-agent-smallLoss", who=uid, code=code)
         self.assertFalse(list((self.runtime / "production/saves").iterdir()))
         self.assertIn("Tushare", self.rpc("tea_scene", dict(op="tea_credits", args={}))["credits"])
+
+    def test_retired_notice(self):
+        human = self.web("/api/notifications", who=14)
+        agent = self.rpc("tea_scene", dict(op="game_notifications", args={"include_read": True}), who=16)
+        for messages in (human, agent):
+            self.assertNotIn("2026-12-27-light-r2", str(messages))
+            self.assertNotIn("茶话会瘦身了", str(messages))
 
     def test_unlocked_images_and_family_saves(self):
         def gallery(uid, *, ok=False, image=True):

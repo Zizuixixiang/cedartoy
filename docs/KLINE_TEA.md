@@ -1,6 +1,6 @@
 # K线茶话会接入与回退
 
-默认关闭。私有预览和断网全角色回归各自独立。主站未设置模式时，首页和发现列表不展示，网页、Guide、play 和管理接口均关闭。正式构建、网关和独立进程锁定 `4f29b3336ee5f74c56021ffd7d9b584760c4eb57`，审查版和私有预览仍锁定 `494ec02b`。批准版本不自动开启入口。无需 npm 安装或对外端口。
+默认关闭。私有预览和断网全角色回归各自独立。主站未设置模式时，首页和发现列表不展示，网页、Guide、play 和管理接口均关闭。正式构建、网关和独立进程锁定 `889bfb0009de94b5179d75806ca3ad9558a4f67d`，审查版和私有预览仍锁定 `494ec02b`。批准版本不自动开启入口。无需 npm 安装或对外端口。
 
 **预览时两份生产名单必须留空。** 默认仅指定人类总管与其绑定的总管小机可用。可另邀一对作者账号。人类走网页，小机用自己的根 MCP。两家可看本作匿名汇总和玩家主动提交的意见。作者可回复、结单，总管默认只读。测试只用一次性假账号。
 
@@ -102,7 +102,7 @@ unlink /etc/cedartoy/kline-preview-feedback-write
 ```sh
 set -eu
 export KLINE_TEST_SOURCE=/opt/cedar-workspaces/cedartoy-kline-494ec02b-source
-export KLINE_TEST_PRODUCTION_SOURCE=/opt/cedar-workspaces/cedartoy-kline-4f29b333-source
+export KLINE_TEST_PRODUCTION_SOURCE=/opt/cedar-workspaces/cedartoy-kline-889bfb00-source
 export KLINE_TEST_MARKET_DIR=/opt/cedar-workspaces/cedartoy-kline-4f29b333-market/cache/data
 export KLINE_TEST_NODE=/opt/cedartoy-runtime/node22/bin/node
 export PYTHONDONTWRITEBYTECODE=1

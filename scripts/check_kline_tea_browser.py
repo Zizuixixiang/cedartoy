@@ -197,24 +197,30 @@ def check(fixture, browser, origin):
             shoot(player,'settlement'+str(width))
             frame.locator('#award-close').click()
             gallery.click()
-            first = '.gallery-slot[data-card-id="extremeWin"] .gallery-slot-art'
-            verify_art(first+' img', 'agent', 'human-extremeWin')
+            def check_locked(expected):
+                locked = frame.locator('#gallery-records .gallery-slot.gallery-locked')
+                locked.filter(has_text='尚未获得').first.wait_for()
+                assert locked.count() == expected
+                assert not locked.locator('button,img,svg,figcaption,a').count()
+                assert set(locked.all_text_contents()) == {'尚未获得'}
+
+            check_locked(23)
+            first = '.gallery-slot[data-card-id="idle"] .gallery-slot-art'
+            frame.locator(first).scroll_into_view_if_needed()
+            verify_art(first+' img', 'agent', 'human-idle')
             if width < 500:
                 frame.locator(first).tap()
             else:
                 frame.locator(first).press('Enter')
-            verify_art('#gallery-image-dialog[open] #gallery-image', 'phone', 'human-extremeWin')
+            verify_art('#gallery-image-dialog[open] #gallery-image', 'phone', 'human-idle')
             assert not frame.locator('#gallery-original').count()
             assert len(player.context.pages) == 1
             shoot(player,'original'+str(width))
             frame.locator('#gallery-image-close').click()
             frame.locator('[data-gallery-kind="duel"]').click()
-            tile = '.gallery-slot[data-card-id="BB01"]'
-            frame.locator(tile).scroll_into_view_if_needed()
-            verify_art(tile+' .card-head image', 'agent', 'duo-BB01', 'href')
-            frame.locator(tile+' button').click()
-            verify_art('#gallery-image-dialog[open] #gallery-image', 'phone', 'duo-BB01')
-            frame.locator('#gallery-image-close').click()
+            check_locked(36)
+            frame.locator('[data-gallery-kind="watch"]').click()
+            check_locked(24)
             frame.locator('#gallery-close').click()
         book = frame.locator('#play-rules + #feedback-open')
         assert frame.locator('#feedback-open').count() == 1

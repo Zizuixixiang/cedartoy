@@ -17,7 +17,7 @@ const {KLINE_TEA_RELEASE:release, KLINE_TEA_RUNTIME:runtime, KLINE_TEA_MODE:mode
 const privatePreview = process.env.KLINE_PREVIEW_WORKER === '1';
 if (privatePreview && mode !== 'review') throw Error('Preview requires the review package');
 const approved = {review:'494ec02b701d977e3d10319dbd843dbbebb347f0',
-  production:'4f29b3336ee5f74c56021ffd7d9b584760c4eb57'};
+  production:'889bfb0009de94b5179d75806ca3ad9558a4f67d'};
 if (!isAbsolute(runtime) || !isAbsolute(release) || !Object.hasOwn(approved,mode) || !approved[mode])
   throw Error('Unapproved release mode');
 if (mode === 'review' && Object.keys(networkInterfaces()).some(k => k !== 'lo'))
