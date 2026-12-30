@@ -340,6 +340,8 @@ class AnnualTests(unittest.TestCase):
         self.main_games()
         self.prepare_preview()
         old = dict(year=2026,pair=self.mcp(30,"report")["partners"][0]["pair"])
+        self.mcp(30, "status", pair=old["pair"], error=True)
+        self.mcp(30, "status", pair=old["pair"], year="2026", error=True)
         self.web(21,"submit",text="私测信",revision=0,confirm=True,**old)
         self.mcp(30,"choose",favorite="eco",**old)
         private = self.snapshot.read_bytes()
@@ -389,6 +391,7 @@ class AnnualTests(unittest.TestCase):
             self.web(21,"submit",403,text="旧页面",revision=1,confirm=True,**old)
             self.web(21,"choose",403,favorite="eco",preview=True,**args)
             self.mcp(30,"choose",error=True,favorite="eco",**old)
+            self.assertIn("report.partners", self.mcp(30, "status", pair=old["pair"], error=True))
             self.mcp(40,"status",error=True,**args)
             state = self.web(21,"status",**args)
             self.assertEqual(state["letter"]["revision"],0)
@@ -572,6 +575,101 @@ class AnnualTests(unittest.TestCase):
         self.web(21,"choose",409,favorite="burger",**args)
         self.assertFalse(self.web(21,"status",**args)["letter"]["unlocked"])
         self.assertNotIn("peer_favorite",self.mcp(40,"report")["partners"][0])
+
+    def test_mcp_early_interaction_year_and_immediate_reveal(self):
+        self.cutoff = END-60
+        annual.datetime.now.return_value = datetime.fromtimestamp(END-30, stats.BJ)
+        self.early()
+        for uid, path, year in ((30, False, {}), (40, True, {"year": "2026"})):
+            with self.subTest(uid=uid):
+                report = self.mcp(uid, "report", path=path)
+                pair = report["partners"][0]["pair"]
+                args = dict(pair=pair, path=path, **year)
+                web = dict(pair=pair, year=report["year"])
+                self.web(21, "status", 404, pair=pair, **year)
+                self.assertIn("report.year", self.mcp(uid, "save", pair=pair, path=path, year="2027",
+                                                      text="错年", revision=0, error=True))
+                self.web(21, "choose", favorite="eco", **web)
+                self.web(21, "submit", text="来信", revision=0, confirm=True, **web)
+                state = self.mcp(uid, "status", **args)
+                self.assertEqual(state["as_of"], report["as_of"])
+                self.assertNotIn("peer_text", state["letter"])
+                self.assertNotIn("peer_favorite", state["choice"])
+                self.assertTrue(self.mcp(uid, "choose", favorite="eco", **args)["choice"]["same"])
+                draft = self.mcp(uid, "save", text="草稿", revision=0, **args)["letter"]
+                self.assertEqual(draft["revision"], 1)
+                self.mcp(uid, "submit", error=True, text="回信", revision=0, confirm=True, **args)
+                self.mcp(uid, "submit", error=True, text="回信", revision=1, **args)
+                self.assertEqual(self.mcp(uid, "status", **args)["letter"], draft)
+                send = dict(args, text="回信", revision=1, confirm=True)
+                result = self.mcp(uid, "submit", **send)
+                self.assertEqual(result["letter"]["peer_text"], "来信")
+                self.assertEqual(self.web(21, "status", **web)["letter"]["peer_text"], "回信")
+                self.assertEqual(self.mcp(uid, "submit", **send), result)
+                self.assertEqual(result["letter"]["revision"], 2)
+
+    def test_mcp_archived_interaction_uses_pair_year(self):
+        self.publish()
+        old = self.mcp(30, "report")["partners"][0]["pair"]
+        next_end = from_bj("2028-01-01")
+        self.collect(next_end-60, next_end)
+        self.generate(2027, next_end)
+        annual.datetime.now.return_value = datetime.fromtimestamp(next_end, stats.BJ)
+        latest = self.mcp(30, "report", path=True)["partners"][0]["pair"]
+        self.assertNotEqual(old, latest)
+        for year in (2027, "2027"):
+            self.mcp(30, "choose", pair=old, year=year, favorite="burger", error=True)
+        self.mcp(30, "choose", path=True, pair=old, favorite="eco")
+        self.mcp(30, "save", pair=old, year="2026", text="草稿", revision=0)
+        self.mcp(30, "submit", path=True, pair=old, text="旧年", revision=1, confirm=True)
+        self.assertEqual(self.web(21, "submit", pair=old, year=2026, text="回信", revision=0,
+                                  confirm=True)["letter"]["peer_text"], "旧年")
+        state = self.mcp(30, "status", pair=old, year="2026")
+        self.assertEqual(state["letter"]["peer_text"], "回信")
+        self.assertEqual(state, self.mcp(30, "status", path=True, pair=old))
+        fresh = self.mcp(30, "status", pair=latest)
+        self.assertFalse(fresh["choice"]["submitted"])
+        self.assertEqual(fresh["letter"]["revision"], 0)
+
+    def test_mcp_interaction_invalid_year_or_pair_is_private_and_read_only(self):
+        self.publish()
+        pair = self.mcp(30, "report")["partners"][0]["pair"]
+        other = self.mcp(40, "report")["partners"][0]["pair"]
+        self.web(21, "submit", pair=pair, year=2026, text="私信", revision=0, confirm=True)
+
+        def snapshot():
+            with sqlite3.connect(self.accounts) as db:
+                return (db.execute("SELECT * FROM annual_pairs ORDER BY pair").fetchall(),
+                        db.execute("SELECT * FROM annual_entries ORDER BY pair,kind,role").fetchall())
+
+        def reject(**params):
+            return self.mcp(30, "submit", error=True, text="误寄", revision=0, confirm=True, **params)
+
+        before = snapshot()
+        hint = reject()
+        for field in ("params", "report.year", "report.partners", "pair"):
+            self.assertIn(field, hint)
+        for year in (None, True, 2026.0, 2025, "2027", " 2026", "2026\n", "２０２６",
+                     "02026", "+2026", "2026.0", "", [], {}):
+            with self.subTest(year=year):
+                self.assertEqual(reject(pair=pair, year=year), hint)
+        for bad in (other, "preview-old", "unknown", "", None, 1, [], {}):
+            self.assertEqual(reject(pair=bad, path=True, ai_id=40), hint)
+        self.assertEqual(reject(pair=pair, preview=False), hint)
+        self.assertEqual(snapshot(), before)
+        with sqlite3.connect(self.accounts) as db:
+            db.execute("DELETE FROM user_bindings WHERE id=1")
+            db.execute("INSERT INTO user_bindings VALUES(1,21,30)")
+        fresh = self.mcp(30, "report")["partners"][0]["pair"]
+        before = snapshot()
+        self.assertEqual(reject(pair=pair), hint)
+        with sqlite3.connect(self.accounts) as db:
+            db.execute("UPDATE annual_reports SET report=NULL WHERE user_id=30")
+        self.assertEqual(reject(pair=fresh), hint)
+        with sqlite3.connect(self.accounts) as db:
+            db.execute("DELETE FROM annual_reports WHERE user_id=30")
+        self.assertEqual(reject(pair=fresh, year="2026"), hint)
+        self.assertEqual(snapshot(), before)
 
     def test_letters_revisions_retry_and_rebinding(self):
         self.publish()
