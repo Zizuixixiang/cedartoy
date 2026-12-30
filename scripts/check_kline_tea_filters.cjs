@@ -46,6 +46,12 @@ async function check() {
     const body = JSON.parse(init.body);
     if (path.endsWith('/access')) return Response.json({allowed:true, stats:true, feedback:true});
     if (path.endsWith('/stats')) {
+      if (body.trend) {
+        const size = 1 + (Date.parse(body.end_date) - Date.parse(body.start_date))/86400000;
+        const values = Array(size).fill(0);
+        const series = body.trend === 'active' ? {human:values,ai:values} : {[body.trend]:values};
+        return Response.json({...body,series});
+      }
       queries.push(body);
       return Response.json(report(body));
     }
@@ -77,14 +83,15 @@ async function check() {
     assert.ok(q && (q.range === 'custom' || q.range === undefined));
     assert.deepEqual([q.start_date,q.end_date,q.mode ?? 'all'], [from,to,selected]);
   }
-  const selects = [...document.querySelectorAll('select')];
+  const selects = [...document.querySelectorAll('#toolbar select')];
+  assert.ok(visible(document.querySelector('#metric select')));
   assert.deepEqual({
     dates:[start,end].filter(visible).map(x => x.value),
     visibleSelects:selects.filter(visible).length,
     options:selects.map(x => [...x.options].map(o => o.value).sort())
   }, {
     dates:['2025-12-28','2026-01-03'], visibleSelects:0, options:[[...modes].sort()]
-  }, 'initial Beijing dates and only the communication mode selector');
+  }, 'initial Beijing dates and toolbar mode selector');
   assert.equal(queries.length, 1);
   assert.equal(document.querySelectorAll('input[type=date]').length, 2);
   assert.equal(document.querySelector('#range'), null);
@@ -99,9 +106,9 @@ async function check() {
   assert.ok(button.closest('.heading') && !button.closest('#toolbar'));
   const help = document.querySelector('[aria-label="第7日回访率说明"]');
   help.click();
-  assert.match(document.querySelector('.tip').textContent,/超出结束日期/);
+  assert.match(document.querySelector('#metric-help').textContent,/超出结束日期/);
   document.dispatchEvent(new window.KeyboardEvent('keydown',{key:'Escape'}));
-  assert.equal(document.querySelector('.tip'),null);
+  assert.equal(document.querySelector('#metric-help'),null);
   verify('2025-12-28', '2026-01-03');
   await change(start,'2025-12-31');
   await change(end,'2026-01-01');

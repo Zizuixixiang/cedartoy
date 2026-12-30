@@ -80,10 +80,10 @@ async function domTest() {
     w.eval(read('compat.js'));
     w.eval(read('stats.js'));
     await tick();
-    assert.ok(!$('#trend').open && !w.log.some(q=>q.trend));
+    assert.ok(!$('#trend').hidden && !$('#trend summary') && $('#chart svg'));
+    assert.deepEqual(w.log.filter(q=>q.trend).map(q=>q.trend),['active']);
     await change('#start','2025-12-01');
     await change('#end','2025-12-30');
-    await click('#trend summary');
     assert.equal(w.log.at(-1).trend,'active');
     assert.equal(d.querySelectorAll('#chart path').length,2);
     assert.ok(d.querySelectorAll('#chart text').length<10);
@@ -121,14 +121,14 @@ async function domTest() {
     await change('#start','2025-12-30');
     assert.match($('#legend').textContent,/33.3%/);
     await click('[data-view=calls]');
-    assert.ok(!$('#trend').open);
-    await click('#trend summary');
+    assert.ok(!$('#trend').hidden && $('#chart svg'));
     assert.equal(w.log.at(-1).trend,'calls');
     await change('#mode','sync');
     assert.equal(w.log.at(-1).mode,'sync');
     await change('#metric select','bytes');
     assert.match($('#legend').textContent,/123456789/);
     await click('[data-view=feedback]');
+    assert.ok($('#trend').hidden && !$('#chart svg'));
     assert.equal(w.log.at(-1).status,'all');
     await click('#feedback-list summary');
     const draft = $('textarea');
@@ -160,7 +160,7 @@ async function domTest() {
     w.deny = true;
     await click('[data-status=all]');
     assert.ok($('#report').hidden && !$('#feedback-list details') && !$('#chart svg'));
-    console.log('PASS lazy trends, keyboard, stale responses, filtered pages, drafts, reply, close and revocation');
+    console.log('PASS always-visible trends, keyboard, stale responses, filtered pages, drafts, reply, close and revocation');
   } finally {w.close();}
 }
 
@@ -189,7 +189,8 @@ async function browserTest() {
       await loc('#export:enabled').waitFor();
       await loc('#start').fill('2025-12-01');
       await loc('#end').fill('2025-12-30');
-      await loc('#trend summary').click();
+      await loc('#trend h2').waitFor();
+      assert.equal(await page.locator('#trend summary').count(),0);
       const plot = loc('[role=slider]');
       await plot.scrollIntoViewIfNeeded();
       const box = await plot.boundingBox();
@@ -206,7 +207,8 @@ async function browserTest() {
       assert.ok(await loc('#chart .tip').isHidden());
       await loc('[data-view=calls]').click();
       await loc('#mode').selectOption('sync');
-      await loc('#trend summary').click();
+      await loc('#trend h2').waitFor();
+      assert.equal(await page.locator('#trend summary').count(),0);
       await loc('#metric select').selectOption('bytes');
       await plot.press('End');
       assert.match(await loc('#chart .tip').textContent(),/123456818/);

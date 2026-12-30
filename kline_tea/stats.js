@@ -367,7 +367,7 @@
     play:{active:'每日活跃人数',first:'新增人数',started:'开局数',done:'完局数',completion:'对局完成率'},
     calls:{calls:'MCP 调用次数',bytes:'累计返回字节',bytes_per_call:'每次平均返回字节'}
   };
-  const trendState = {play:{metric:'active', open:false}, calls:{metric:'calls', open:false}};
+  const trendState = {play:{metric:'active'}, calls:{metric:'calls'}};
   let trendRequest, resizeChart, dismissPoint;
 
   function stopTrend() {
@@ -386,32 +386,22 @@
 
   function resetTrend() {
     hideTrend();
-    trend.open = false;
     delete el('metric').dataset.view;
     el('metric').replaceChildren();
     for (const key of Object.keys(metrics)) {
-      trendState[key] = {metric:Object.keys(metrics[key])[0], open:false};
+      trendState[key] = {metric:Object.keys(metrics[key])[0]};
     }
   }
 
   function showTrend() {
     trend.hidden = false;
-    const state = trendState[view];
-    if (trend.open !== state.open) trend.open = state.open;
-    else if (trend.open) loadTrend();
+    loadTrend();
   }
-
-  trend.ontoggle = () => {
-    if (trend.hidden) return;
-    trendState[view].open = trend.open;
-    if (trend.open) loadTrend();
-    else stopTrend();
-  };
 
   async function loadTrend() {
     stopTrend();
     const who = token(), query = filters(), state = trendState[view];
-    if (!state || !query || !grants?.stats || who !== displayedToken || trend.hidden || !trend.open) return;
+    if (!state || !query || !grants?.stats || who !== displayedToken || trend.hidden) return;
     if (el('metric').dataset.view !== view) {
       const select = cell('select','');
       select.setAttribute('aria-label','趋势指标');

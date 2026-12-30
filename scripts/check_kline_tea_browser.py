@@ -258,9 +258,9 @@ def check(fixture, browser, origin):
         assert page.locator('.rounds td').all_text_contents() == ['10','7','70.0%']
         snap(page,'players',width)
         page.get_by_role('button',name='第7日回访率说明').click()
-        assert '超出结束日期' in page.locator('.tip').inner_text()
+        assert '超出结束日期' in page.locator('#metric-help').inner_text()
         page.keyboard.press('Escape')
-        assert not page.locator('.tip').count()
+        assert not page.locator('#metric-help').count()
         page.locator('#end').fill('2026-01-06')
         ready(page)
         page.locator('#start').fill('2025-12-30')
