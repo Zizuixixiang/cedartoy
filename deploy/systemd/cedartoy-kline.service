@@ -7,14 +7,14 @@ ConditionPathExists=/srv/cedartoy-kline/current/cedar.json
 Type=simple
 User=cedar-kline
 Group=cedar-kline
-WorkingDirectory=/opt/cedartoy/kline_tea
+WorkingDirectory=/srv/cedartoy-kline/worker
 StateDirectory=cedartoy-kline
 StateDirectoryMode=0750
 UMask=0077
 Environment=KLINE_TEA_MODE=production
 Environment=KLINE_TEA_RELEASE=/srv/cedartoy-kline/current
 Environment=KLINE_TEA_RUNTIME=/var/lib/cedartoy-kline
-ExecStart=/opt/cedartoy-runtime/node22/bin/node --permission --allow-fs-read=/opt/cedartoy/kline_tea --allow-fs-read=/srv/cedartoy-kline --allow-fs-read=/var/lib/cedartoy-kline --allow-fs-write=/var/lib/cedartoy-kline /opt/cedartoy/kline_tea/service.mjs
+ExecStart=/opt/cedartoy-runtime/node22/bin/node --permission --allow-fs-read=/srv/cedartoy-kline/worker --allow-fs-read=/srv/cedartoy-kline --allow-fs-read=/var/lib/cedartoy-kline --allow-fs-write=/var/lib/cedartoy-kline /srv/cedartoy-kline/worker/service.mjs
 ExecStopPost=/usr/bin/rm -f /var/lib/cedartoy-kline/game.sock
 TimeoutStopSec=45s
 Restart=on-failure

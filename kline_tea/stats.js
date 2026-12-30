@@ -82,7 +82,7 @@
     entry.append(line,cell('p',item.body));
     for (const reply of item.replies) {
       const text = cell('p','','reply');
-      text.append(cell('span',(preview ? '回复 · ' : '作者答复 · ') + stamp(reply.sent),'note'),reply.body);
+      text.append(cell('span','回复 · ' + stamp(reply.sent),'note'),reply.body);
       entry.append(text);
     }
     if (item.closed) entry.append(cell('p','结单于 ' + stamp(item.closed),'note'));

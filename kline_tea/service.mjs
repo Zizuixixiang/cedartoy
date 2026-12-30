@@ -6,7 +6,7 @@ import { networkInterfaces } from 'node:os';
 import { join, isAbsolute } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { gunzipSync } from 'node:zlib';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { metrics, snapshot } from './metrics.mjs';
 import { webPage } from './web.mjs';
 
@@ -16,18 +16,22 @@ process.umask(0o077);
 const {KLINE_TEA_RELEASE:release, KLINE_TEA_RUNTIME:runtime, KLINE_TEA_MODE:mode} = process.env;
 const privatePreview = process.env.KLINE_PREVIEW_WORKER === '1';
 if (privatePreview && mode !== 'review') throw Error('Preview requires the review package');
-const approved = {review:'494ec02b701d977e3d10319dbd843dbbebb347f0', production:null};
+const approved = {review:'494ec02b701d977e3d10319dbd843dbbebb347f0',
+  production:'4f29b3336ee5f74c56021ffd7d9b584760c4eb57'};
 if (!isAbsolute(runtime) || !isAbsolute(release) || !Object.hasOwn(approved,mode) || !approved[mode])
   throw Error('Unapproved release mode');
 if (mode === 'review' && Object.keys(networkInterfaces()).some(k => k !== 'lo'))
   throw Error('Review requires a private network namespace');
 const meta = JSON.parse(readFileSync(join(release,'cedar.json')));
 if (meta.mode !== mode || meta.commit !== approved[mode]) throw Error('Release mismatch');
-const {default:worker, PAGE, SETTLEMENT_ASSETS} = await import(pathToFileURL(join(release,'dist/server/index.js')));
+const bundle = join(release,'dist/server/index.js');
+if (mode === 'production' && createHash('sha256').update(readFileSync(bundle)).digest('hex') !== meta.bundle_sha256)
+  throw Error('Production bundle mismatch');
+const {default:worker, PAGE, SETTLEMENT_ASSETS} = await import(pathToFileURL(bundle));
 const {openDatabase} = await import(pathToFileURL(join(release,'sqlite-adapter.mjs')));
 const {page,art:pageArt} = webPage(PAGE, SETTLEMENT_ASSETS, release, mode, privatePreview);
 const context = join(release,'market-context.pack.json');
-const packed = existsSync(context) ? JSON.parse(readFileSync(context)) : {};
+const packed = mode === 'review' && existsSync(context) ? JSON.parse(readFileSync(context)) : {};
 const dailyContext = symbol => Object.hasOwn(packed,symbol) ?
   JSON.parse(gunzipSync(Buffer.from(packed[symbol],'base64'))) : undefined;
 

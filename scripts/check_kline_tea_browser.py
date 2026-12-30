@@ -1,5 +1,6 @@
 """Run only in a disposable loopback-only namespace, using synthetic accounts."""
 from http.server import ThreadingHTTPServer
+import base64
 import os
 from pathlib import Path
 import sys
@@ -8,6 +9,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tests_toy.test_kline_tea import Integration, server, stats, tea
+from tests_toy.test_kline_release import Production
 
 
 class Handler(server.CedarToyHandler):
@@ -34,7 +36,7 @@ def seed_stats(fixture):
     import sqlite3
     from datetime import datetime
     base = int(datetime(2025,12,30,tzinfo=stats.BJ).timestamp())
-    with sqlite3.connect(fixture.runtime/'review/analytics.sqlite') as db:
+    with sqlite3.connect(fixture.runtime/fixture.mode/'analytics.sqlite') as db:
         for day in (0,1,7):
             for n in range(44):
                 db.execute("INSERT INTO usage VALUES(?,?,?,?,?,?,?,?,?,?)",
@@ -168,6 +170,10 @@ def check(fixture, browser, origin):
             mode.click()
             frame.locator('#solo-tab').click()
         frame.locator('#duel-tab[data-mode=solo]').wait_for()
+        if fixture.mode == 'production':
+            frame.locator('#new-round:enabled').wait_for()
+            frame.locator('#day').click()
+            frame.locator('[data-round-days="15"]').click()
         frame.locator('#new-round').click()
         frame.locator('#buy-or-hold').wait_for()
         shoot(player,'game'+str(width))
@@ -177,6 +183,39 @@ def check(fixture, browser, origin):
         sibling = frame.locator('#play-rules summary .section-icon').bounding_box()
         shoot(player,'gallery'+str(width))
         assert icon and sibling and abs(icon['x']-sibling['x']) < 2 and icon['width']==sibling['width'], (icon,sibling)
+        if fixture.mode == 'production':
+            def verify_art(selector, directory, key, attr='src'):
+                node = frame.locator(f'{selector}[{attr}^="data:image/webp;"]')
+                node.wait_for()
+                encoded = node.get_attribute(attr).split(',', 1)[1]
+                assert base64.b64decode(encoded) == (fixture.release/'art'/directory/(key+'.webp')).read_bytes()
+                node.evaluate("async (el, attr) => { const img=new Image(); img.src=el.getAttribute(attr); await img.decode() }", attr)
+
+            for _ in range(15):
+                frame.locator('#sell-or-skip:enabled').click()
+            verify_art('#award[open] #award-scores .card-head image', 'phone', 'human-idle', 'href')
+            shoot(player,'settlement'+str(width))
+            frame.locator('#award-close').click()
+            gallery.click()
+            first = '.gallery-slot[data-card-id="extremeWin"] .gallery-slot-art'
+            verify_art(first+' img', 'agent', 'human-extremeWin')
+            if width < 500:
+                frame.locator(first).tap()
+            else:
+                frame.locator(first).press('Enter')
+            verify_art('#gallery-image-dialog[open] #gallery-image', 'phone', 'human-extremeWin')
+            assert not frame.locator('#gallery-original').count()
+            assert len(player.context.pages) == 1
+            shoot(player,'original'+str(width))
+            frame.locator('#gallery-image-close').click()
+            frame.locator('[data-gallery-kind="duel"]').click()
+            tile = '.gallery-slot[data-card-id="BB01"]'
+            frame.locator(tile).scroll_into_view_if_needed()
+            verify_art(tile+' .card-head image', 'agent', 'duo-BB01', 'href')
+            frame.locator(tile+' button').click()
+            verify_art('#gallery-image-dialog[open] #gallery-image', 'phone', 'duo-BB01')
+            frame.locator('#gallery-image-close').click()
+            frame.locator('#gallery-close').click()
         book = frame.locator('#play-rules + #feedback-open')
         assert frame.locator('#feedback-open').count() == 1
         assert book.bounding_box()['height'] >= 44
@@ -528,8 +567,11 @@ def check_private(fixture, browser, origin):
 
 def main():
     from playwright.sync_api import sync_playwright
-    Integration.setUpClass()
-    fixture = Integration()
+    if sys.argv[1:] not in ([], ['--production']):
+        sys.exit('Usage: check_kline_tea_browser.py [--production]')
+    case = Production if sys.argv[1:] else Integration
+    case.setUpClass()
+    fixture = case()
     try:
         fixture.setUp()
         with ThreadingHTTPServer(("127.0.0.1",0),Handler) as httpd, sync_playwright() as driver:
@@ -538,7 +580,9 @@ def main():
             try:
                 origin = "http://127.0.0.1:"+str(httpd.server_port)
                 check(fixture, browser, origin)
-                if os.geteuid() == 0:
+                if case is Production:
+                    print("Production settlement, thumbnails and original images passed")
+                elif os.geteuid() == 0:
                     check_private(fixture, browser, origin)
                 else:
                     print("Skipped private configuration test (requires a root-owned temporary file)")
@@ -547,7 +591,7 @@ def main():
                 httpd.shutdown()
     finally:
         fixture.doCleanups()
-        Integration.doClassCleanups()
+        case.doClassCleanups()
 
 
 if __name__ == "__main__":

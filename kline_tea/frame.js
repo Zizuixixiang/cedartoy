@@ -85,8 +85,10 @@ async function teaPaint(node) {
     }
   } catch {
     if (!current()) return;
-    // A failed mobile/thumbnail read can use the same approved full-size art.
-    const fallback=key.replace(/^(phone|display)-/,'');
+    // New scenes have no unprefixed asset. Retry the requested size in place.
+    const scene=key.startsWith('phone-thumb-') ||
+      (key.startsWith('phone-') && teaPhoneArt.has('phone-thumb-'+key.slice(6)));
+    const fallback=scene?key:key.replace(/^(phone|display)-/,'');
     if (fallback!==key) node.setAttribute(attr,teaArtUrl(fallback));
     else if (!node.hasAttribute('data-tea-retry')) {
       node.setAttribute('data-tea-retry','');
@@ -177,7 +179,7 @@ document.addEventListener('DOMContentLoaded',()=>{
           const entry=document.createElement('details');
           entry.append(node('summary',stamp(item.updated)+' · '+item.status),node('p',item.body));
           for (const reply of item.replies)
-            entry.append(node('p',(teaPreview?'回复 · ':'作者答复 · ')+stamp(reply.sent)+'\n'+reply.body));
+            entry.append(node('p','回复 · '+stamp(reply.sent)+'\n'+reply.body));
           if (item.closed) entry.append(node('p','结单于 '+stamp(item.closed)));
           return entry;
         }));

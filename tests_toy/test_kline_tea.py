@@ -29,6 +29,7 @@ class Gate(unittest.TestCase):
             self.assertEqual(ListGamesTests.homepage_names(), {**original, tea.GAME: "K线茶话会"})
             self.assertEqual(server._tool_list_games().count("kline_tea·K线茶话会"), 1)
 
+    @patch.object(tea, "APPROVED", None)
     def test_disabled(self):
         with patch.dict(os.environ, {"KLINE_TEA_MODE": "production", "KLINE_TEA_RUNTIME": "/unused"}):
             self.assertFalse(tea.enabled())
@@ -39,20 +40,24 @@ class Gate(unittest.TestCase):
                 server._tool_play({"game": tea.GAME, "action": "game_start"})
 
 
-@unittest.skipUnless(os.getenv("KLINE_TEST_SOURCE") and os.getenv("KLINE_TEST_NODE"),
-                     "set isolated test source and Node")
-class Integration(unittest.TestCase):
+class WorkerCase(unittest.TestCase):
     http = harness.JungleAuthorStats.call
+    mode = "review"
 
     @classmethod
     def setUpClass(cls):
+        production = cls.mode == "production"
+        source = os.getenv("KLINE_TEST_PRODUCTION_SOURCE" if production else "KLINE_TEST_SOURCE")
+        market = os.getenv("KLINE_TEST_MARKET_DIR") if production else None
+        if not source or not os.getenv("KLINE_TEST_NODE") or (production and not market):
+            raise unittest.SkipTest("set isolated test source, Node and production market if applicable")
         if any(name != 'lo' for _, name in socket.if_nameindex()):
             raise RuntimeError("Run in a network namespace with loopback only")
         temp = tempfile.TemporaryDirectory()
         cls.addClassCleanup(temp.cleanup)
         cls.release = Path(temp.name) / "release"
         cls.node = os.environ["KLINE_TEST_NODE"]
-        prepare(Path(os.environ["KLINE_TEST_SOURCE"]), cls.release, cls.node, "review")
+        prepare(Path(source), cls.release, cls.node, cls.mode, Path(market) if market else None)
 
     def setUp(self):
         harness.JungleAuthorStats.setUp(self)
@@ -61,7 +66,7 @@ class Integration(unittest.TestCase):
         self.runtime = self.db.parent / "run"
         self.runtime.mkdir(mode=0o700)
         self.stack.enter_context(patch.dict(os.environ, {
-            "KLINE_TEA_RUNTIME":str(self.runtime), "KLINE_TEA_MODE":"review",
+            "KLINE_TEA_RUNTIME":str(self.runtime), "KLINE_TEA_MODE":self.mode,
             "KLINE_TEA_AUTHOR_USER_IDS":"11,13", "KLINE_TEA_FEEDBACK_AUTHOR_USER_IDS":"11"}))
         for name in ("_auto_migrate_legacy_account_saves", "_play_announcements", "_feedback_unread_reminder",
                      "_mcp_forced_announcement", "_anti_addiction_context"):
@@ -108,7 +113,7 @@ class Integration(unittest.TestCase):
             self.node, "--permission", "--allow-fs-read="+str(tea.ROOT),
             "--allow-fs-read="+str(self.release), "--allow-fs-read="+str(self.runtime),
             "--allow-fs-write="+str(self.runtime), str(tea.ROOT / "service.mjs")
-        ], env={"KLINE_TEA_RELEASE": str(self.release), "KLINE_TEA_MODE":"review",
+        ], env={"KLINE_TEA_RELEASE": str(self.release), "KLINE_TEA_MODE":self.mode,
                 "KLINE_TEA_RUNTIME": str(self.runtime),
                 "KLINE_PREVIEW_WORKER": "1" if tea.preview.selected() else "0"})
         self.addCleanup(self.stop_worker)
@@ -132,7 +137,7 @@ class Integration(unittest.TestCase):
             self.proc.terminate()
             self.proc.wait(timeout=5)
 
-    def rpc(self, action, params=None, who=13, *, path=False, ok=True):
+    def rpc(self, action, params=None, who=13, *, path=False, ok=True, content=False):
         token = self.tokens.get(who, "")
         tool = action if action in ("list_games","get_guide") else "play"
         args = {} if tool == "list_games" else {"game":tea.GAME}
@@ -143,6 +148,8 @@ class Integration(unittest.TestCase):
         result=data["result"]
         text=result["content"][0]["text"]
         self.assertEqual(not result["isError"],ok,text[:120] if result["isError"] else action)
+        if content:
+            return result["content"]
         return json.loads(text) if ok and tool!="list_games" else text
 
     def web(self,path,body=None,who=11,code=200,**extra):
@@ -153,6 +160,8 @@ class Integration(unittest.TestCase):
         self.assertEqual(status,code,str(value)[:100] if status!=code else path)
         return value
 
+
+class Integration(WorkerCase):
     def test_roles_sharing_and_rebind(self):
         self.assertIn(tea.GAME,self.rpc("list_games"))
         self.assertIn("tea_scene",self.rpc("get_guide",path=True)["guide"])
