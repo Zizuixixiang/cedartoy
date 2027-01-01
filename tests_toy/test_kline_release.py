@@ -161,6 +161,63 @@ class Production(fixture.WorkerCase):
             self.assertIn("直接看图", text)
             self.assertNotIn("备用链接", text)
 
+    def test_follow_usage(self):
+        def move(board, ok=True, **args):
+            return self.rpc("game_move", {**board["nextMove"]["arguments"], **args}, ok=ok)
+
+        def counts(plain, follow):
+            with fixture.stats.report_db(fixture.server) as db:
+                rows = db.execute("SELECT feature,sum(calls) FROM usage WHERE cmd='game_move' GROUP BY feature")
+                self.assertEqual(dict(rows), {k: n for k, n in (("move_plain", plain), ("move_follow", follow)) if n})
+
+        guide = self.rpc("get_guide")["guide"]
+        topic = {"op": "tea_guide", "args": {"topic": "play"}}
+        self.assertIn(json.dumps(topic, separators=(",", ":")), guide)
+        self.assertIn("max_days", self.rpc("tea_scene", topic)["guide"])
+        board = self.rpc("game_start", dict(mode="agent_solo", trading_days=15))
+        move(board, ok=False, action="skip", max_days=11)
+        move(board, ok=False, action="buy", max_days=1)
+        move(board, ok=False, command="观望2天；涨幅即停")
+        counts(0, 0)
+        board = move(move(board, action="skip"), command="观望")
+        counts(2, 0)
+        previous = board
+        board = move(board, action="skip", max_days=1)
+        self.assertEqual(move(previous, action="skip", max_days=1)["moveStatus"], "duplicate")
+        counts(2, 1)
+        board = move(board, command=" 观望 ３ 天；涨至0.000001或放量2倍即停 ")
+        self.assertEqual(board["followResult"]["days"], 1)
+        board = move(board, action="buy")
+        board = move(move(board, action="hold"), command="持有")
+        counts(5, 2)
+        board = move(board, command="持有1天")
+        move(board, action="hold", max_days=3)
+        counts(5, 4)
+
+        profile = self.rpc("player_profiles")["profile"]["id"]
+        web = "/api/player/v3?profile_id=" + profile
+        board = self.rpc("game_start", dict(mode="sync", trading_days=15))
+        current = self.web(web)["round"]
+        self.web("/api/round-chat?profile_id=" + profile, dict(mode="sync", round=current, message="稍等"))
+        board = move(board, action="skip", max_days=2)
+        self.assertEqual(board["followResult"], {"days": 0, "stop": "message"})
+        counts(5, 4)
+        waiting = move(board, command="观望2天")
+        self.assertEqual(waiting["followResult"], {"days": 0, "stop": "waiting"})
+        self.assertEqual(move(board, command="观望2天")["moveStatus"], "duplicate")
+        counts(5, 5)
+        for turn in (1, 2):
+            self.web(web, dict(round=current, turn=turn, action="skip"))
+        state = self.rpc("game_wait", waiting["nextWait"]["arguments"])
+        self.assertEqual(state["followResult"]["days"], 2)
+        counts(5, 5)
+        move(state, action="skip")
+        counts(6, 5)
+        report = self.rpc("stats")
+        self.assertEqual(report["功能使用情况"][-1], ["连续委托", 1, "100.0%"])
+        calls = {row[0]: row[1] for row in report["小机 MCP 通信（UTF-8）"][2:]}
+        self.assertEqual(calls["game_move"], 11)
+
     def test_unlocked_images_and_family_saves(self):
         def gallery(uid, *, ok=False, image=True):
             args = dict(kind="watch", card_id="idle", image=image)

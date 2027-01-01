@@ -62,8 +62,9 @@ def seed_stats(fixture):
             for day in (0,1,7):
                 if (day == 1 and n >= 5) or (day == 7 and n >= 2):
                     continue
+                feature = ("move_follow" if n == 4 else "move_plain") if role == "ai" else ""
                 db.execute("INSERT INTO usage VALUES(?,?,?,?,?,?,?,?,?,?)",
-                           (cohort+day*86400,actor,role,cmd,"",3,90,1,"sync",f'r{n}'))
+                           (cohort+day*86400,actor,role,cmd,feature,3,90,1,"sync",f'r{n}'))
             if n < 3:
                 for offset in (60,120):
                     db.execute("INSERT INTO usage VALUES(?,?,?,?,?,?,?,?,?,?)",
@@ -261,6 +262,10 @@ def check(fixture, browser, origin):
         select_day(page,'2025-12-10','2025-12-10')
         assert page.locator('.players .total td').all_text_contents() == ['10','10','50.0%','20.0%']
         assert page.locator('.features tr').filter(has_text='个人笔记').locator('td').all_text_contents() == ['3','30.0%']
+        follow = page.locator('.features tr').filter(has_text='连续委托')
+        assert follow.locator('td').all_text_contents() == ['1','16.7%']
+        assert '成功落子的小机（6 人）' in page.locator('.features .note').inner_text()
+        assert follow.evaluate("r => [...r.cells].every(c => c.scrollWidth <= c.clientWidth + 1)")
         assert page.locator('.rounds td').all_text_contents() == ['10','7','70.0%']
         snap(page,'players',width)
         page.get_by_role('button',name='第7日回访率说明').click()
@@ -272,6 +277,7 @@ def check(fixture, browser, origin):
         page.locator('#start').fill('2025-12-30')
         ready(page)
         assert page.locator('.players .total td').all_text_contents() == ['44','44','100.0%','100.0%']
+        assert follow.locator('td').all_text_contents() == ['—','—']
         snap(page,'crossyear',width)
         tab(page,'calls')
         ready(page)
@@ -325,6 +331,7 @@ def check(fixture, browser, origin):
         csv = download.value.path().read_text()
         assert '每日游玩' not in csv and '玩家统计' in csv and '对局统计' in csv
         assert '一起翻' in csv and '2025-12-30' in csv and '测试意见' not in csv
+        assert '连续委托,—,—' in csv
         assert 'player_profiles' not in csv and 'web.' not in csv and 'game_review' in csv and 'game_move' in csv
         assert f'合计,{44*12560+3},44,12560.07,' in csv
 

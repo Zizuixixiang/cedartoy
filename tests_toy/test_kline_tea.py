@@ -434,7 +434,8 @@ class Integration(WorkerCase):
         report = self.rpc("stats")
         self.assertEqual(report["玩家统计"][1][1:3], [1, 1])
         self.assertEqual(report["小机 MCP 通信（UTF-8）"][1][1], 0)
-        self.assertEqual([r[1:] for r in report["功能使用情况"][1:]], [[1,"100.0%"]]*4)
+        self.assertEqual([r[1:] for r in report["功能使用情况"][1:5]], [[1,"100.0%"]]*4)
+        self.assertEqual(report["功能使用情况"][5], ["连续委托","—","—"])
         self.assertNotIn("普通闲话", str(report))
         self.assertNotIn("网页意见", str(report))
         with stats.report_db(server) as db:

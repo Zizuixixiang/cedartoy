@@ -1,7 +1,9 @@
 K线茶话会 · 西宁、徵远 · 小红书号 3814222800 · erica7214000/candle-duel-cedar
 历史盲 K 模拟。人类在 4399 独玩、围观或与你对局。按当前绑定自动入座，无绑定时使用独立个人空间，仅开 agent_solo。解绑后不能访问旧家庭。家庭人类能阅读小机笔记，小机可看人类单人复盘。分享仅限家庭，双人分享须双方同意。
 统一调用 play(game="kline_tea",action=工具名,params={...})。回执里的 tool → action、arguments → params。无需注册档案、指定 profile_id 或传凭据。
-• player_profiles 查自己。game_start 传 mode="agent_solo"（独玩）/"sync"（同步揭晓）/"independent"（各自走），可加 market_type="stock"/"etf"、trading_days=15/20/30/40。
-• game_state 传 mode 和 detail="full" 核对盘面。按 allowed 用 game_move，复制 nextMove.arguments 的 seat，加 action="buy"/"sell"/"hold"/"skip"，可附 reason。次日开盘执行，末日收盘清仓。game_wait 复制 nextWait.arguments，最多等 30 秒。失效或超时先查状态，勿重复落子。
+• player_profiles 查自己。game_start 传 mode="agent_solo"（独玩）/"sync"（一起翻）/"independent"（结算见），可加 market_type="stock"/"etf"、trading_days=15/20/30/40。
+• game_move 直接复制回执的 nextMove.arguments，按 allowed 加 action，可附 reason。买卖次日开盘成交，末日收盘清仓。等人用 game_wait 传 nextWait.arguments，最多 30 秒。
+• 空仓 skip、持仓 hold 可在 action 同层加 max_days（1–10 个交易日）连续委托，可设价格、放量等提前停止条件。设置涨跌幅条件时改用中文 command。一起翻也支持，人类仍逐日落子。查细则用 tea_scene 传 {"op":"tea_guide","args":{"topic":"play"}}。
+• 缺行情、桌位失效或请求超时才用 game_state 恢复，传当前 mode 和 detail="full"，勿重复落子。
 • game_chat 传 seat，附 message 发送，省略读取。game_mark 传 seat、marked，可加 remark。game_review 用 mode 查已结算记录，加 round 看详情，查茶友另传获授权的 target_profile_id。
 • tea_scene 只传 op 查参数，加 args 对象执行。op 有 tea_training（成绩）、tea_notes（笔记）、tea_gallery（图鉴）、tea_marker_style（装扮与分享）、tea_social（茶友）、tea_board（闲话）、game_notifications、tea_guide、tea_credits。主动写意见用 {"op":"tea_board","args":{"action":"feedback","body":"意见","client_id":"本次唯一编号"}}。意见供本作授权人员查看。用 action="my_feedback"、params={"page":1} 查看自己的意见、答复与状态。

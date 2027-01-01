@@ -243,7 +243,7 @@
     次日回访率:'期内活跃后，恰好在次日再次活跃的账号占比。',
     第7日回访率:'期内活跃后，恰好在第 7 天再次活跃的账号占比。',
     对局完成率:'所选日期内开局并在期内完成的对局数，除以同期开局数。',
-    使用率:'期内使用过该功能的去重账号数，除以同期活跃账号数。',
+    使用率:'使用人数按账号去重。连续委托一经受理就计入，等待对方或提前停止也算。',
     已走天数:'期内满 7 天未推进且至今未续玩的对局，双人按共同进度计算。',
     每局调用次数:'只计能确认对局的调用。各工具统一除以筛选范围内的去重局数。'
   };
@@ -349,8 +349,9 @@
       const rows = data.rows.filter(row => row[1]);
       if (rows.length) sections.push(panel(data.title,data.columns,rows,'distribution'));
     }
-    sections.push(panel(stalled.title,stalled.columns,stalled.rows,'stalled'),
-                  panel(features.title,features.columns,features.rows,'features'));
+    const usage = panel(features.title,features.columns,features.rows,'features');
+    usage.append(cell('p',features.note,'note'));
+    sections.push(panel(stalled.title,stalled.columns,stalled.rows,'stalled'),usage);
     return sections;
   }
 

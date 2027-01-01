@@ -68,6 +68,16 @@ class TeaStats(unittest.TestCase):
             self.assertEqual(report["summary"]["active"], 2)
             self.assertEqual(report["communication"]["calls"], 2)
 
+    def test_follow_rolling_window_uses_only_marked_moves(self):
+        self.visit(0, "a", "ai", feature="move_follow", seconds=NOW-TODAY-3660)
+        self.visit(0, "a", "ai", feature="move_plain", seconds=NOW-TODAY-3600)
+        self.visit(0, "old", "ai", seconds=NOW-TODAY)
+        self.visit(0, "b", "ai", feature="move_follow", seconds=NOW-TODAY+60)
+        for period, count, rate in [("1h", 0, "0.0%"), ("24h", 1, "100.0%"), ("all", 1, "100.0%")]:
+            data = self.report(range=period)
+            self.assertEqual(data["tables"][4]["rows"][-1], ["连续委托", count, rate])
+            self.assertEqual(data["summary"]["active"], 2)
+
     def test_return_pairs_are_deduplicated_and_require_complete_days(self):
         for days in (15, 14, 13, 8, 7):
             self.visit(days, "repeat")
@@ -263,7 +273,8 @@ class TeaStats(unittest.TestCase):
         self.assertEqual(report["对局统计"][1], [2,1,"50.0%"])
         self.assertEqual(report["按玩法"][1:], [["一起翻",2,"100.0%",1,"50.0%"]])
         self.assertEqual(report["按局长"][1:], [["15 日",2,"100.0%",1,"50.0%"]])
-        self.assertEqual(report["功能使用情况"][1:], data["tables"][4]["rows"])
+        self.assertEqual(report["功能使用情况"][1:5], data["tables"][4]["rows"][:4])
+        self.assertEqual(report["功能使用情况"][5], ["连续委托", "—", "—"])
         self.assertEqual(report["连续 7 天未推进"], [])
         for field in ("每日游玩", "eligible", "returned", "addressed", "rounds_by_tool", "note", "summary"):
             self.assertNotIn(field, str(report))

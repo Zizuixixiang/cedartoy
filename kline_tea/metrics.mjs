@@ -189,7 +189,10 @@ export function metrics(filename) {
         if (!inserted.changes) { db.exec('ROLLBACK'); return; }
       }
       if (mcp) {
-        const use = (args !== undefined && features[cmd]) || '';
+        let use = (args !== undefined && features[cmd]) || '';
+        // Both max_days and Chinese commands yield followResult. Require a
+        // board change: zero days can mean sync acceptance or an unread chat.
+        if (cmd === 'game_move' && moved) use = response?.followResult ? 'move_follow' : 'move_plain';
         const active = !feedback && !['game_wait','player_profiles','tea_scene','tea_credits','tea_guide','game_notifications'].includes(cmd);
         db.prepare(`INSERT INTO usage VALUES(?,?,?,?,?,1,?,?,?,?)
           ON CONFLICT(minute,actor,cmd,feature,mode,round_key) DO UPDATE SET calls=calls+1,bytes=bytes+excluded.bytes`)

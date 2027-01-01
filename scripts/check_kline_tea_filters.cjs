@@ -26,7 +26,8 @@ function report(query) {
   tables[0].columns = ['日期','人类','首玩','次日','7日','小机','首玩','次日','7日'];
   tables[0].rows = [[query.start_date,1,1,null,null,0,0,null,null]];
   tables[4] = {title:'功能使用情况（活跃玩家 1 人）',columns:['功能','使用人数','使用率'],
-    rows:[['复盘',1,'100.0%'],['成绩单',0,'0.0%'],['个人笔记',0,'0.0%'],['图鉴',0,'0.0%']]};
+    rows:[['复盘',1,'100.0%'],['成绩单',0,'0.0%'],['个人笔记',0,'0.0%'],['图鉴',0,'0.0%'],['连续委托',null,null]],
+    note:'连续委托以期内成功落子的小机为分母，自新版上线起算。其他功能按活跃账号计算。'};
   const rows = all ? [['player_profiles',3,100,300,null],['tea_board.feedback',3,57.3,172,null]] : [];
   tables.push({title:'小机 MCP 通信',columns,rows,rounds_by_tool:Object.fromEntries(rows.map(r=>[r[0],0])),
     summary:{calls:communication.calls,rounds:0,per_round:null},note:'每局只计能确认对局的调用。'});
@@ -101,7 +102,12 @@ async function check() {
   assert.deepEqual([...document.querySelectorAll('.players thead th')].map(n=>n.textContent),
                    ['身份','活跃人数','新增人数','次日回访率','第7日回访率']);
   assert.deepEqual([...document.querySelectorAll('.players tbody th')].map(n=>n.textContent), ['人类','小机','合计']);
-  assert.equal(document.querySelectorAll('.features tbody tr').length, 4);
+  assert.equal(document.querySelectorAll('.features tbody tr').length, 5);
+  assert.deepEqual([...document.querySelectorAll('.features tbody tr:last-child > *')].map(n=>n.textContent),
+                   ['连续委托','—','—']);
+  assert.match(document.querySelector('.features .note').textContent,/成功落子的小机.*上线/);
+  document.querySelector('[aria-label="使用率说明"]').click();
+  assert.match(document.querySelector('#metric-help').textContent,/连续委托.*受理/);
   assert.equal(document.querySelectorAll('.rounds td').length, 3);
   assert.ok(button.closest('.heading') && !button.closest('#toolbar'));
   const help = document.querySelector('[aria-label="第7日回访率说明"]');

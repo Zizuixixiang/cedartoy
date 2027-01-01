@@ -97,6 +97,38 @@ class Trends(unittest.TestCase):
         self.assertEqual(self.http(stats.CSV,11,RANGE)[1], stats.csv_bytes(web))
         self.assertEqual(self.http(stats.CSV,11,dict(RANGE,trend="first"))[0], 400)
 
+    def test_follow_across_collection_boundary(self):
+        with sqlite3.connect(self.file) as db:
+            db.executemany("INSERT INTO usage VALUES(?,?,?,?,?,3,90,1,?,?)", [
+                (BASE-60, "legacy", "ai", "game_move", "", "sync", "old"),
+                (BASE, "a", "ai", "game_move", "move_plain", "sync", "1"),
+                (BASE, "b", "ai", "game_move", "move_plain", "sync", "2"),
+                (BASE, "c", "ai", "game_state", "move_follow", "sync", "3"),
+                (BASE, "d", "human", "web.move", "move_follow", "sync", "4"),
+                (BASE+DAY, "a", "ai", "game_move", "move_follow", "agent_solo", "5"),
+                (BASE+DAY, "a", "ai", "game_move", "move_follow", "sync", "6"),
+                (BASE+DAY, "e", "ai", "game_move", "move_follow", "sync", "7"),
+                (BASE+2*DAY, "b", "ai", "game_move", "move_follow", "sync", "8")])
+        for start, end, count, rate in [
+                ("2025-12-31", "2025-12-31", None, None),
+                ("2026-01-01", "2026-01-01", 0, "0.0%"),
+                ("2026-01-02", "2026-01-02", 2, "100.0%"),
+                ("2025-12-31", "2026-01-02", 2, "66.7%")]:
+            with self.subTest(start=start, end=end):
+                query = dict(start_date=start, end_date=end, mode="human_solo")
+                web = self.http(stats.STATS, 11, query)[1]
+                self.assertEqual(web["communication"]["calls"], 0)
+                features = web["tables"][4]
+                self.assertEqual(features["rows"][-1], ["连续委托", count, rate])
+                mcp = self.rpc("stats", query)
+                row = ["连续委托", count if count is not None else "—", rate or "—"]
+                self.assertEqual(mcp["功能使用情况"][-1], row)
+                self.assertEqual(mcp["使用率口径"], features["note"])
+                self.assertRegex(features["note"], "成功落子的小机.*上线.*活跃账号")
+                export = self.http(stats.CSV, 11, query)[1].decode("utf-8-sig")
+                self.assertIn(",".join(map(str, row)), export)
+                self.assertIn(features["note"], export)
+
     def test_bounds_and_cost(self):
         for metric in stats.PLAY_TRENDS + stats.CALL_TRENDS:
             data = self.trend(metric, {"range":"30d"})

@@ -52,14 +52,15 @@ def activity_source(db):
     # signals qualify, both for the selected period and for first-ever play.
     source = """
         SELECT minute AS first_minute, minute AS last_minute, actor, role,
-               CASE WHEN cmd='web.tea-notes' THEN 'notes' ELSE feature END AS feature
+               CASE WHEN cmd='web.tea-notes' THEN 'notes' ELSE feature END AS feature,
+               role='ai' AND cmd='game_move' AS agent_move
         FROM usage WHERE active=1 AND (
             (role='ai' AND cmd NOT GLOB 'web.*') OR
             (role='human' AND cmd IN ('web.new','web.restart','web.move','web.change-mode',
               'web.change-length','web.review','web.training','web.notes','web.tea-notes','web.gallery')))"""
     if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='web_activity'").fetchone():
         source += """
-            UNION ALL SELECT first_minute, last_minute, actor, 'human', feature FROM web_activity"""
+            UNION ALL SELECT first_minute, last_minute, actor, 'human', feature, 0 FROM web_activity"""
     return source
 
 
@@ -70,14 +71,14 @@ def player_activity(db, source, begin, now, *, need_first=True):
         SELECT actor,min(first_minute) FROM ({source}) WHERE first_minute<=? GROUP BY actor""", (now,))) if need_first else {}
     features = defaultdict(set)
     by_role = defaultdict(set)
-    for stamp, actor, role, feature in db.execute(f"""
-            SELECT min(first_minute),actor,role,feature FROM ({source})
+    for stamp, actor, role, feature, agent_move in db.execute(f"""
+            SELECT min(first_minute),actor,role,feature,max(agent_move) FROM ({source})
             WHERE last_minute>=? AND first_minute<=?
             GROUP BY (first_minute+28800)/86400,actor,role,feature""", (begin, now)):
         day = datetime.fromtimestamp(stamp, BJ).date()
         active[day, role].add(actor)
         by_role[role].add(actor)
-        if feature:
+        if feature in FEATURES or (agent_move and feature in ("move_plain", "move_follow")):
             features[feature].add(actor)
     return active, first, features, by_role
 
@@ -185,9 +186,14 @@ def aggregate(db, period, now, mode="all", start=None, *, web=False, observed_at
     tables.append(group("连续 7 天未推进", "局长 已走天数 未完成局数",
                         [[k, d, v] for (k, d), v in stale.items()],
                         "期内满 7 天，至今未推进。双人按共同进度。"))
-    tables.append(group(f"功能使用情况（活跃玩家 {len(users)} 人）", "功能 使用人数 使用率",
-                        [[label, len(features[k]), ratio(len(features[k]), len(users))] for k, label in FEATURES.items()],
-                        "使用率按活跃账号计算。"))
+    rows = [[label, len(features[k]), ratio(len(features[k]), len(users))] for k, label in FEATURES.items()]
+    # Unmarked historical moves still count as activity, never as observed non-use.
+    followers = features["move_follow"]
+    movers = len(features["move_plain"] | followers)
+    rows.append(["连续委托", len(followers) if movers else None, ratio(len(followers), movers)])
+    base = f"（{movers} 人）" if movers else ""
+    tables.append(group(f"功能使用情况（活跃玩家 {len(users)} 人）", "功能 使用人数 使用率", rows,
+                        f"连续委托以期内成功落子的小机{base}为分母，自新版上线起算。其他功能按活跃账号计算。"))
     calls, commands = communication(db, begin, now, mode, web=web)
     data = dict(range=period, mode=mode, summary=summary, communication=calls,
                 missing=MISSING, tables=tables + commands)
@@ -377,7 +383,6 @@ def _summary_tables(data, *, compact=False):
     if compact:
         columns = ["局长（天）", *columns[1:]]
     yield stalled["title"], columns, stalled["rows"], [stalled["note"]]
-    # The player total already gives the denominator for feature use.
     title = "功能使用情况" if compact else features["title"]
     yield title, features["columns"], features["rows"], [features["note"]]
 
@@ -399,8 +404,10 @@ def mcp_report(data):
         return data
     period = [data["start_date"], data["end_date"]] if "start_date" in data else data["range"]
     report = {"北京时间": period, "通信玩法": MODES.get(data["mode"], "全部玩法"), SMALL: "无数据或样本不足"}
-    for title, columns, rows, _ in _summary_tables(data, compact=True):
+    for title, columns, rows, notes in _summary_tables(data, compact=True):
         report[title] = [columns, *_visible_rows(rows)] if rows else []
+        if title == "功能使用情况":
+            report["使用率口径"] = notes[0]
     return report
 
 
