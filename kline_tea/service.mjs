@@ -1,13 +1,13 @@
 // Private local worker host. No TCP listener, upstream credentials or diagnostics.
 import { createServer } from 'node:http';
-import { readFileSync, mkdirSync, chmodSync, statSync, lstatSync, existsSync } from 'node:fs';
-import { DatabaseSync } from 'node:sqlite';
+import { readFileSync, mkdirSync, chmodSync, statSync, existsSync } from 'node:fs';
 import { networkInterfaces } from 'node:os';
 import { join, isAbsolute } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { gunzipSync } from 'node:zlib';
 import { createHash, randomUUID } from 'node:crypto';
 import { metrics, snapshot } from './metrics.mjs';
+import { saveCounter } from './save-count.mjs';
 import { webPage } from './web.mjs';
 
 if (process.versions.node.split('.')[0] !== '22' || !process.permission)
@@ -45,6 +45,7 @@ const {record,moderate,checkSubmission} = metrics(join(home,'analytics.sqlite'))
 process.umask(0o077);
 const saves = join(home,'saves');
 mkdirSync(saves,{recursive:true,mode:0o700});
+const saveCounts = saveCounter(saves,mode);
 const seats = new Map(), queues = new Map();
 const routes = new Set(['profiles','tea-notes','human-card-color','marker-style','tea-social',
   'review-thread','notifications','agent-movement','duel-gallery','training','replays',
@@ -119,23 +120,6 @@ function operation(who,req) {
   return {play,args,feature,feedback,url,body:args};
 }
 
-// One household shares one save. Opening the game adapter would create
-// and migrate a database even for a homepage visit. Probe only actual rounds.
-function householdSaveCount(family) {
-  const file=join(saves,family+'.sqlite');
-  const info=lstatSync(file,{throwIfNoEntry:false});
-  if (!info) return 0;
-  if (!info.isFile()) return null;
-  const db=new DatabaseSync(file,{readOnly:true});
-  try {
-    const exists=db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?");
-    for (const table of ['profile_games','solo_sessions','replays','solo_session_history']) {
-      if (exists.get(table) && db.prepare('SELECT 1 FROM '+table+' LIMIT 1').get()) return 1;
-    }
-    return 0;
-  } finally { db.close(); }
-}
-
 async function play(who,req) {
   const ai = who.role === 'ai';
   if (!ai && req.path === '/' && !req.body) return {page};
@@ -192,14 +176,17 @@ async function play(who,req) {
       record(who,undefined,signal,before,info.play?snapshot(db):before,{saved,duplicate,moveStatus});
     }
     return result;
-  } finally { db.close(); }
+  } finally {
+    saveCounts.update?.(who.family,db);
+    db.close();
+  }
 }
 
 // Serialize mutations for each household. A wait must never hold up its partner.
 async function dispatch({commit,identity:who,request:req}) {
   if (commit !== meta.commit || !/^[0-9a-f]{64}$/.test(who.family) || !object(req)) denied();
   if ((privatePreview || mode === 'production') && who.role === 'human' && req.save_count === true)
-    return {save_count:householdSaveCount(who.family)};
+    return {save_count:saveCounts.get(who.family)};
   if (req.tool === 'game_wait' && who.role === 'ai') return play(who,req);
   const prev=queues.get(who.family) || Promise.resolve();
   const current=prev.catch(()=>{}).then(()=>play(who,req));

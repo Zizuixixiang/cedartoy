@@ -22,6 +22,18 @@ NODE = os.getenv("KLINE_TEST_NODE")
 class ReleaseInputs(unittest.TestCase):
     http = fixture.harness.JungleAuthorStats.call
 
+    @unittest.skipUnless(NODE, "requires Node 22")
+    def test_save_counter(self):
+        script = Path(__file__).with_name("kline_save_count.mjs").resolve()
+        with tempfile.TemporaryDirectory() as tmp:
+            # Node's permission model disallows creating symlinks in the worker.
+            saves = Path(tmp) / "production/saves"
+            saves.mkdir(parents=True)
+            (saves / ("6" * 64 + ".sqlite")).symlink_to(Path(tmp) / "review/saves" / f"{1:064x}.sqlite")
+            subprocess.run([NODE, "--permission", "--allow-fs-read=" + str(script),
+                            "--allow-fs-read=" + str(tea.ROOT.resolve()), "--allow-fs-read=" + tmp,
+                            "--allow-fs-write=" + tmp, str(script), tmp], env={}, check=True)
+
     def test_production_grants(self):
         fixture.harness.JungleAuthorStats.setUp(self)
         with patch.dict(os.environ, KLINE_TEA_MODE="production", KLINE_TEA_RUNTIME=str(self.db.parent),
@@ -162,11 +174,36 @@ class Production(fixture.WorkerCase):
         for _ in range(15):
             game = self.rpc("game_move", {**game["nextMove"]["arguments"], "action":"skip"})
         self.assertEqual(self.http(card)[1]["metric"], 1)
-        self.assertEqual(self.http(card, 14)[1]["metric"], 0)
+        self.assertEqual(self.http(card, 14)[1]["metric"], 1)
         self.assertEqual([x["type"] for x in gallery(13, ok=True, image=False)], ["text"])
         for uid in (15, 16):
             self.assertEqual([x["type"] for x in gallery(uid)], ["text"])
         image, = [x for x in gallery(13, ok=True) if x["type"] == "image"]
         self.assertEqual(base64.b64decode(image["data"]), (self.release / "art/agent/agent-idle.webp").read_bytes())
         self.rpc("game_start", dict(mode="agent_solo", market_type="etf", trading_days=15), 16)
+        self.assertEqual(self.http(card)[1]["metric"], 2)
+        self.assertEqual(self.http(card, 14)[1]["metric"], 2)
         self.assertFalse((self.runtime / "review").exists())
+
+    def test_site_save_count(self):
+        def check(total):
+            for user in (11, 12, 14):
+                self.assertEqual(self.http(tea.PAGE + "card", user), (200, tea.card(total)))
+
+        check(0)
+        self.assertFalse(list((self.runtime / "production/saves").iterdir()))
+        self.web("/api/profiles")
+        self.rpc("player_profiles", who=16)
+        check(0)
+        self.web("/api/solo", {"action":"new", "turns":15})
+        check(1)
+        for uid in (13, 13, 15, 16):
+            self.rpc("game_start", {"mode":"agent_solo", "trading_days":15}, who=uid)
+        check(2)
+        with fixture.server._db_connect() as db:
+            db.execute("DELETE FROM user_bindings WHERE ai_user_id=15")
+        self.rpc("game_start", {"mode":"agent_solo", "trading_days":15}, who=15)
+        check(3)
+        self.stop_worker()
+        self.start_worker()
+        check(3)

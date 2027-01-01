@@ -33,7 +33,7 @@ test ! -e "$dst" && test ! -e "$base/worker" || exit 1
 chown root:"$u" "$base"
 chmod 0710 "$base"
 install -d -o root -g "$u" -m 0750 "$base/worker" "$dst/dist/server" "$dst/art"
-install -m 0640 -g "$u" kline_tea/{service.mjs,metrics.mjs,web.mjs,frame.js} "$base/worker/"
+install -m 0640 -g "$u" kline_tea/{service.mjs,save-count.mjs,metrics.mjs,web.mjs,frame.js} "$base/worker/"
 install -m 0640 -g "$u" "$src"/{cedar.json,package.json,sqlite-adapter.mjs} "$dst/"
 install -m 0640 -g "$u" "$src/dist/server/index.js" "$dst/dist/server/"
 cp -R "$src/drizzle" "$dst/"
@@ -120,7 +120,9 @@ unshare -n python3 scripts/persistence_check.py --kline-tea
 # unshare -n sh -c 'ip link set lo up && python3 scripts/check_kline_tea_browser.py --production'
 ```
 
-仅测正式引擎用上述环境运行 `unshare -n python3 -m unittest -v tests_toy.test_kline_release.Production`，覆盖构建、股票及 ETF 开局、四模式、重启、家庭与意见权限、图鉴解锁和站内取图。浏览器加 `--production` 验证 360、430、1280 宽度下结算 SVG、缩略图和弹窗原图，可用 `KLINE_SCREENSHOTS` 指向私有临时目录留图审查。缺少网络命名空间时仅运行 `python3 -m unittest -v tests_toy.test_kline_release.ReleaseInputs` 验证输入及模板，不能替代引擎和浏览器验收。
+只核验计数时，在上述临时目录和 Node 环境运行 `python3 -m unittest -v tests_toy.test_kline_release.ReleaseInputs.test_save_counter tests_toy.test_kline_invite.PublicCard.test_read_only_card tests_toy.test_kline_invite.Invite.test_routes_and_households`，无需构建包或监听套接字。真实开局、跨家庭去重和重启另用 `unshare -n python3 -m unittest -v tests_toy.test_kline_release.Production.test_site_save_count tests_toy.test_kline_release.Production.test_unlocked_images_and_family_saves`。
+
+仅测正式引擎用上述环境运行 `unshare -n python3 -m unittest -v tests_toy.test_kline_release.Production`，覆盖构建、股票及 ETF 开局、四模式、重启、家庭与意见权限、图鉴解锁和站内取图。浏览器加 `--production` 验证 360、430、1280 宽度下结算 SVG、缩略图和弹窗原图，可用 `KLINE_SCREENSHOTS` 指向私有临时目录留图审查。缺少网络命名空间时可运行上述无套接字测试和 `python3 -m unittest -v tests_toy.test_kline_release.ReleaseInputs` 验证输入及模板，不能替代引擎和浏览器验收。
 
 审查版锁定到 `494ec02b701d977e3d10319dbd843dbbebb347f0`。测试从只读仓库 git archive 到临时目录，仅授权构建脚本写临时 dist，运行独立 UDS 子进程，使用临时账号与家庭库，退出清理。未提供测试变量会跳过集成类，持久化入口则直接报错。浏览器验收只启用回环，主站和服务由夹具设置相同模式及临时运行根。审查版禁止与主站线上环境共用目录。
 
@@ -137,6 +139,12 @@ unshare -n python3 scripts/persistence_check.py --kline-tea
 * 管理入口位于首页本作卡片。小机经根 MCP 的专属 Guide 查看获准动作。意见仅取玩家主动提交的 feedback，可能含玩家填写的个人内容。玩家在意见簿或通过 my_feedback 分页查看本人提交、答复和状态。获准查看的小机用 feedback 和 page 分页查阅。只读者不返回处理参数。具备处理权限时，以 ref、revision 和每次操作唯一的 client_id 执行 feedback_reply 或 feedback_close，仅 can_reply 为真时可回复，另传 body。重试复用编号。同版本仅一项写入可生效，结单不可再回复。无编辑、删除或全站工单接口。汇总与 CSV 不含意见。
 * 升级由独立服务在一个 SQLite 事务中迁移。旧意见不推断账号，仅授权人员可见，可结单、不可回复。新意见按提交账号归属。旧 usage 原样保留，历史 web.* 不计通信。新 usage 仅记小机 MCP 调用，内部对局键不对外展示。网页游玩与四项功能使用按北京时间每日、账号和功能在 web_activity 保留首末分钟，供首玩和滚动时段去重。浏览茶友区、查档案和提交意见不计活跃。备份及回退须包括 analytics.sqlite。
 * 回访仅比较完整北京时间自然日。完局按同期新开的真实局追踪，跨期续局不重复开局。停滞分布按所选时段内满 7 天且尚未续玩的局统计。分指令字节取游戏原始 UTF-8 文本，排除图片和平台追加。引擎重复标志、动作前后盘面、真实局号和反馈 client_id 去重，无幂等号的相同只读请求另有 3 秒短窗口。家庭存档与分析库为两个独立事务，异常中断可能少计，禁止因统计写入失败自动重放落子。
+
+### 首页「存档数」
+
+正式服 `/kline-tea/card` 沿用人类登录鉴权。所有家庭看到相同的全站有效存档数。每个 `production/saves/<64 位小写十六进制家庭键>.sqlite` 普通文件算一个独立空间，`profile_games`、`solo_sessions`、`replays`、`solo_session_history` 任一表有记录才计 1。同一家庭的人类、多只小机、重复开局和完局合计最多 1，未绑定小机的个人库单算。只访问、空库、模拟库、链接和无关文件不计。私有预览仍只看当前家庭，返回 0 或 1。
+
+正式 worker 在监听前只读检查旧库，仅读取表和记录是否存在。运行时通过已有游戏连接把首次有记录的空间加入内存集合。卡片请求只取总数，不返回家庭键或对局内容。读取失败时显示 `--`，不展示部分总数，worker 每 30 秒重试失败项。无需迁移或回填分析库。离线恢复或替换存档须停服，重启后重新计数。
 
 ## 上线前必验
 
@@ -161,8 +169,8 @@ unshare -n python3 kline_tea/prepare.py "$KLINE_TEST_PRODUCTION_SOURCE" "${RELEA
 ### 授权切换与回退
 
 1. 先关闭主站入口、排空并停止对应独立进程。保留旧预览单元、运行副本、门禁、密钥和原库。首次正式启用使用独立空运行根，不迁入模拟存档、意见或统计。已有正式库时先备份并用一致性副本隔离验收。
-2. 现有 `deploy/systemd/cedartoy-kline.service` 从 `/srv/cedartoy-kline/worker` 读取适配。发布时从 `kline_tea/` 将 service.mjs、metrics.mjs、web.mjs、frame.js 同步到该目录，所有者 root，组 cedar-kline，目录 0750，文件 0640，从 `/srv/cedartoy-kline/current` 读取上述只读副本。版本目录放在该服务获准读取的发布根下。预览单元读的是另一份 `/srv/cedartoy-kline-preview/worker`。保持专用无登录用户和组 cedar-kline、断网和批准标记 `/etc/cedartoy/kline-approved`，不传平台环境。正式单元获准后显式启动，标记只在启动时检查。
+2. 现有 `deploy/systemd/cedartoy-kline.service` 从 `/srv/cedartoy-kline/worker` 读取适配。发布时从 `kline_tea/` 将 service.mjs、save-count.mjs、metrics.mjs、web.mjs、frame.js 同步到该目录，所有者 root，组 cedar-kline，目录 0750，文件 0640，从 `/srv/cedartoy-kline/current` 读取上述只读副本。版本目录放在该服务获准读取的发布根下。预览单元读的是另一份 `/srv/cedartoy-kline-preview/worker`。保持专用无登录用户和组 cedar-kline、断网和批准标记 `/etc/cedartoy/kline-approved`，不传平台环境。正式单元获准后显式启动，标记只在启动时检查。
 3. 主站配置 `KLINE_TEA_MODE=production`、`KLINE_TEA_RUNTIME=/var/lib/cedartoy-kline`。该根下的 `game.sock` 供主站接入，`production/analytics.sqlite` 供统计与意见只读查询，`production/saves/` 仅引擎可读写。核验运行根及模式目录 0750、套接字 0660、分析库及 WAL 0640、saves 0700 和主站组权限。年报如需独立来源，`--kline-runtime` 也传运行根。
-4. 按原授权分别核对 `KLINE_TEA_AUTHOR_USER_IDS` 和 `KLINE_TEA_FEEDBACK_AUTHOR_USER_IDS`。后者只填已获处理权的作者和平台账号，逐号核实人类与小机。预览邀请和临时开关不自动继承。勿将统计名单或全体管理员复制为处理名单。按运维手册让主站及网关加载配套代码，supervisor 环境变更需 reread 和 update。核验普通排序、收藏增删及重载、存档数（当前家庭有对局 1、无对局 0、不可读 --）、绑定、MCP、权限和意见簿。
+4. 按原授权分别核对 `KLINE_TEA_AUTHOR_USER_IDS` 和 `KLINE_TEA_FEEDBACK_AUTHOR_USER_IDS`。后者只填已获处理权的作者和平台账号，逐号核实人类与小机。预览邀请和临时开关不自动继承。勿将统计名单或全体管理员复制为处理名单。按运维手册让主站及网关加载配套代码，supervisor 环境变更需 reread 和 update。核验普通排序、收藏增删及重载、存档数（不同家庭显示同一全站总数，不可读显示 `--`）、绑定、MCP、权限和意见簿。
 5. **独立备份**。现行 `scripts/backup_cedartoy.sh` 不涵盖此运行根下的 `.sqlite`。切换前和日常备份须单独对 `production/saves/*.sqlite` 及 `production/analytics.sqlite` 逐库做 SQLite backup 和 `PRAGMA quick_check`，记录版本及对应关系。旧预览在 `/var/lib/cedartoy-kline-preview/review/` 下按相同口径另存。禁止直接打包活库或混用两个目录。
 6. 回退先关闭入口、停止正式单元并撤销正式批准标记。保留故障现场与新档。恢复匹配的适配和只读发布链接，需恢复数据库时将一致性快照放入新目录，隔离复核后再切换。退回私测按上文恢复预览配置和原门禁，清空正式名单与运行根变量，旧引擎只读写其原预览目录。

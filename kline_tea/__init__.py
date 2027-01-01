@@ -269,7 +269,8 @@ def serve(handler, server):
             if private:
                 preview.authenticate(server, token, ai=False)
             count = result.get("save_count") if isinstance(result, dict) else None
-            return reply(card(count if type(count) is int and count in (0, 1) else "--"))
+            valid = type(count) is int and count >= 0 and (not private or count <= 1)
+            return reply(card(count if valid else "--"))
         if private:
             if path in (PAGE, stats.PAGE) and data:
                 raise ValueError()

@@ -137,6 +137,8 @@ class Invite(unittest.TestCase):
         with patch.object(tea, "exchange") as send:
             send.return_value = {"save_count": 0}
             self.assertTrue(self.http(tea.PAGE+"card", 14)[1]["favoritable"])
+            send.return_value = {"save_count": 2}
+            self.assertEqual(self.http(tea.PAGE+"card", 14)[1]["metric"], "--")
             send.return_value = {"profiles": [member]}
             self.assertEqual(self.web("/api/profiles", who=14)["profiles"][0]["name"], "InvitedAI")
             self.assertEqual(send.call_args.kwargs["identity"], human)
@@ -269,16 +271,21 @@ class PublicCard(unittest.TestCase):
     def test_read_only_card(self):
         path = tea.PAGE + "card"
         before = server.TURTLE_DB_PATH.read_bytes()
-        with patch.object(tea, "exchange", side_effect=[{"save_count":1}, {"save_count":0},
-                                                       tea._McpError(-32603, "offline")]) as send:
+        with patch.object(tea, "exchange") as send:
             self.assertEqual(self.http(path, None)[0], 401)
             self.assertEqual(self.http(path, 13)[0], 403)
             self.assertEqual(self.http(path, 14, {"user_id":11})[0], 400)
-            for uid, expected in ((11,1), (14,0), (11,"--")):
+            for uid, value, expected in ((11, 17, 17), (14, 17, 17), (11, 0, 0), (14, 1, 1),
+                                         (11, -1, "--"), (11, True, "--"), (11, 2.5, "--"),
+                                         (11, "2", "--"), (11, None, "--")):
+                send.return_value = {"save_count": value, "internal": "private"}
                 status, card = self.http(path, uid)
-                self.assertEqual((status, card["metric"], card["favoritable"]), (200, expected, True))
+                self.assertEqual((status, card), (200, tea.card(expected)))
+                self.assertTrue(card["favoritable"])
                 self.assertNotIn("内部试玩", str(card))
                 self.assertIn("西宁、徵远", str(card))
                 self.assertEqual(send.call_args.kwargs["request"], {"save_count":True})
                 self.assertEqual(send.call_args.kwargs["identity"], tea.identity(server, {"id":uid,"is_ai":0}))
+            send.side_effect = tea._McpError(-32603, "offline")
+            self.assertEqual(self.http(path, 11), (200, tea.card("--")))
         self.assertEqual(before, server.TURTLE_DB_PATH.read_bytes())
